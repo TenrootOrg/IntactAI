@@ -1,0 +1,886 @@
+# macOS: programs and files that an EDR or an endpoint agent reports (2026-12-28), beside SigmaHQ's and Splunk's rules for macOS.
+# Generic: what the command or the file does, no name of a malware family or a company.
+# Written from Apple's own manuals and the MITRE ATT&CK pages of each technique; no published rule that may be shipped was found.
+# Levels: high where nobody's daily work needs it; medium where developers and administrators do it too.
+---
+title: macOS Password Hash of an Account Read
+id: a2edad0a-0bfd-5400-8637-aefce2d7fd36
+status: experimental
+description: A command reads the stored password hash of a local account. The hash can be guessed on another computer.
+references:
+- https://attack.mitre.org/techniques/T1003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  hash:
+    CommandLine|contains: ShadowHashData
+  condition: hash
+falsepositives:
+- A security test
+level: high
+---
+title: macOS Browser Key Read From the Keychain
+id: 08b7fdac-c73f-5e6e-8450-728d066dd6c0
+status: experimental
+description: A command reads the key with which a browser or a chat program protects its saved passwords and cookies.
+references:
+- https://attack.mitre.org/techniques/T1555/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.001
+- attack.t1555.003
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  find:
+    CommandLine|re: \bfind-(?:generic|internet)-password\b
+  what:
+    CommandLine|re: (?i)\b(?:chrome|chromium|brave|edge|firefox|opera|vivaldi|arc|slack|teams|discord|safe storage)\b
+  condition: find and what
+falsepositives:
+- A script that moves a browser profile
+level: high
+---
+title: macOS Saved Password Printed From the Keychain
+id: 570cc758-4ee2-5bb6-81ba-cb6762cc6f00
+status: experimental
+description: A command prints a saved password in clear text.
+references:
+- https://attack.mitre.org/techniques/T1555/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.001
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  find:
+    CommandLine|re: \bfind-(?:generic|internet)-password\b.*\s-\w*[wg]
+  condition: find
+falsepositives:
+- A build or deployment script that keeps its password in the keychain
+level: medium
+---
+title: macOS Key of the System Keychain Read
+id: bd6d00f5-58a9-5e0c-89d2-b3e9e67e5310
+status: experimental
+description: A command reads the file that holds the key of the system keychain. With it, every saved system password opens.
+references:
+- https://attack.mitre.org/techniques/T1555/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.001
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  key:
+    CommandLine|contains: /var/db/SystemKey
+  condition: key
+falsepositives:
+- A security test
+level: high
+---
+title: macOS Browser Cookies or Saved Passwords Copied
+id: 70e183bf-8878-510e-90c5-ce2e886e9783
+status: experimental
+description: A command copies or sends the file in which a browser keeps its sessions or saved passwords.
+references:
+- https://attack.mitre.org/techniques/T1539/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1539
+- attack.t1555.003
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  tool:
+    Image|endswith:
+    - /cp
+    - /scp
+    - /mv
+    - /cat
+    - /tar
+    - /zip
+    - /ditto
+    - /rsync
+    - /curl
+    - /base64
+    - /sqlite3
+  store:
+    CommandLine|re: (?i)Cookies\.binarycookies|/(?:Google|BraveSoftware|Microsoft Edge|Chromium|Arc|Vivaldi|com\.operasoftware)[^|;]*/(?:Cookies|Login Data|Web Data|Local State)\b|/Firefox/.*(?:cookies\.sqlite|logins\.json|key4\.db)
+  condition: tool and store
+falsepositives:
+- A backup or a move of a user profile
+level: high
+---
+title: macOS Browser Opened for Remote Control With the User's Own Profile
+id: 760d1f01-8eda-5cff-a231-53ac79c9a7f8
+status: experimental
+description: A browser started with a debug port and the user's own profile. Another program can read all cookies and pages through this port.
+references:
+- https://attack.mitre.org/techniques/T1539/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1539
+- attack.t1185
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  port:
+    CommandLine|contains: --remote-debugging-port
+  own:
+    CommandLine|re: --user-data-dir=\S*/Users/[^/]+/Library/Application Support/
+  condition: port and own
+falsepositives:
+- A developer who tests with the own profile
+level: medium
+---
+title: macOS Kerberos Tickets Copied to a File
+id: 30ab4ea5-3315-563e-bea2-3446d5ab871c
+status: experimental
+description: A command copies the Kerberos tickets of the user to a file. They sign in to other computers without the password.
+references:
+- https://attack.mitre.org/techniques/T1558/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1558
+- attack.t1550.003
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  copy:
+    CommandLine|re: \bkcc\s+copy_cred_cache\b
+  condition: copy
+falsepositives:
+- An administrator who looks for a sign-in error
+level: medium
+---
+title: Kerberos Attack Tool Command on macOS
+id: 38e10c2e-415b-506d-b23b-652e1b41fc21
+status: experimental
+description: A command has the actions of a tool that dumps, requests or injects Kerberos tickets.
+references:
+- https://attack.mitre.org/techniques/T1558/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1558
+- attack.t1550.003
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  act:
+    CommandLine|re: (?i)\s-action\s+(?:ptt|dump|asktgt|asktgs|asklkdc|s4u|describe|kerberoast|asreproast|askhash)\b
+  condition: act
+falsepositives:
+- A security test
+level: high
+---
+title: macOS File System Snapshot Mounted Without Owners
+id: b91c63a3-e6dd-53c1-ac67-4cbdcbd89832
+status: experimental
+description: A snapshot was mounted without file owners. Every user can then read all files of the computer, also the protected ones.
+references:
+- https://attack.mitre.org/techniques/T1006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.privilege-escalation
+- attack.t1006
+- attack.t1548
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  mount:
+    CommandLine|re: mount(?:_apfs)?\b.*\bnoowners\b
+  condition: mount
+falsepositives:
+- A security test
+level: high
+---
+title: macOS Script Asks for Administrator Rights Through an Old Function
+id: 2c3349bc-15da-5beb-858d-745a3f7d5e86
+status: experimental
+description: A script or a program in a temporary folder used security_authtrampoline to run a command as root. Attackers use it to ask the user for the password in the name of a known program.
+references:
+- https://attack.mitre.org/techniques/T1548/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.004
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  tramp:
+    Image|endswith: /security_authtrampoline
+  by:
+    ParentImage|re: (?i)/(?:python[\d.]*|osascript|perl|ruby|sh|bash|zsh)$|^(?:/private)?/(?:tmp|var/tmp|Users/Shared)/
+  condition: tramp and by
+falsepositives:
+- An old installer that is a script
+level: medium
+---
+title: macOS Program Set to Run as Its Owner
+id: 0eac4fc6-a171-5c9b-bfab-d1740499bf3f
+status: experimental
+description: A command sets the setuid mark. The program then runs with the rights of its owner, often root, for every user.
+references:
+- https://attack.mitre.org/techniques/T1548/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1548.001
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  tool:
+    Image|endswith: /chmod
+  mark:
+    CommandLine|re: \s(?:[ugoa]*\+[rwx]*s|[24-7][0-7]{3})\s
+  condition: tool and mark
+falsepositives:
+- An installer
+level: medium
+---
+title: macOS sudo or Sign-in Rules Changed
+id: 63776394-2c89-5339-b88b-06897cd133f1
+status: experimental
+description: The file that says who may run commands as root, or how a sign-in is checked, was changed.
+references:
+- https://attack.mitre.org/techniques/T1548/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.credential-access
+- attack.t1548.003
+- attack.t1556.003
+logsource:
+  product: macos
+  category: file_event
+detection:
+  file:
+    TargetFilename|re: ^(?:/private)?/etc/(?:sudoers(?:\.d/.*)?|pam\.d/[^/]+)$
+  own:
+    Image|endswith:
+    - /visudo
+    - /installer
+    - /package_script_service
+    - /softwareupdated
+    - /jamf
+  condition: file and not own
+falsepositives:
+- An administrator who sets Touch ID for sudo
+level: medium
+---
+title: macOS Program With a System Name in the Wrong Folder
+id: 1bc76596-9e05-5367-98c7-421051ecc6a7
+status: experimental
+description: A program has the name of a macOS system program but runs from a folder where every user can write.
+references:
+- https://attack.mitre.org/techniques/T1036/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1036.005
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  where:
+    Image|re: ^(?:/private)?/(?:tmp|var/tmp|Users/Shared|Library/(?:Logs|Caches|Application Support)|Users/[^/]+)(?:/.*)?/\.?(?:ReportCrash|mds|mds_stores|mdworker(?:_shared)?|launchd|xpcproxy|WindowServer|softwareupdated?|kernel_task|cfprefsd|trustd|syslogd|loginwindow|securityd|distnoted|Finder|Dock|SystemUIServer|coreaudiod|configd|opendirectoryd|notifyd|logd)$
+  condition: where
+falsepositives:
+- A security test
+level: high
+---
+title: macOS Hidden Program Started From a Temporary Folder
+id: ea1156f8-e3c0-5a6b-930e-a6a643b14b8c
+status: experimental
+description: A program whose name starts with a dot ran from a temporary or shared folder. The Finder does not show such a file.
+references:
+- https://attack.mitre.org/techniques/T1564/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.execution
+- attack.t1564.001
+- attack.t1036
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  hidden:
+    Image|re: ^(?:/private)?/(?:tmp|var/tmp|Users/Shared)/(?:.*/)?\.[^/]+$
+  condition: hidden
+falsepositives:
+- A security test
+level: high
+---
+title: macOS Program in a Temporary Folder Started With an Encoded Text
+id: d1b46bef-bdbb-5400-a24e-685480cfbe1f
+status: experimental
+description: A program in a temporary or shared folder got a long encoded text as its command. Implants get their server and settings in this form.
+references:
+- https://attack.mitre.org/techniques/T1059/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059
+- attack.t1027
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  where:
+    Image|re: ^(?:/private)?/(?:tmp|var/tmp|Users/Shared)/
+  text:
+    CommandLine|re: \s(?:eyJ[A-Za-z0-9+/_=-]{30,}|[A-Za-z0-9+/]{80,}={0,2})(?:\s|$)
+  condition: where and text
+falsepositives:
+- A test program of a developer
+level: medium
+---
+title: macOS Shell Runs What a Command Downloads
+id: 8adaa47b-b72d-54ee-a608-4c65a1d7465b
+status: experimental
+description: A shell runs a script straight from the internet, and no file stays behind.
+references:
+- https://attack.mitre.org/techniques/T1059/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1059.004
+- attack.t1105
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  pipe:
+    CommandLine|re: \b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:/bin/)?(?:ba|z|k)?sh\b
+  condition: pipe
+falsepositives:
+- The documented installation of a developer tool
+level: medium
+---
+title: macOS Workflow File From a Temporary or Hidden Place Run
+id: 20ae338e-d1f7-5beb-80b0-e4995731ec37
+status: experimental
+description: Automator ran a workflow from a temporary folder or one with a hidden name. A workflow can hold any script.
+references:
+- https://attack.mitre.org/techniques/T1059/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1059.002
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  tool:
+    Image|endswith: /automator
+  where:
+    CommandLine|re: \s(?:/private)?/(?:tmp|var/tmp|Users/Shared)/|/\.[^/\s]+\.w(?:ork)?flow
+  condition: tool and where
+falsepositives:
+- A security test
+level: medium
+---
+title: Python on macOS Runs an Encoded Text
+id: a2172ed2-eb5d-5706-b10a-ab9e3b649557
+status: experimental
+description: Python decodes a text and runs it. The command does not show what it does.
+references:
+- https://attack.mitre.org/techniques/T1059/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.006
+- attack.t1027.010
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  py:
+    CommandLine|re: (?i)python
+  run:
+    CommandLine|re: \b(?:exec|eval)\s*\(
+  code:
+    CommandLine|contains:
+    - b64decode
+    - base64
+    - zlib.decompress
+    - bytes.fromhex
+  condition: py and run and code
+falsepositives:
+- A security test
+level: high
+---
+title: Reverse Shell on macOS
+id: 431d1ff0-0b74-5e01-b145-7162954b0278
+status: experimental
+description: A shell sends its input and output to another computer. Somebody there can type commands.
+references:
+- https://attack.mitre.org/techniques/T1059/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1059.004
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  net:
+    CommandLine|contains:
+    - /dev/tcp/
+    - /dev/udp/
+  all:
+    CommandLine|re: 0>&1|&>|>&|0<&|<&
+  condition: net and all
+falsepositives:
+- A script that tests a port and hides the output
+level: high
+---
+title: macOS Start Item Written by a Script or Command
+id: 6b306291-a89b-5e7f-aea3-ea14088a07ea
+status: experimental
+description: A script, a command or a program in a temporary folder wrote a file that starts a program at each sign-in or start of the computer.
+references:
+- https://attack.mitre.org/techniques/T1543/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1543.001
+- attack.t1543.004
+logsource:
+  product: macos
+  category: file_event
+detection:
+  where:
+    TargetFilename|re: /Library/Launch(?:Agents|Daemons)/[^/]+\.plist$
+  tool:
+    Image|endswith:
+    - /sh
+    - /bash
+    - /zsh
+    - /osascript
+    - /curl
+    - /cp
+    - /mv
+    - /tee
+    - /sudo
+    - /PlistBuddy
+    - /perl
+    - /ruby
+  py:
+    Image|re: (?i)/python[\d.]*$|^(?:/private)?/(?:tmp|var/tmp|Users/Shared)/
+  condition: where and (tool or py)
+falsepositives:
+- The installation of a developer tool
+level: medium
+---
+title: macOS Hidden Start Item
+id: b0b73a04-67bf-51e9-9d23-b39ea15288e8
+status: experimental
+description: A file with a hidden name starts a program at each sign-in or start of the computer.
+references:
+- https://attack.mitre.org/techniques/T1543/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1543.001
+- attack.t1564.001
+logsource:
+  product: macos
+  category: file_event
+detection:
+  where:
+    TargetFilename|re: /Library/Launch(?:Agents|Daemons)/\.[^/]+\.plist$
+  condition: where
+falsepositives:
+- A security test
+level: high
+---
+title: macOS Shell Profile Changed by a Script
+id: 5de8c473-cea9-531f-9cf9-04435fa39f43
+status: experimental
+description: A script or a program in a temporary folder changed a file that runs with each new shell of the user.
+references:
+- https://attack.mitre.org/techniques/T1546/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1546.004
+logsource:
+  product: macos
+  category: file_event
+detection:
+  where:
+    TargetFilename|re: /\.(?:zshenv|zshrc|zprofile|zlogin|bash_profile|bashrc|profile)$
+  by:
+    Image|re: (?i)/(?:osascript|python[\d.]*|perl|ruby|curl)$|^(?:/private)?/(?:tmp|var/tmp|Users/Shared)/
+  condition: where and by
+falsepositives:
+- The installation of a developer tool
+level: medium
+---
+title: macOS Calendar or Dock Changed by a Script
+id: d6b49d4d-0ba9-5ec9-895c-6a832f505829
+status: experimental
+description: A script changed calendar events or the Dock. A calendar alarm can start a program, and a false program in the Dock starts when the user clicks it.
+references:
+- https://attack.mitre.org/techniques/T1546/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1546
+- attack.t1547
+logsource:
+  product: macos
+  category: file_event
+detection:
+  where:
+    TargetFilename|re: /Library/Calendars/.+\.ics$|/Library/Preferences/com\.apple\.dock\.plist$
+  by:
+    Image|re: (?i)/(?:osascript|python[\d.]*|perl|ruby)$|^(?:/private)?/(?:tmp|var/tmp|Users/Shared)/
+  condition: where and by
+falsepositives:
+- An administrator's script that sets the Dock of new computers
+level: medium
+---
+title: macOS Scheduled Command Runs a File From a Temporary Folder
+id: f7a4646e-61c4-5d99-b039-71448bfc8746
+status: experimental
+description: cron started a script from a temporary or shared folder.
+references:
+- https://attack.mitre.org/techniques/T1053/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1053.003
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  by:
+    ParentImage|endswith:
+    - /cron
+    - /xpcproxy
+  run:
+    CommandLine|re: (?:^|\s)(?:/private)?/(?:tmp|var/tmp|Users/Shared)/
+  shell:
+    Image|endswith:
+    - /sh
+    - /bash
+    - /zsh
+  condition: by and run and shell
+falsepositives:
+- A security test
+level: medium
+---
+title: macOS Daily, Weekly or Monthly Script Changed
+id: c0c36f3d-376f-5e69-b4ab-ad4e42da0d6c
+status: experimental
+description: A file changed in the folders of the scripts that macOS runs as root each day, week or month.
+references:
+- https://attack.mitre.org/techniques/T1053/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1053.003
+logsource:
+  product: macos
+  category: file_event
+detection:
+  where:
+    TargetFilename|re: ^(?:/private)?/(?:etc|usr/local/etc)/periodic/(?:daily|weekly|monthly)/
+  own:
+    Image|endswith:
+    - /installd
+    - /softwareupdated
+    - /installer
+  condition: where and not own
+falsepositives:
+- A security test
+level: medium
+---
+title: macOS Plug-in Registered From a User or Temporary Folder
+id: 74044def-b74c-5981-9655-8dc1678f89f6
+status: experimental
+description: A command registered a plug-in that is not in the folder of installed programs. The Finder or another program then loads it.
+references:
+- https://attack.mitre.org/techniques/T1547/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1547
+- attack.t1176
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  add:
+    CommandLine|re: \bpluginkit\s+(?:.*\s)?-a\s+(?:/private)?/(?:tmp|var/tmp|Users)/
+  condition: add
+falsepositives:
+- A developer who tests an own plug-in
+level: medium
+---
+title: macOS SSH Keys of an Account Changed
+id: 9ea1d8df-dd8a-5fa0-915f-4d65217b7cde
+status: experimental
+description: The file with the keys that may sign in over SSH was changed. The owner of a new key gets in without a password.
+references:
+- https://attack.mitre.org/techniques/T1098/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.004
+logsource:
+  product: macos
+  category: file_event
+detection:
+  where:
+    TargetFilename|endswith: /.ssh/authorized_keys
+  condition: where
+falsepositives:
+- A user or administrator who sets up a new key
+level: medium
+---
+title: macOS Safari Set to Obey Scripts
+id: 85d63312-558d-5763-9b5a-c9a4ac7aea70
+status: experimental
+description: A command permits other programs to run JavaScript in Safari. A script can then read the pages and sessions of the user.
+references:
+- https://attack.mitre.org/techniques/T1562/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.credential-access
+- attack.t1562
+- attack.t1539
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  set:
+    CommandLine|re: (?i)\bdefaults\s+write\b.*(?:AllowJavaScriptFromAppleEvents|Allow Javascript from Apple Events)
+  condition: set
+falsepositives:
+- A tester who controls Safari with a script
+level: medium
+---
+title: macOS System or Security Extension Unloaded
+id: 76a327ab-22ee-5ee9-ae94-ee20cfbd2503
+status: experimental
+description: A command removed an extension from the running system. Protection programs are such extensions.
+references:
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1547.006
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  kext:
+    CommandLine|re: \bkextunload\b\s+\S|\bsystemextensionsctl\s+uninstall\b
+  condition: kext
+falsepositives:
+- The removal of a driver
+level: medium
+---
+title: macOS Security Updates Switched Off
+id: 8ede5ff1-84ef-5ad1-bc77-aedd11cc1384
+status: experimental
+description: A command stops the automatic installation of security updates or of Apple's malware definitions.
+references:
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  key:
+    CommandLine|re: (?i)\bwrite\b.*com\.apple\.SoftwareUpdate.*\b(?:CriticalUpdateInstall|ConfigDataInstall|AutomaticCheckEnabled|AutomaticDownload)\b.*\s(?:no|false|0)\s*$
+  condition: key
+falsepositives:
+- A company that sends updates with its own tool
+level: medium
+---
+title: macOS Signature of a Program Removed
+id: 4bd1a740-9b49-5b22-a16e-fece5cda3d6a
+status: experimental
+description: A command removed the signature from a program. Attackers do this before they change the program.
+references:
+- https://attack.mitre.org/techniques/T1553/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1553.002
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  rm:
+    CommandLine|re: \bcodesign\b.*--remove-signature
+  condition: rm
+falsepositives:
+- A developer who signs a library again
+level: medium
+---
+title: macOS Traffic Sent Through a Local Proxy
+id: bbf6e146-a3c7-5672-95fa-438724213cdc
+status: experimental
+description: A command sends the web traffic of the computer through a program on the same computer. With a trusted certificate, this program reads all pages.
+references:
+- https://attack.mitre.org/techniques/T1557/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1557
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  set:
+    CommandLine|re: \bnetworksetup\b.*-set(?:secure)?webproxy\b.*\s(?:127\.0\.0\.1|localhost|::1)\b|\bnetworksetup\b.*-setsocksfirewallproxy\b.*\s(?:127\.0\.0\.1|localhost)\b
+  condition: set
+falsepositives:
+- A developer who looks at the traffic of an own program
+level: medium
+---
+title: macOS New Root Certificate Trusted
+id: 2fd5c5d8-c0b4-5563-8a2e-c2ea32533d3c
+status: experimental
+description: A command made the computer trust a new root certificate. Its owner can sign programs and read encrypted traffic.
+references:
+- https://attack.mitre.org/techniques/T1553/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.credential-access
+- attack.t1553.004
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  add:
+    CommandLine|re: \badd-trusted-cert\b
+  all:
+    CommandLine|re: \s-d\b|trustRoot
+  condition: add and all
+falsepositives:
+- A company or a developer that adds an own certificate
+level: medium
+---
+title: macOS Library Forced Into Programs
+id: 608ce8ed-a8f4-5bd9-9c2b-61fc7e155471
+status: experimental
+description: A command makes programs load a foreign library when they start. The library then has the rights of each program.
+references:
+- https://attack.mitre.org/techniques/T1574/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.defense-evasion
+- attack.t1574.006
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  set:
+    CommandLine|re: \bsetenv\s+DYLD_(?:INSERT_LIBRARIES|FRAMEWORK_PATH|LIBRARY_PATH)\b|(?:^|\s)DYLD_INSERT_LIBRARIES=\S
+  condition: set
+falsepositives:
+- A developer who looks for an error in an own program
+level: high
+---
+title: macOS Screen Picture Taken in Silence
+id: d4d9d085-ac51-59b2-bd5e-2370f6c6c8b9
+status: experimental
+description: A command took a picture of the screen without the sound and put it in a temporary folder.
+references:
+- https://attack.mitre.org/techniques/T1113/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1113
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  tool:
+    CommandLine|re: \bscreencapture\b.*\s-\w*x\w*\b.*(?:/tmp/|/var/tmp/|/Users/Shared/|/\.[^/\s]+)
+  condition: tool
+falsepositives:
+- A support or test tool
+level: medium

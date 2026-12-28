@@ -19,6 +19,7 @@ _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
 import yaml  # noqa: E402
 import test_gcp_audit_rules as G  # noqa: E402  its builders of Google Cloud and Kubernetes rows
+import test_chain_rules  # noqa: E402  the chains of config/sigma-cloud/intact_chains.yml have their examples there
 from _engine import X, S, lib  # noqa: E402
 
 OUTSIDE, INSIDE = "203.0.113.5", "10.4.0.7"
@@ -288,7 +289,7 @@ class Rules(unittest.TestCase):
 
     def test_every_rule_has_its_two_examples_and_loads(self):
         self.assertEqual(set(self.loaded["skipped"]), {"below level"}, "only the events that a correlation counts")
-        self.assertEqual({r["title"] for r in (*self.loaded["rules"], *self.loaded["correlations"])}, set(RULES))
+        self.assertEqual({r["title"] for r in (*self.loaded["rules"], *self.loaded["correlations"])}, set(RULES) | set(test_chain_rules.RULES))
 
     def test_each_rule_fires_on_its_act_only(self):
         counted = {c["title"] for c in self.loaded["correlations"]}
@@ -477,6 +478,8 @@ class Written(unittest.TestCase):
                 docs = list(yaml.safe_load_all(h))
             self.assertEqual(len({d["id"] for d in docs}), len(docs))
             for d in docs:
+                if d.get("level") == "informational":      # one link of a chain, no finding of its own
+                    continue
                 self.assertTrue(d["references"] and d["falsepositives"] and d["description"], d["title"])
                 self.assertFalse(re.search(r"sqlmap|metasploit|(?<![\w.])\d{10,}", json.dumps(d.get("detection") or {})), d["title"])
 

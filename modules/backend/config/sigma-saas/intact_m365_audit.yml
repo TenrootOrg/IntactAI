@@ -141,6 +141,10 @@ detection:
     intact.ok: 'true'
   role:
     Parameters.Role|re: (?i)^(ApplicationImpersonation|Application (Mail|Exchange|EWS)|Application EWS\.AccessAsApp|Mailbox Import Export)
+  group:
+    Operation: New-RoleGroup
+    Parameters.Roles|re: (?i)\b(ApplicationImpersonation|Application (Mail|Exchange|EWS)|Mailbox Import Export)
+    intact.ok: 'true'
   scope:
     Parameters.CustomResourceScope|re: '[\w@]'
   write:
@@ -150,7 +154,7 @@ detection:
     - NT AUTHORITY
     - Microsoft.Exchange
     - NT SERVICE
-  condition: selection and role and not scope and not write and not own
+  condition: ((selection and role) or group) and not scope and not write and not own
 falsepositives:
 - 'A backup or migration tool, without a scope: give it one'
 level: high
@@ -1415,4 +1419,312 @@ detection:
   condition: bad or through
 falsepositives:
 - A user who opens a blocked page of a known partner
+level: medium
+---
+title: M365 Data Loss Prevention Policy Removed
+id: 2136cdca-16bf-508a-b5e9-2644ee3737c5
+status: experimental
+description: A policy or rule that stops company data from leaving by mail, chat or file was removed.
+references:
+- https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.exfiltration
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - Remove-DlpCompliancePolicy
+    - Remove-DlpComplianceRule
+    - Remove-DlpPolicy
+    intact.ok: 'true'
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  condition: selection and not own
+falsepositives:
+- An administrator who replaces a policy with a new one
+level: medium
+---
+title: Entra User Removed From the Highest Administrator Role
+id: 633a6c14-13b1-5d96-8a11-2148ebccedb7
+status: experimental
+description: An account lost the role that controls the whole organisation. An attacker does this to keep the real administrators out.
+references:
+- https://attack.mitre.org/techniques/T1531/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.persistence
+- attack.t1531
+- attack.t1098.003
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  selection:
+    intact.act: role-removed
+    intact.role_tier: top
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- An administrator who left the company or changed the job
+level: medium
+---
+title: Entra Application With the Default Address of a File Copy Tool
+id: b2b29a93-38a7-5a7f-a69f-87767ebf0df6
+status: experimental
+description: A new application has the answer address http://localhost:53682, the default of rclone. This tool copies all files of OneDrive and SharePoint to another place.
+references:
+- https://rclone.org/onedrive/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.credential-access
+- attack.t1567.002
+- attack.t1550.001
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  selection:
+    intact.op|startswith:
+    - Add application
+    - Update application
+    TargetResources|contains: localhost:53682
+  condition: selection
+falsepositives:
+- An administrator who makes backups with this tool
+level: medium
+---
+title: M365 Sign-in by a Tool That Maps or Attacks the Tenant
+id: 2ae46c0e-855b-549b-b702-9001aa236dbf
+status: experimental
+description: The program that signed in gives the name of a known tool for attacks on Microsoft 365 and Entra.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/cloud/azure/signin_logs/azure_ad_azurehound_discovery.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.credential-access
+- attack.t1087.004
+- attack.t1078.004
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - UserLoggedIn
+    - UserLoginFailed
+    ExtendedProperties.UserAgent|contains:
+    - azurehound
+    - roadtools
+    - roadrecon
+    - aadinternals
+    - graphrunner
+    - teamfiltration
+    - trevorspray
+    - msolspray
+    - o365spray
+  condition: selection
+falsepositives:
+- A security test of the company
+level: high
+---
+title: M365 One User Signs In With Many Kinds of Computer at Once (counted event)
+name: intact_m365_many_systems
+id: a730be11-983c-5dee-acba-407c4360a7b4
+status: experimental
+description: 'Counted by: M365 One User Signs In With Many Kinds of Computer at Once'
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: UserLoggedIn
+    DeviceProperties.OS|re: \S
+  condition: selection
+level: informational
+---
+title: M365 One User Signs In With Many Kinds of Computer at Once
+id: bf8827ea-f134-5d53-a4e6-3dfec445bc5f
+status: experimental
+description: One account signed in from one address with four or more operating systems within ten minutes. A tool that looks for a service without a second factor pretends to be each kind of computer.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_multiple_os_vendors_authenticating_from_user.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1078.004
+- attack.t1592.004
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_many_systems
+  group-by:
+  - UserId
+  - intact.ip
+  timespan: 10m
+  condition:
+    gte: 4
+    field: DeviceProperties.OS
+falsepositives:
+- A person who sets up several new devices
+level: medium
+---
+title: M365 All Mailboxes Searched With a Compliance Search
+id: 2345ebc9-fea2-53e9-ac50-70dcbf9e0faf
+status: experimental
+description: A compliance search looks through the mailboxes of all people. Lawyers and auditors do this, and so does an insider or an attacker with this role.
+references:
+- https://learn.microsoft.com/en-us/powershell/module/exchange/new-compliancesearch
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - New-ComplianceSearch
+    - Set-ComplianceSearch
+    Parameters.ExchangeLocation|re: (?i)^\W*all\W*$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A legal or audit case
+level: medium
+---
+title: M365 Mails Found by a Compliance Search Exported
+id: 978b79ca-b3e7-51cc-875c-8613f42a4377
+status: experimental
+description: The mails that a compliance search found were prepared for a download, for example as PST files.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/cloud/m365/threat_management/microsoft365_pst_export_alert_using_new_compliancesearchaction.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1114.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: New-ComplianceSearchAction
+    Parameters.Export|re: (?i)true
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A legal or audit case
+level: medium
+---
+title: M365 Mailbox Searched for Several Words About Money (counted event)
+name: intact_m365_money_search
+id: b9668d13-6dee-55ba-bbbf-7bfd6269594e
+status: experimental
+description: 'Counted by: M365 Mailbox Searched for Several Words About Money'
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: SearchQueryInitiatedExchange
+  new:
+    QueryText|re: (?i)\b(?:invoice|payment|remittance|wire|bank|iban|swift|payroll|ach|routing|transfer|billing|purchase order|direct deposit)s?\b
+  old:
+    Parameters.QueryText|re: (?i)\b(?:invoice|payment|remittance|wire|bank|iban|swift|payroll|ach|routing|transfer|billing|purchase order|direct deposit)s?\b
+  condition: selection and (new or old)
+level: informational
+---
+title: M365 Mailbox Searched for Several Words About Money
+id: 82a267af-70d3-5d93-8a96-08178209355e
+status: experimental
+description: One account searched its mailbox for three or more different words about payments within an hour. Thieves look for open invoices in this way before they send false bank details.
+references:
+- https://attack.mitre.org/techniques/T1114/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_money_search
+  group-by:
+  - UserId
+  - intact.ip
+  timespan: 1h
+  condition:
+    gte: 3
+    field: intact.query
+falsepositives:
+- A person who works with payments
+level: medium
+---
+title: Entra Second Factor Refused Many Times for One User (counted event)
+name: intact_entra_mfa_refused
+id: 40649f5f-1be6-5821-bdd3-99cb47a72568
+status: experimental
+description: 'Counted by: Entra Second Factor Refused Many Times for One User'
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  a:
+    ResultType: '500121'
+  b:
+    status.errorCode: '500121'
+  c:
+    properties.status.errorCode: '500121'
+  condition: a or b or c
+level: informational
+---
+title: Entra Second Factor Refused Many Times for One User
+id: 1ef52f64-db3a-5d13-9662-c8f0b07e12ba
+status: experimental
+description: A correct password was used four times or more within an hour, and each time the user refused the second factor or did not answer. Somebody else has the password and hopes that the user agrees
+  at last.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_multiple_failed_mfa_requests_for_user.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1621
+correlation:
+  type: event_count
+  rules:
+  - intact_entra_mfa_refused
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 4
+falsepositives:
+- A user whose telephone does not work
 level: medium

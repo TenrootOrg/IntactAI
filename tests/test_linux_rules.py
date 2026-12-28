@@ -448,7 +448,7 @@ class Rules(unittest.TestCase):
         return {re.sub(r"^sigma(?: \(context\))?: ", "", d) for r in out for d in r["n"].get("detected_by") or () if d.startswith("sigma")}
 
     def test_every_rule_has_examples(self):
-        self.assertEqual(self.loaded["skipped"], {})
+        self.assertLessEqual(set(self.loaded["skipped"]), {"below level"}, "only the events that a correlation counts")
         elsewhere = {e["title"] for e in more.EXAMPLES if e["file"].startswith("sigma-linux/")}     # tests/test_rule_examples.py runs these
         self.assertEqual(set(self.levels) - elsewhere, set(RULES))
 

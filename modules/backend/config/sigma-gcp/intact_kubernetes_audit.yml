@@ -1107,8 +1107,13 @@ logsource:
   product: kubernetes
   service: audit
 detection:
-  selection:
+  list:
     objectRef.resource: selfsubjectrulesreviews
+  everything:
+    objectRef.resource: selfsubjectaccessreviews
+    requestObject.spec.resourceAttributes.verb: '\*'
+    requestObject.spec.resourceAttributes.resource: '\*'
+  selection:
     verb: create
     intact.ok: 'true'
     intact.actor_kind: workload
@@ -1118,7 +1123,7 @@ detection:
     - Wget
     - python-requests
     - Python-urllib
-  condition: selection
+  condition: selection and (list or everything)
 falsepositives:
 - A script that tests a new role
 level: medium
@@ -1149,4 +1154,154 @@ detection:
   condition: selection
 falsepositives:
 - A test of the administrators
+level: medium
+---
+title: Kubernetes Client Certificate Requested With the Account of a Workload
+id: 47b5a0a7-58d4-5019-97ff-5e2f7fea5e32
+status: experimental
+description: A workload asked for a certificate that signs in to the cluster. Such a certificate cannot be revoked and works until it ends.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/kubernetes/k8s.persistence.create-client-certificate.md
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098
+- attack.t1649
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  ask:
+    verb: create
+    objectRef.resource: certificatesigningrequests
+    intact.ok: 'true'
+    intact.actor_kind: workload
+  signer:
+    requestObject.spec.signerName|contains:
+    - kube-apiserver-client
+    - legacy-unknown
+  own:
+    intact.actor|startswith:
+    - 'system:serviceaccount:kube-system:'
+    - 'system:node:'
+    - system:kube-
+    - system:apiserver
+  condition: ask and signer and not own
+falsepositives:
+- A program that adds cluster users
+level: medium
+---
+title: Kubernetes Certificate Request Approved by a Person or Workload
+id: 85647a5d-1751-53d1-851a-94e8ae7d1ac0
+status: experimental
+description: Somebody other than the cluster's own controllers approved a request for a certificate. With this step an attacker gets a sign-in that cannot be revoked.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/kubernetes/k8s.persistence.create-client-certificate.md
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098
+- attack.t1649
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  'yes':
+    verb:
+    - update
+    - patch
+    objectRef.resource: certificatesigningrequests
+    objectRef.subresource:
+    - approval
+    - status
+    intact.ok: 'true'
+    intact.actor_kind:
+    - person
+    - workload
+  own:
+    intact.actor|startswith:
+    - 'system:serviceaccount:kube-system:'
+    - 'system:node:'
+    - system:kube-
+    - system:apiserver
+  condition: yes and not own
+falsepositives:
+- An administrator who adds a user
+level: medium
+---
+title: Kubernetes Secrets of All Namespaces Refused to a Workload
+id: 446302b7-a427-5c23-8a9e-a2b2dc4e31dd
+status: experimental
+description: A workload asked for the secrets of the whole cluster, not with the usual Kubernetes library, and was refused. Somebody in the container tries what its account may do.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/kubernetes/k8s.credential-access.dump-secrets.md
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1552.007
+- attack.t1613
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  ask:
+    verb: list
+    objectRef.resource: secrets
+    intact.ok: 'false'
+    intact.actor_kind: workload
+  one:
+    objectRef.namespace|re: \S
+  library:
+    userAgent|contains:
+    - ' kubernetes/'
+    - kube-state-metrics
+  own:
+    intact.actor|startswith:
+    - 'system:serviceaccount:kube-system:'
+    - 'system:node:'
+    - system:kube-
+    - system:apiserver
+  condition: ask and not one and not library and not own
+falsepositives:
+- A new program without the right role
+level: medium
+---
+title: Kubernetes Node Asked Through the Proxy of the API Server
+id: 1166a9a9-d5a7-5692-951e-3b6c19fb9b67
+status: experimental
+description: A request went to the agent of a node through the API server (nodes/proxy), and not for measured values or logs. In this way the holder of the right runs commands in each container of the node,
+  and the cluster's log does not show them.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/kubernetes/k8s.privilege-escalation.nodes-proxy.md
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.execution
+- attack.t1609
+- attack.t1611
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  ask:
+    objectRef.resource: nodes
+    objectRef.subresource: proxy
+  measure:
+    requestURI|re: /proxy/(?:metrics|stats|logs)(?:[/?]|$)
+  own:
+    intact.actor|startswith:
+    - 'system:serviceaccount:kube-system:'
+    - 'system:node:'
+    - system:kube-
+    - system:apiserver
+  condition: ask and not measure and not own
+falsepositives:
+- An administrator who looks for an error on a node
 level: medium

@@ -1,0 +1,211 @@
+"""Rules that join two or more events about the same thing (Sigma `temporal`, `temporal_ordered`, `aliases`)
+and the rules of config/sigma-cloud/intact_chains.yml: each has an attack and an everyday example."""
+import json
+import os
+import sys
+import unittest
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+import yaml  # noqa: E402
+from _engine import S, X  # noqa: E402
+
+IP, OFFICE = "203.0.113.9", "198.51.100.7"
+
+
+def click(mail, at="10:00", **kw):
+    return {"TimeGenerated": f"2026-09-01T{at}:00Z", "Url": "https://offer.example.net/", "ActionType": "ClickAllowed", "AccountUpn": "ann@example.org",
+            "Workload": "Email", "NetworkMessageId": mail, "IPAddress": OFFICE, "ThreatTypes": "", "IsClickedThrough": "False", **kw}
+
+
+def taken(mail, at="10:20", kind="Phish ZAP"):
+    return {"TimeGenerated": f"2026-09-01T{at}:00Z", "NetworkMessageId": mail, "ActionType": kind, "Action": "Moved to quarantine", "ActionTrigger": "SpecialAction",
+            "RecipientEmailAddress": "ann@example.org", "ThreatTypes": kind.split()[0]}
+
+
+def audit(op, target, at="10:00", ip=IP, who="ann@example.org"):
+    return {"TimeGenerated": f"2026-09-01T{at}:00Z", "OperationName": op, "Category": "ApplicationManagement", "LoggedByService": "Core Directory", "Result": "success",
+            "InitiatedBy": json.dumps({"user": {"id": "1", "userPrincipalName": who, "ipAddress": ip}}),
+            "TargetResources": json.dumps([{"id": "7", "displayName": target, "type": "Application", "modifiedProperties": []}])}
+
+
+def app_in(name, at="10:30", ip=IP, code="0"):
+    return {"TimeGenerated": f"2026-09-01T{at}:00Z", "OperationName": "Sign-in activity", "Category": "ServicePrincipalSignInLogs", "ServicePrincipalName": name,
+            "ServicePrincipalId": "44", "AppId": "55", "IPAddress": ip, "ResultType": code, "ResourceDisplayName": "Microsoft Graph"}
+
+
+def user_in(who="ann@example.org", at="10:00", risk="medium", code="0"):
+    return {"TimeGenerated": f"2026-09-01T{at}:00Z", "OperationName": "Sign-in activity", "Category": "SignInLogs", "UserPrincipalName": who, "IPAddress": IP,
+            "ResultType": code, "AppDisplayName": "Office portal", "RiskLevelDuringSignIn": risk, "RiskState": "none"}
+
+
+def aws(name, at="10:00", who="AKIAEXAMPLEOLD", ip=IP, req=None, resp=None, **kw):
+    return {"eventVersion": "1.08", "eventTime": f"2026-09-01T{at}:00Z", "eventSource": "iam.amazonaws.com", "eventName": name, "awsRegion": "us-east-1", "sourceIPAddress": ip,
+            "userAgent": "aws-cli/2.15", "userIdentity": {"type": "IAMUser", "userName": "ann", "arn": "arn:aws:iam::111122223333:user/ann", "accessKeyId": who},
+            "requestParameters": req, "responseElements": resp, **kw}
+
+
+def m365(op, box="eve@example.org", at="10:00", who="adm@example.org", **kw):
+    return {"CreationTime": f"2026-09-01T{at}:00", "Id": "1", "Operation": op, "OrganizationId": "o", "RecordType": 2, "ResultStatus": "Succeeded", "UserId": who,
+            "Workload": "Exchange", "ClientIP": IP, "ObjectId": box, **kw}
+
+
+APP = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+
+def consent(everybody="False"):
+    return m365("Consent to application.", APP, who="ann@example.org", Workload="AzureActiveDirectory", RecordType=8, ModifiedProperties=[
+        {"Name": "ConsentContext.IsAdminConsent", "NewValue": everybody, "OldValue": ""}, {"Name": "ConsentAction.Permissions", "NewValue": "Scope: Mail.Read User.Read", "OldValue": ""}])
+
+
+def app_mail(app=APP, client="Client=REST;Client=RESTSystem"):
+    return m365("MailItemsAccessed", "ann@example.org", "10:30", "ann@example.org", AppId=app, Parameters=[{"Name": "MailAccessType", "Value": "Sync"}, {"Name": "ClientInfoString", "Value": client}])
+
+
+def given(who="adm"):
+    return m365("Add-MailboxPermission", Parameters=[{"Name": "Identity", "Value": "eve"}, {"Name": "User", "Value": who}, {"Name": "AccessRights", "Value": "FullAccess"}])
+
+
+def read_mail(who="adm@example.org", box="eve@example.org", kind=2):
+    return m365("MailItemsAccessed", box, "10:30", who, MailboxOwnerUPN=box, LogonType=kind)
+
+
+def useradd(who, day="Apr 19"):
+    return f"{day} 22:45:13 app1 useradd[2053]: new user: name={who}, UID=1003, GID=1003, home=/home/{who}, shell=/bin/bash"
+
+
+def ssh(who, ip=IP):
+    return f"Apr 19 23:01:00 app1 sshd[1082]: Accepted password for {who} from {ip} port 60189 ssh2"
+
+
+def web(way, path, at="02:17", ip=IP, code=200):
+    return f'{ip} - - [23/Jul/2026:07:{at} +0000] "{way} {path} HTTP/1.1" {code} 1439 "-" "Mozilla/5.0"'
+
+
+ADMIN = {"userName": "help", "policyArn": "arn:aws:iam::aws:policy/AdministratorAccess"}
+KEY = {"accessKey": {"accessKeyId": "AKIAEXAMPLENEW", "userName": "help", "status": "Active"}}
+TAKEOVER = [aws("CreateUser", "10:00", req={"userName": "help"}), aws("AttachUserPolicy", "10:01", req=ADMIN), aws("CreateAccessKey", "10:02", req={"userName": "help"}, resp=KEY)]
+METHOD = "User registered security info"
+
+# rule: (attack, [everyday, ...])
+RULES = {
+    "M365 Link Opened Before Defender Took the Mail Back": (
+        [click("m1"), taken("m1")],
+        [[click("m1"), taken("m2")],                                        # another mail
+         [taken("m1", "09:00"), click("m1", ActionType="ClickBlocked")],    # Defender stopped the click
+         [click("m1"), taken("m1", kind="Spam ZAP")],                       # advertising
+         [click(""), taken("")]]),
+    "Entra Application Used From the Address That Gave It a New Secret": (
+        [audit("Add service principal credentials", "DemoApp"), app_in("DemoApp")],
+        [[audit("Add service principal credentials", "DemoApp", ip=OFFICE), app_in("DemoApp")],      # its own server
+         [app_in("DemoApp", "09:00"), audit("Add service principal credentials", "DemoApp")],         # before the new secret
+         [audit("Add service principal credentials", "DemoApp"), app_in("OtherApp")],
+         [audit("Add service principal credentials", "DemoApp"), app_in("DemoApp", code="7000215")]]),
+    "Entra Sign-in Method or Device Registered After a Risky Sign-in": (
+        [user_in(), audit(METHOD, "ann@example.org", "10:05")],
+        [[user_in(risk="none"), audit(METHOD, "ann@example.org", "10:05")],
+         [user_in(code="50126"), audit(METHOD, "ann@example.org", "10:05")],                          # the risky sign-in was refused
+         [user_in(who="bob@example.org"), audit(METHOD, "ann@example.org", "10:05")]]),
+    "AWS New User With All Rights and a Sign-in Within an Hour": (
+        TAKEOVER,
+        [[TAKEOVER[0], TAKEOVER[2]],                                                                  # no rights
+         [{**TAKEOVER[0], "userAgent": "APN/1.0 HashiCorp/1.0 Terraform/1.9"}, *TAKEOVER[1:]],
+         [TAKEOVER[0], {**TAKEOVER[1], "errorCode": "AccessDenied"}, TAKEOVER[2]],
+         [TAKEOVER[0], TAKEOVER[1], aws("CreateAccessKey", "15:02", req={"userName": "help"}, resp=KEY)]]),
+    "AWS Key of Another User Made and Used From One Address": (
+        [TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW")],
+        [[TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW", ip=OFFICE)],                     # the program that got the key
+         [aws("CreateAccessKey", "10:02", req={"userName": "ann"}, resp=KEY), aws("GetUser", "10:09", who="AKIAEXAMPLENEW")]]),   # a new key of one's own
+    "Entra Device Registered After a Sign-in With a Device Code": (
+        [{**user_in(risk="none"), "AuthenticationProtocol": "deviceCode"}, audit("Register device", "PC-1", "10:05")],
+        [[user_in(risk="none"), audit("Register device", "PC-1", "10:05")],                           # an ordinary sign-in
+         [{**user_in(risk="none"), "AuthenticationProtocol": "deviceCode"}, audit("Register device", "PC-1", "10:05", ip=OFFICE)],
+         [{**user_in(risk="none", code="50199"), "AuthenticationProtocol": "deviceCode"}, audit("Register device", "PC-1", "10:05")]]),
+    "Entra Device Registered and Removed Again Within an Hour": (
+        [audit("Register device", "PC-1"), audit("Unregister device", "PC-1", "10:05")],
+        [[audit("Register device", "PC-1"), audit("Unregister device", "PC-2", "10:05")],
+         [audit("Register device", "PC-1"), audit("Unregister device", "PC-1", "15:05")]]),
+    "Entra Sign-in Method Added After a Refused Second Factor": (
+        [user_in(code="500121"), audit(METHOD, "ann@example.org", "10:30")],
+        [[user_in(code="50126"), audit(METHOD, "ann@example.org", "10:30")], [user_in(code="500121"), audit(METHOD, "ann@example.org", "10:30", ip=OFFICE)]]),
+    "M365 New Sign-in Method, Then the Mailbox Searched for Payments": (
+        [m365("User registered security info", at="10:00"), m365("SearchQueryInitiatedExchange", at="10:20", QueryText="bank details")],
+        [[m365("User registered security info", at="10:00"), m365("SearchQueryInitiatedExchange", at="10:20", QueryText="holiday plan")], [m365("SearchQueryInitiatedExchange", at="10:20", QueryText="bank details")]]),
+    "M365 Application Got Consent From a User and Read the Mail": (
+        [consent(), app_mail()], [[consent(), app_mail("7c9e6679-7425-40de-944b-e07fc1f90ae7")], [consent("True"), app_mail()], [consent(), app_mail(client="Client=OWA")]]),
+    "M365 Administrator Opened a Mailbox and Read It": (
+        [given(), read_mail()],
+        [[given("bob"), read_mail("bob@example.org")],                                                # rights for somebody else
+         [given(), read_mail(box="adm@example.org", kind=0)], [given(), read_mail(box="dan@example.org")]]),
+    "M365 Rights on a Mailbox Given and Removed by the Same Administrator": (
+        [given(), m365("Remove-MailboxPermission", at="16:00")],
+        [[given(), m365("Remove-MailboxPermission", at="16:00", box="dan@example.org")], [given(), m365("Remove-MailboxPermission", at="16:00", who="other@example.org")]]),
+    "Linux New Account Signs In From the Internet Within a Day": (
+        [useradd("dora"), ssh("dora")],
+        [[useradd("dora"), ssh("dora", ip="10.0.0.7")], [useradd("dora"), ssh("emil")], [useradd("dora", "Apr 17"), ssh("dora")]]),
+    "Web Script Uploaded and Opened by the Same Visitor": (
+        [web("POST", "/shop/upload/"), web("GET", "/shop/files/a.php?x=1", "02:40")],
+        [[web("POST", "/shop/upload/"), web("GET", "/shop/files/a.png", "02:40")], [web("POST", "/shop/upload/"), web("GET", "/shop/files/a.php", "02:40", OFFICE)],
+         [web("POST", "/shop/upload/"), web("GET", "/shop/files/a.php", "02:40", code=404)], [web("POST", "/shop/upload/"), web("GET", "/shop/files/a.php", "40:40")]]),
+}
+
+
+def lines(rows):
+    return "\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows)
+
+
+def found(rows):
+    text = lines(rows)
+    out = X._read_piece("c", "r", text, lambda *a, **k: None, use_model=False)[0]
+    return {r["n"]["rule"]: r["n"] for r in out if "correlation" in (r.get("raw") or {})}
+
+
+class Chains(unittest.TestCase):
+    with open(os.path.join(S.CLOUD_BUNDLED, "intact_chains.yml"), encoding="utf-8") as _h:
+        docs = [d for d in yaml.safe_load_all(_h) if d]
+
+    def test_each_rule_has_its_examples_and_fires_on_the_attack_only(self):
+        self.assertEqual({d["title"] for d in self.docs if "correlation" in d}, set(RULES))
+        for title, (attack, everyday) in RULES.items():
+            with self.subTest(title):
+                self.assertIn(title, found(attack))
+                self.assertIn(title, found(attack[::-1]), "the order in the file is not the order in time")
+            for i, rows in enumerate(everyday):
+                with self.subTest(title, everyday=i):
+                    self.assertNotIn(title, found(rows))
+
+    def test_one_link_alone_is_no_detection(self):
+        for title, (attack, _) in RULES.items():
+            for row in attack:
+                out = X._read_piece("c", "r", lines([row]), lambda *a, **k: None, use_model=False)[0]
+                said = str([r["n"].get("detected_by") for r in out])
+                for d in self.docs:
+                    if "name" in d:
+                        self.assertNotIn(d["title"], said)
+
+    def test_the_finding_names_its_links_and_who(self):
+        n = found(RULES["M365 Link Opened Before Defender Took the Mail Back"][0])["M365 Link Opened Before Defender Took the Mail Back"]
+        self.assertIn("M365 Link Opened in a Mail, then M365 Mail Judged Malicious After It Was Delivered within 7 days", n["message"])
+        self.assertEqual((n["severity"], n["user"], n["ts"][:16], n["until"][:16]), ("high", "ann@example.org", "2026-09-01T10:00", "2026-09-01T10:20"))
+
+    def test_two_files_of_one_export_are_joined(self):
+        from services.fusion import native
+        counts = native.sigma().counts()
+        for row in RULES["M365 Link Opened Before Defender Took the Mail Back"][0]:
+            s = X._read_piece("c", "r", lines([row]), lambda *a, **k: None, use_model=False)[1]
+            counts.add(s.pop("counted", None))
+        self.assertIn("M365 Link Opened Before Defender Took the Mail Back", str(counts.rows()))
+
+    def test_a_chain_without_a_shared_thing_is_refused(self):
+        base = {"title": "a", "name": "a", "logsource": {"product": "x"}, "detection": {"s": {"f": "1"}, "condition": "s"}}
+        for bad in ({"rules": ["a", "a"]}, {"rules": ["a"], "group-by": ["h"]}):
+            with self.assertRaises(S.Unsupported):
+                S.compile_correlation({"title": "t", "correlation": {"type": "temporal", "timespan": "1h", **bad}}, {"a": base})
+
+
+if __name__ == "__main__":
+    unittest.main()

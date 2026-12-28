@@ -908,3 +908,170 @@ correlation:
 falsepositives:
 - An inventory or security scanner of the company
 level: medium
+---
+title: AWS Role Put Into an Instance Profile By A Person
+id: 8710109b-b2d2-5033-a59d-afc1b58cfa84
+status: experimental
+description: A person put a role into an instance profile with a program, not in the console. Each machine with this profile then has the rights of the role.
+references:
+- https://attack.mitre.org/techniques/T1098/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+- attack.t1578.002
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: AddRoleToInstanceProfile
+    intact.person: 'true'
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not console and not failed
+falsepositives:
+- An administrator who sets up a new kind of server by command
+level: medium
+---
+title: AWS Database Restored From a Copy By A Person
+id: 78fb7db5-3d52-5c8f-aa6a-ce5c12e25d35
+status: experimental
+description: A person made a new database from a stored copy with a program, not in the console. The copy opens with a new password, so its maker reads all data without the old one.
+references:
+- https://attack.mitre.org/techniques/T1578/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.defense-evasion
+- attack.t1578.002
+- attack.t1530
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: rds.amazonaws.com
+    eventName:
+    - RestoreDBInstanceFromDBSnapshot
+    - RestoreDBClusterFromSnapshot
+    - RestoreDBInstanceToPointInTime
+    - RestoreDBClusterToPointInTime
+    - RestoreDBInstanceFromS3
+    intact.person: 'true'
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not console and not failed
+falsepositives:
+- A test of the backups, or a repair
+level: medium
+---
+title: AWS Database Master Password Changed By A Person
+id: d5159fd5-6fc1-5ab7-8c6b-f9f3045614e8
+status: experimental
+description: A person set a new master password of a database with a program, not in the console. Who knows it reads and changes all data.
+references:
+- https://attack.mitre.org/techniques/T1098/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098
+- attack.t1556
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: rds.amazonaws.com
+    eventName:
+    - ModifyDBInstance
+    - ModifyDBCluster
+    requestParameters.masterUserPassword|exists: true
+    intact.person: 'true'
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not console and not failed
+falsepositives:
+- A planned change of the password
+level: medium
+---
+title: AWS Stack Works With the Rights of Another Role
+id: 900e5df3-2a14-52c0-a678-dc41e7e77791
+status: experimental
+description: A person started or changed a CloudFormation stack and gave it a role. The stack does what the role may do, also what the person may not.
+references:
+- https://attack.mitre.org/techniques/T1098/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.execution
+- attack.t1098.003
+- attack.t1078.004
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: cloudformation.amazonaws.com
+    eventName:
+    - CreateStack
+    - UpdateStack
+    - CreateChangeSet
+    requestParameters.roleARN|re: \S
+    intact.person: 'true'
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not console and not failed
+falsepositives:
+- A company that gives its stacks a role as a rule
+level: medium
+---
+title: AWS Outside Address Receives the Messages of a Topic
+id: 59e055b4-66f0-54b9-abb2-361575d290a5
+status: experimental
+description: A person let a mail address, a phone or a web address receive all messages of a topic, with a program, not in the console. Alarms and data can leave in this way.
+references:
+- https://attack.mitre.org/techniques/T1537/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1537
+- attack.t1567
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: sns.amazonaws.com
+    eventName: Subscribe
+    requestParameters.protocol:
+    - email
+    - email-json
+    - sms
+    - http
+    - https
+    intact.person: 'true'
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not console and not failed
+falsepositives:
+- An administrator who adds an address for alarms by command
+level: medium

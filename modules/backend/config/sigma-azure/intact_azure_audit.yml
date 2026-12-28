@@ -1711,3 +1711,79 @@ correlation:
 falsepositives:
 - A report or migration script of the administrators
 level: medium
+---
+title: Entra Restricted or Hidden Administrative Unit Created
+id: 2dd5e49d-7c7b-50d4-baac-95df0262f43e
+status: experimental
+description: A new administrative unit keeps other administrators out, or hides its members. An attacker puts an own account into it, and nobody can switch that account off.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/entra-id/entra-id.persistence.restricted-au.md
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/entra-id/entra-id.persistence.hidden-au.md
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1098
+- attack.t1564.002
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  new:
+    OperationName|startswith: Add administrative unit
+  kind:
+    TargetResources|re: (?is)IsMemberManagementRestricted"[^}]*newValue"[^}]*true|HiddenMembership
+  condition: new and kind
+falsepositives:
+- A company that protects the accounts of its managers
+level: medium
+---
+title: Entra Account Put Into a Restricted Administrative Unit
+id: d69c5b88-d2a9-5623-bdb3-b1d8c1286957
+status: experimental
+description: An account became a member of a unit in which other administrators cannot change it. Nobody can then stop this account or set a new password.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/entra-id/entra-id.persistence.restricted-au.md
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1098
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  add:
+    OperationName|startswith: Add member to restricted management administrative unit
+  condition: add
+falsepositives:
+- A company that protects the accounts of its managers
+level: medium
+---
+title: Azure Account Gave Itself Access to a Vault
+id: cc837674-70db-56b3-904e-5945d1311953
+status: experimental
+description: An account added itself to the access policy of a vault. It can then read the secrets, keys or certificates that it could not read before.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/cloud/azure/activity_logs/azure_keyvault_modified_or_deleted.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.privilege-escalation
+- attack.t1555.006
+- attack.t1098
+logsource:
+  product: azure
+  service: intact
+detection:
+  self:
+    intact.cloud: keyvault
+    intact.self_access: 'true'
+    intact.ok: 'true'
+  condition: self
+falsepositives:
+- An administrator who corrects an error in the vault
+level: medium

@@ -1,0 +1,969 @@
+# Two or more events about the same thing, in the log of one cloud or of two (2026-12-28): Sigma "temporal" rules.
+# Generic: no organisation, account or tool brand name.
+#   - Alone, each event is ordinary, or too weak to say. Together, on the same mail, account, key or address, they are an act.
+#   - `aliases` gives the field of each log. A row without the shared value joins nothing.
+#   - A base rule is no detection of its own, except where `generate: true` stands.
+# Levels: high only where a product already judged one of the events or where all of the takeover steps are there.
+---
+title: M365 Link Opened in a Mail
+name: chain_m365_click
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a01
+status: experimental
+description: A user opened a link in a mail, and Defender did not stop it.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: defender_mail
+detection:
+  click:
+    ActionType: ClickAllowed
+  through:
+    IsClickedThrough: 'True'
+  condition: click or through
+level: informational
+---
+title: M365 Mail Judged Malicious After It Was Delivered
+name: chain_m365_mail_taken_back
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a02
+status: experimental
+description: Defender took back a mail that it had delivered, because it is phishing or malware.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: defender_mail
+detection:
+  taken:
+    ActionType:
+    - Phish ZAP
+    - Malware ZAP
+  condition: taken
+level: informational
+---
+title: M365 Link Opened Before Defender Took the Mail Back
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a03
+status: experimental
+description: A user opened the link in a mail, and Defender judged the mail to be phishing or malware later. The user saw the attacker's page or file before that. Look at the sign-ins and at the machine of this user from this moment.
+references:
+- https://learn.microsoft.com/en-us/defender-office-365/zero-hour-auto-purge
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-emailpostdeliveryevents-table
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-urlclickevents-table
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.002
+- attack.t1204.001
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_m365_click
+  - chain_m365_mail_taken_back
+  group-by:
+  - NetworkMessageId
+  timespan: 7d
+falsepositives:
+- A test of the company with its own phishing mails
+level: high
+---
+title: Entra Secret or Certificate Added to an Application
+name: chain_entra_app_secret
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a11
+status: experimental
+description: An application got a new secret or certificate.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  add:
+    intact.act: credential-added
+    intact.ok: 'true'
+  condition: add
+level: informational
+---
+title: Entra Application Signed In
+name: chain_entra_app_sign_in
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a12
+status: experimental
+description: An application signed in with its own secret or certificate.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: intact
+detection:
+  app:
+    intact.cloud: app-sign-in
+    intact.managed: 'false'
+    intact.secret: right
+  condition: app
+level: informational
+---
+title: Entra Application Used From the Address That Gave It a New Secret
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a13
+status: experimental
+description: One address added a secret or a certificate to an application and then signed in as this application. An attacker does this to keep the rights of the application after the stolen account is closed.
+references:
+- https://attack.mitre.org/techniques/T1098/001/
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20Entra%20ID/Analytic%20Rules/NewAppOrServicePrincipalCredential.yaml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+- attack.t1078.004
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_entra_app_secret
+  - chain_entra_app_sign_in
+  group-by:
+  - app
+  - address
+  aliases:
+    app:
+      chain_entra_app_secret: intact.object
+      chain_entra_app_sign_in: intact.app_name
+    address:
+      chain_entra_app_secret: intact.ip
+      chain_entra_app_sign_in: intact.ip
+  timespan: 1d
+falsepositives:
+- A developer who makes a secret and tests it from the same computer
+level: medium
+---
+title: Entra Sign-in That Entra Calls Risky
+name: chain_entra_risky_sign_in
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a21
+status: experimental
+description: A sign-in succeeded, and Entra gave it a medium or high risk.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  risk:
+    intact.cloud: user-sign-in
+    intact.ok: 'true'
+    intact.risk:
+    - medium
+    - high
+  condition: risk
+level: informational
+---
+title: Entra Sign-in Method Registered
+name: chain_entra_method
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a22
+status: experimental
+description: A user registered a new way to sign in.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  method:
+    intact.op:
+    - User registered security info
+    - User registered all required security info
+    - User changed default security info
+    - Register device
+    intact.ok: 'true'
+  condition: method
+level: informational
+---
+title: Entra Sign-in Method or Device Registered After a Risky Sign-in
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a23
+status: experimental
+description: A sign-in that Entra calls risky succeeded, and within a day the same account registered a new sign-in method or a device. With it, an attacker keeps the account after the password is changed.
+references:
+- https://attack.mitre.org/techniques/T1098/005/
+- https://learn.microsoft.com/en-us/entra/identity/authentication/howto-authentication-methods-activity
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+- attack.t1556.006
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_entra_risky_sign_in
+  - chain_entra_method
+  group-by:
+  - account
+  aliases:
+    account:
+      chain_entra_risky_sign_in: intact.actor
+      chain_entra_method: intact.actor
+  timespan: 1d
+falsepositives:
+- An employee who travels and sets up a new phone
+level: high
+---
+title: AWS User Created
+name: chain_aws_user
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a31
+status: experimental
+description: A new IAM user was made.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  made:
+    eventSource: iam.amazonaws.com
+    eventName: CreateUser
+  refused:
+    errorCode|re: .+
+  tool:
+    userAgent|re: (?i)(terraform|cloudformation|pulumi|ansible|crossplane)
+  condition: made and not refused and not tool
+level: informational
+---
+title: AWS Administrator Policy Attached to a User
+name: chain_aws_admin
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a32
+status: experimental
+description: A user got a policy with all rights.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  policy:
+    eventSource: iam.amazonaws.com
+    eventName: AttachUserPolicy
+    requestParameters.policyArn|contains:
+    - AdministratorAccess
+    - IAMFullAccess
+    - PowerUserAccess
+  own:
+    eventSource: iam.amazonaws.com
+    eventName: PutUserPolicy
+    requestParameters.policyDocument|re: (?is)"Action"\s*:\s*\[?\s*"\*"
+  refused:
+    errorCode|re: .+
+  condition: (policy or own) and not refused
+level: informational
+---
+title: AWS Sign-in Made for a User
+name: chain_aws_sign_in_made
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a33
+status: experimental
+description: A user got an access key or a password.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  key:
+    eventSource: iam.amazonaws.com
+    eventName:
+    - CreateAccessKey
+    - CreateLoginProfile
+  refused:
+    errorCode|re: .+
+  condition: key and not refused
+level: informational
+---
+title: AWS New User With All Rights and a Sign-in Within an Hour
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a34
+status: experimental
+description: From one address, somebody made a user, gave it all rights, and made a key or a password for it, by hand and within an hour. An attacker makes such a second administrator to stay in the account.
+references:
+- https://attack.mitre.org/techniques/T1136/003/
+- https://attack.mitre.org/techniques/T1098/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1136.003
+- attack.t1098.003
+correlation:
+  type: temporal
+  rules:
+  - chain_aws_user
+  - chain_aws_admin
+  - chain_aws_sign_in_made
+  group-by:
+  - requestParameters.userName
+  - sourceIPAddress
+  timespan: 1h
+falsepositives:
+- The first administrator of a new account
+level: high
+---
+title: AWS Access Key Made for Another User
+name: chain_aws_key_for_other
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a41
+status: experimental
+description: Somebody made an access key for another user.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  key:
+    eventSource: iam.amazonaws.com
+    eventName: CreateAccessKey
+    intact.acts_on_other_user: 'true'
+  condition: key
+level: informational
+---
+title: AWS Access Key Used
+name: chain_aws_key_used
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a42
+status: experimental
+description: A call with a long-term access key.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  used:
+    userIdentity.accessKeyId|startswith: AKIA
+  condition: used
+level: informational
+---
+title: AWS Key of Another User Made and Used From One Address
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a43
+status: experimental
+description: Somebody made an access key for another user and then used this key from the same address, so one person acts as two users. An attacker does this to change to an account with more rights.
+references:
+- https://attack.mitre.org/techniques/T1098/001/
+- https://attack.mitre.org/techniques/T1078/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.001
+- attack.t1078.004
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_aws_key_for_other
+  - chain_aws_key_used
+  group-by:
+  - key
+  - sourceIPAddress
+  aliases:
+    key:
+      chain_aws_key_for_other: responseElements.accessKey.accessKeyId
+      chain_aws_key_used: userIdentity.accessKeyId
+  timespan: 1d
+falsepositives:
+- An administrator who makes a key for a program and tests it
+level: medium
+---
+title: Entra Sign-in With a Device Code
+name: chain_entra_device_code
+id: 1d450b64-462b-5d75-bd1d-d8fe29b80eeb
+status: experimental
+description: A sign-in succeeded with a code that was typed on another computer.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  code:
+    intact.cloud: user-sign-in
+    intact.ok: 'true'
+  now:
+    AuthenticationProtocol: deviceCode
+  moved:
+    OriginalTransferMethod: deviceCodeFlow
+  condition: code and (now or moved)
+level: informational
+---
+title: Entra Device Registered
+name: chain_entra_device
+id: 19f1b36a-6041-5399-9b17-e0dd24ab83a8
+status: experimental
+description: A user registered a device.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  device:
+    intact.op|startswith: Register device
+    intact.ok: 'true'
+  condition: device
+level: informational
+---
+title: Entra Device Registered After a Sign-in With a Device Code
+id: f3169577-b33c-5f35-88d9-320ace83242e
+status: experimental
+description: An account signed in with a device code, and within an hour the same address registered a device for this account. An attacker who tricked the user into typing the code gets lasting access
+  in this way, also after a new password.
+references:
+- https://attack.mitre.org/techniques/T1098/005/
+- https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-authentication-flows
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.005
+- attack.t1528
+correlation:
+  type: temporal
+  rules:
+  - chain_entra_device_code
+  - chain_entra_device
+  group-by:
+  - account
+  - address
+  aliases:
+    account:
+      chain_entra_device_code: intact.actor
+      chain_entra_device: intact.actor
+    address:
+      chain_entra_device_code: intact.ip
+      chain_entra_device: intact.ip
+  timespan: 1h
+falsepositives:
+- An administrator who sets up a meeting room device
+level: high
+---
+title: Entra Device Removed
+name: chain_entra_device_gone
+id: 26d5e513-ef91-54d8-a385-f1241d7bd991
+status: experimental
+description: A device was removed from the directory.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  device:
+    intact.op|startswith:
+    - Unregister device
+    - Delete device
+    intact.ok: 'true'
+  condition: device
+level: informational
+---
+title: Entra Device Registered and Removed Again Within an Hour
+id: 87a14f2b-ad00-5c78-8947-479668a5a531
+status: experimental
+description: A device was in the directory for less than an hour. Attack tools register one, take the lasting token and remove the device to hide it.
+references:
+- https://attack.mitre.org/techniques/T1098/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1098.005
+- attack.t1070
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_entra_device
+  - chain_entra_device_gone
+  group-by:
+  - device
+  aliases:
+    device:
+      chain_entra_device: intact.object
+      chain_entra_device_gone: intact.object
+  timespan: 1h
+falsepositives:
+- An employee or the help desk who tries the setup of a computer twice
+level: medium
+---
+title: Linux Account Created
+name: chain_linux_new_account
+id: bcef61ea-c9ad-5de9-a3da-c77c5b5bd565
+status: experimental
+description: An account was made on a Linux machine.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: server
+  service: line
+detection:
+  new:
+    intact.new_user|re: \S
+  condition: new
+level: informational
+---
+title: Linux SSH Sign-in From a Public Address
+name: chain_linux_ssh_public
+id: c7cdcfd7-7752-560e-bf4d-603917d27d77
+status: experimental
+description: An account signed in over SSH from the internet.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: server
+  service: line
+detection:
+  ssh:
+    text|re: 'sshd(?:-session)?(?:\[\d+\])?: +Accepted (?:password|publickey|keyboard)'
+  inside:
+    intact.client|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 100.64.0.0/10
+  condition: ssh and not inside
+level: informational
+---
+title: Linux New Account Signs In From the Internet Within a Day
+id: 302a8315-f628-58b5-b0fb-9b9a47e6aceb
+status: experimental
+description: An account was made, and within a day it signed in over SSH from a public address. An attacker makes an own account in this way to come back.
+references:
+- https://attack.mitre.org/techniques/T1136/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1136.001
+- attack.t1078.003
+- attack.t1021.004
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_linux_new_account
+  - chain_linux_ssh_public
+  group-by:
+  - account
+  aliases:
+    account:
+      chain_linux_new_account: intact.new_user
+      chain_linux_ssh_public: intact.user
+  timespan: 1d
+falsepositives:
+- An administrator who makes an account for a colleague who works from home
+level: medium
+---
+title: Web File Sent to an Upload Page
+name: chain_web_upload
+id: 84417acf-8a72-52da-bd50-198ad86fd7c2
+status: experimental
+description: A visitor sent data to a page of the web site that takes files.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: server
+  service: web
+detection:
+  up:
+    cs-method:
+    - POST
+    - PUT
+    cs-uri-stem|re: (?i)upload|/(?:import|attach|media-new|async-upload|filemanager|elfinder)
+  condition: up
+level: informational
+---
+title: Web Script in a Folder for Uploaded Files Opened
+name: chain_web_script_opened
+id: 8efd511d-b42c-5b2b-b85f-d2bfebd413f0
+status: experimental
+description: A visitor opened a script in a folder that holds the files of visitors.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: server
+  service: web
+detection:
+  page:
+    cs-uri-stem|re: (?i)/(?:uploads?|files|attachments?|images?|img|media|tmp|temp|avatars?|documents)/(?:[^?]*/)?[^/?]+\.(?:php\d?|phtml|phar|jspx?|aspx?|ashx|asmx|cfm|cgi|pl)$
+    sc-status: '200'
+  condition: page
+level: informational
+---
+title: Web Script Uploaded and Opened by the Same Visitor
+id: ffc3c70c-dfdd-56e4-b059-3565f4c921d1
+status: experimental
+description: An address sent a file to an upload page, and within 10 minutes it opened a script in the folder for uploaded files. This is how a web shell gets onto a server.
+references:
+- https://attack.mitre.org/techniques/T1505/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1505.003
+- attack.t1190
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_web_upload
+  - chain_web_script_opened
+  group-by:
+  - c-ip
+  timespan: 10m
+falsepositives:
+- A web application that serves uploaded files through a script in the same folder
+level: high
+---
+title: M365 Administrator Gave an Own Account the Rights on a Mailbox
+name: chain_m365_mailbox_given
+id: 89a35518-8aff-51b5-b876-e48bf4c89d57
+status: experimental
+description: Somebody gave rights on a mailbox.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: audit
+detection:
+  give:
+    Operation:
+    - Add-MailboxPermission
+    - Add-MailboxFolderPermission
+    intact.ok: 'true'
+    Parameters.AccessRights|contains:
+    - FullAccess
+    - Owner
+    - Editor
+    - Reviewer
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  condition: give and not own
+level: informational
+---
+title: M365 Mailbox of Another Person Read
+name: chain_m365_other_mailbox_read
+id: 7f4e27a3-0381-5a9f-958d-63ddbe6157ef
+status: experimental
+description: Somebody read or searched a mailbox that is not the own one.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: audit
+detection:
+  read:
+    Operation:
+    - MailItemsAccessed
+    - SearchQueryInitiatedExchange
+    - MessageBind
+    - FolderBind
+    LogonType:
+    - '1'
+    - '2'
+  condition: read
+level: informational
+---
+title: M365 Rights on a Mailbox Removed
+name: chain_m365_mailbox_taken
+id: f900c253-055c-5635-a6a2-6b428b1b8013
+status: experimental
+description: Somebody removed rights on a mailbox.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: audit
+detection:
+  take:
+    Operation:
+    - Remove-MailboxPermission
+    - Remove-MailboxFolderPermission
+    intact.ok: 'true'
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  condition: take and not own
+level: informational
+---
+title: M365 Administrator Opened a Mailbox and Read It
+id: fd5bf957-77fa-59d2-820b-bad46bd10f24
+status: experimental
+description: An administrator gave rights on the mailbox of another person and then read it with the same account within three days. The help desk gives rights to others, not to itself.
+references:
+- https://attack.mitre.org/techniques/T1098/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.persistence
+- attack.t1114.002
+- attack.t1098.002
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_m365_mailbox_given
+  - chain_m365_other_mailbox_read
+  group-by:
+  - actor
+  - mailbox
+  aliases:
+    actor:
+      chain_m365_mailbox_given: UserId
+      chain_m365_other_mailbox_read: UserId
+    mailbox:
+      chain_m365_mailbox_given: ObjectId
+      chain_m365_other_mailbox_read: MailboxOwnerUPN
+  timespan: 3d
+falsepositives:
+- A mailbox of a person who left the company, or a legal case
+level: high
+---
+title: M365 Rights on a Mailbox Given and Removed by the Same Administrator
+id: cc62608b-68d2-5373-b7c4-3d8330a89a6b
+status: experimental
+description: An administrator gave rights on a mailbox and removed them within a week. This can hide that somebody read it.
+references:
+- https://attack.mitre.org/techniques/T1098/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+- attack.t1098.002
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_m365_mailbox_given
+  - chain_m365_mailbox_taken
+  group-by:
+  - actor
+  - mailbox
+  aliases:
+    actor:
+      chain_m365_mailbox_given: UserId
+      chain_m365_mailbox_taken: UserId
+    mailbox:
+      chain_m365_mailbox_given: ObjectId
+      chain_m365_mailbox_taken: ObjectId
+  timespan: 7d
+falsepositives:
+- Rights for the time of a holiday or a repair
+level: medium
+---
+title: Entra Second Factor Refused
+name: chain_entra_mfa_refused
+id: c6d22874-8e8c-5398-8206-46d5828f1f07
+status: experimental
+description: A password was correct, and the second factor was refused or not answered.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  a:
+    ResultType: '500121'
+  b:
+    status.errorCode: '500121'
+  c:
+    properties.status.errorCode: '500121'
+  condition: a or b or c
+level: informational
+---
+title: Entra Sign-in Method Added
+name: chain_entra_method_added
+id: c22efdb6-a9b0-52ee-ab6d-20da2619ff94
+status: experimental
+description: A user registered a new sign-in method.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  new:
+    intact.op|startswith:
+    - User registered security info
+    - User registered all required security info
+    intact.ok: 'true'
+  condition: new
+level: informational
+---
+title: Entra Sign-in Method Added After a Refused Second Factor
+id: b9daf5d4-8126-5bff-9dda-cb072c670291
+status: experimental
+description: The second factor of an account was refused, and within a day the same address added a new sign-in method to this account. The owner of the new method needs the user no longer.
+references:
+- https://attack.mitre.org/techniques/T1621/
+- https://attack.mitre.org/techniques/T1098/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.005
+- attack.t1621
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_entra_mfa_refused
+  - chain_entra_method_added
+  group-by:
+  - account
+  - address
+  aliases:
+    account:
+      chain_entra_mfa_refused: intact.actor
+      chain_entra_method_added: intact.actor
+    address:
+      chain_entra_mfa_refused: intact.ip
+      chain_entra_method_added: intact.ip
+  timespan: 1d
+falsepositives:
+- A user who gets a new telephone
+level: medium
+---
+title: M365 Mailbox Searched for Payment Words
+name: chain_m365_money_search
+id: 54823d31-da2b-517b-90d7-8c15cd07b52c
+status: experimental
+description: A search of a mailbox for a word about payments.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: audit
+detection:
+  q:
+    intact.query|re: \b(?:invoice|payment|remittance|wire|bank|iban|swift|payroll|ach|routing|transfer|billing|purchase order|direct deposit)s?\b
+  condition: q
+level: informational
+---
+title: M365 New Sign-in Method, Then the Mailbox Searched for Payments
+id: cd3435f0-0cb7-56f0-a815-fc2ebbc52f25
+status: experimental
+description: An account got a new sign-in method. Within a day the same address searched its mailbox for words about payments. A thief who has just taken an account does this before false bank details go
+  out.
+references:
+- https://attack.mitre.org/techniques/T1114/002/
+- https://attack.mitre.org/techniques/T1098/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.persistence
+- attack.t1114.002
+- attack.t1098.005
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_m365_method_added
+  - chain_m365_money_search
+  group-by:
+  - intact.actor
+  - intact.ip
+  timespan: 1d
+falsepositives:
+- A new colleague in the finance department
+level: medium
+---
+title: M365 Sign-in Method Added
+name: chain_m365_method_added
+id: 51334e0c-7796-5e1a-807a-283c5134524d
+status: experimental
+description: A user registered a new sign-in method.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: audit
+detection:
+  new:
+    intact.op|startswith:
+    - User registered security info
+    - User registered all required security info
+    intact.ok: 'true'
+  condition: new
+level: informational
+---
+title: M365 User Gave Consent to an Application
+name: chain_m365_user_consent
+id: 290d2cac-aa4a-58d9-9206-c6d4e43d46a2
+status: experimental
+description: A user gave an application rights on the user's own data.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: audit
+detection:
+  'yes':
+    intact.act: consent-user
+    intact.ok: 'true'
+  condition: 'yes'
+level: informational
+---
+title: M365 Application Read Mail
+name: chain_m365_app_read_mail
+id: b85aee96-4924-53f4-9c5a-1c120dc62313
+status: experimental
+description: An application read mail through Microsoft Graph.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: m365
+  service: audit
+detection:
+  read:
+    Operation: MailItemsAccessed
+    AppId|re: \S
+  graph:
+    ClientInfoString|contains: REST
+  graph2:
+    Parameters.ClientInfoString|contains: REST
+  condition: read and (graph or graph2)
+level: informational
+---
+title: M365 Application Got Consent From a User and Read the Mail
+id: 14012318-a223-51ec-8343-9bfa9711b908
+status: experimental
+description: 'A user gave consent to an application. Within a day this application read the mailbox of the user. This is the aim of a consent mail: the application keeps its access when the password changes.'
+references:
+- https://attack.mitre.org/techniques/T1528/
+- https://learn.microsoft.com/en-us/defender-office-365/detect-and-remediate-illicit-consent-grants
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1114.002
+- attack.t1528
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_m365_user_consent
+  - chain_m365_app_read_mail
+  group-by:
+  - user
+  - app
+  aliases:
+    user:
+      chain_m365_user_consent: intact.actor
+      chain_m365_app_read_mail: intact.actor
+    app:
+      chain_m365_user_consent: ObjectId
+      chain_m365_app_read_mail: AppId
+  timespan: 1d
+falsepositives:
+- A user who connects a known application with the mailbox
+level: medium

@@ -233,6 +233,8 @@ RULES = {
         [ex("New-ManagementRoleAssignment", Role="ApplicationImpersonation", User="mal"), ex("New-ManagementRoleAssignment", Role="Application Mail.Read", App="x")],
         [ex("New-ManagementRoleAssignment", Role="View-Only Recipients", User="x"), ex("New-ManagementRoleAssignment", Role="Application Mail.Read", App="x", CustomResourceScope="Shop")]),
     "M365 Member Added to a Powerful Exchange or Compliance Role Group": ([ex("Add-RoleGroupMember", Identity="eDiscoveryManager", Member="mal"), ex("Add-RoleGroupMember", Identity="Organization Management", Member="mal")], [ex("Add-RoleGroupMember", Identity="Help Desk", Member="x")]),
+    "M365 One User Signs In With Many Kinds of Computer at Once": ([m365("UserLoggedIn", i, "AzureActiveDirectory", DeviceProperties=[{"Name": "OS", "Value": o}]) for i, o in enumerate(("Windows10", "MacOs", "Linux", "Android"))],
+                                                                   [m365("UserLoggedIn", i, "AzureActiveDirectory", DeviceProperties=[{"Name": "OS", "Value": o}]) for i, o in enumerate(("Windows10", "Ios", "Windows10", "Ios"))]),
     "M365 Audit Log Turned Off": ([ex("Set-AdminAuditLogConfig", UnifiedAuditLogIngestionEnabled="False"), ex("Set-OrganizationConfig", AuditDisabled="True")], [ex("Set-AdminAuditLogConfig", UnifiedAuditLogIngestionEnabled="True"), ex("Set-OrganizationConfig", Name="x")]),
     "M365 Mailbox Taken Out of the Audit Log": ([ex("Set-MailboxAuditBypassAssociation", Identity="mal", AuditBypassEnabled="True"), ex("Set-Mailbox", AuditEnabled="False")], [ex("Set-MailboxAuditBypassAssociation", AuditBypassEnabled="False"), ex("Set-Mailbox", AuditEnabled="True")]),
     "M365 Mail Protection Rule or Policy Removed": ([ex("Disable-AntiPhishRule", Identity="x"), ex("Remove-SafeLinksPolicy", Identity="x")], [ex("New-SafeLinksPolicy", Name="x"), ex("Remove-Mailbox", Identity="x")]),
@@ -455,7 +457,7 @@ class Rules(unittest.TestCase):
     def test_the_same_event_in_other_exports(self):
         """In an envelope, and in Log Analytics (a_b_s for a.b)"""
         for title, (hits, _) in RULES.items():
-            if "correlation" in self.docs[title] or title.startswith("M365"):
+            if "correlation" in self.docs[title] or title.startswith("M365") or "CreationTime" in hits[0]:
                 continue
             law = {re.sub(r"\W", "_", k) + "_s": v for k, v in X._flat(hits[0]).items() if v not in (None, "")}
             forms = {"envelope": {"_index": "x", "_source": hits[0]}, "Log Analytics": {"TimeGenerated": at(0), **law}}
@@ -470,12 +472,12 @@ class Rules(unittest.TestCase):
         sent = {"Workload": "OfficeWorkload", "CreationTime": "TimeGenerated", "ObjectId": "OfficeObjectId", "Id": "OfficeId"}
         text = lambda v: json.dumps(v) if isinstance(v, (dict, list)) else v  # noqa: E731
         for title, (hits, _) in RULES.items():
-            if not title.startswith("M365") or "CreationTime" not in hits[0]:      # a table of Defender has one form
+            if "CreationTime" not in hits[0]:      # a table of Defender has one form
                 continue
             forms = {"Purview search": [{"CreationDate": r["CreationTime"], "UserIds": r["UserId"], "Operations": r["Operation"], "AuditData": json.dumps(r)} for r in hits],
                      "Sentinel": [{**{sent.get(k, k): text(v) for k, v in r.items()}, "Type": "OfficeActivity"} for r in hits],
                      "Elastic": [{"@timestamp": r["CreationTime"], "event": {"action": r["Operation"], "provider": r["Workload"], "outcome": "success"}, "user": {"id": r["UserId"]},
-                                  "o365": {"audit": {**r, **({"Parameters": {p["Name"]: p["Value"] for p in r["Parameters"]}} if "Parameters" in r else {})}}} for r in hits]}
+                                  "o365": {"audit": {**r, **({"Parameters": {p["Name"]: p["Value"] for p in r["Parameters"]}} if isinstance(r.get("Parameters"), list) else {})}}} for r in hits]}
             for name, rows in forms.items():
                 with self.subTest(f"{title}: {name}"):
                     for part in ([rows] if "correlation" in self.docs[title] else [[r] for r in rows]):

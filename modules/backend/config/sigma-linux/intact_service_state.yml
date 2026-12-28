@@ -1,0 +1,93 @@
+# Servers: what a service says about its own bad state (2026-12-28). Lines of a log; the facts come from
+# rust/fusion_rs/src/columns/server_log.rs.
+---
+title: Database Administrator Account Without a Password
+id: 054269e7-895a-537a-a312-dae441d21b04
+status: experimental
+description: The database says that an administrator account has no password. Everybody who reaches the database can read and change all data.
+references:
+- https://dev.mysql.com/doc/refman/8.4/en/default-privileges.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1078.001
+logsource:
+  product: server
+  service: line
+detection:
+  said:
+    text|re: (?i)\b(?:mysql|mariadb)\b.*\broot accounts? without password|'?root'?@\S+ (?:has|have) no password|root@\S+ is created with an empty password
+  condition: said
+falsepositives:
+- A new database before its first setup
+level: medium
+---
+title: Network Service Crashes Again and Again (counted event)
+name: intact_service_crashes
+id: fc2a0fe0-f217-5559-89ec-7d1c687c7859
+status: experimental
+description: 'Counted by: Network Service Crashes Again and Again'
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: server
+  service: line
+detection:
+  crash:
+    text|re: '\bkernel: .*\b(?:sshd|httpd|apache2|nginx|smbd|named|exim4?|master|smtpd|dovecot|imapd?|proftpd|vsftpd|mysqld|postgres|php-fpm[\d.]*|slapd|cupsd|squid|snmpd|openvpn|charon|java)\[\d+\]: segfault
+      at '
+  condition: crash
+level: informational
+---
+title: Network Service Crashes Again and Again
+id: 0fdfa785-fb47-577d-b74d-2c7733fd0b8f
+status: experimental
+description: A service that the network can reach crashed 5 times or more within 10 minutes. A failed attack on its memory looks like this, and so does a defective program.
+references:
+- https://attack.mitre.org/techniques/T1499/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.impact
+- attack.t1190
+- attack.t1499.004
+correlation:
+  type: event_count
+  rules:
+  - intact_service_crashes
+  group-by:
+  - intact.program
+  timespan: 10m
+  condition:
+    gte: 5
+falsepositives:
+- A defective program or library after an update
+level: medium
+---
+title: Attack or Chat-Bot Program Installed From the Package Source
+id: 600a11f1-3b27-52a1-bd32-19c2fa04a81b
+status: experimental
+description: The package manager installed a program that scans networks, guesses passwords, hides connections, mines coins or stays in chat rooms.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/linux/process_creation/proc_creation_lnx_install_suspicious_packages.yml
+author: SigmaHQ (list and condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.resource-development
+- attack.discovery
+- attack.t1588.002
+- attack.t1046
+logsource:
+  product: server
+  service: line
+detection:
+  log:
+    text|re: '(?i)^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d install (?:nmap|zenmap|masscan|zmap|hydra|medusa|ncrack|john|hashcat|nikto|sqlmap|dsniff|ettercap[\w-]*|proxychains\d*|metasploit[\w-]*|aircrack-ng|xmrig|eggdrop|psybnc|bitlbee|znc)(?::\w+)?
+      |\bInstalled: (?:\d+:)?(?:nmap|zenmap|masscan|zmap|hydra|medusa|ncrack|john|hashcat|nikto|sqlmap|dsniff|ettercap[\w-]*|proxychains\d*|metasploit[\w-]*|aircrack-ng|xmrig|eggdrop|psybnc|bitlbee|znc)-\d|\b(?:apt|apt-get|aptitude|yum|dnf|zypper|apk|pacman)\s(?:.*\s)?(?:install|add|-S\w*)\s(?:.*\s)?(?:nmap|zenmap|masscan|zmap|hydra|medusa|ncrack|john|hashcat|nikto|sqlmap|dsniff|ettercap[\w-]*|proxychains\d*|metasploit[\w-]*|aircrack-ng|xmrig|eggdrop|psybnc|bitlbee|znc)(?:\s|$)'
+  condition: log
+falsepositives:
+- An administrator who examines the own network
+level: medium
