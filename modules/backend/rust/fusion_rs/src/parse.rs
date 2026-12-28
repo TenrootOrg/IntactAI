@@ -16,6 +16,7 @@ mod lines;
 mod module;
 mod table;
 mod text;
+pub(crate) mod wazuh;
 mod window;
 pub(crate) mod windows;
 mod xml;

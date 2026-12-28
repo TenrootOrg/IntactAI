@@ -678,6 +678,56 @@ native:
       quiet: [{ESAAVVerdict: "NEGATIVE", suser: "a@x.example"}, {filter.quarantine.rule: "spam", envelope.from: "a@x.example"},
               {attackType: "Spam", fromAddress: "a@x.example"}, {reason: "virus", host: "ws01"}]
 
+  - id: mail-malicious-delivered
+    title: "Malicious mail that reached the mailbox"
+    reason: "the mail gateway or its sandbox called the message phishing or malware, and the message was delivered"
+    fields: [verdict_reason, verdictReason, detection_reason, sandbox_verdict, attachment_verdict]
+    match: '.*(phish|malware|malicious|credential[_ -]?(theft|harvest)|bec\b|business[_ -]email[_ -]compromise|ransomware|trojan).*'
+    and:
+      - fields: [final_verdict, finalVerdict, disposition, delivery_action, delivery_status, action, mail_action]
+        match: 'delivered( to inbox)?|deliver|allow(ed)?|accept(ed)?|released'
+      - fields: [sender, from, suser, fromAddress, "envelope.from", mail_from, recipient]
+        match: '.+@.+'
+    severity: medium
+    examples:
+      fires: [{final_verdict: "delivered", verdict_reason: "phishing_campaign", sender: "a@x.example"},
+              {final_verdict: "delivered", attachments.sandbox_verdict: "malicious", sender: "a@x.example"}]
+      quiet: [{final_verdict: "quarantined", verdict_reason: "phishing_campaign", sender: "a@x.example"},
+              {final_verdict: "delivered", attachments.sandbox_verdict: "clean", sender: "a@x.example"},
+              {final_verdict: "delivered", verdict_reason: "spam_content", sender: "a@x.example"}]
+
+  - id: mail-malicious-held
+    title: "Malicious mail stopped"
+    reason: "the mail gateway or its sandbox called the message phishing or malware, and held it. Look for the same sender in the mail that was delivered"
+    fields: [verdict_reason, verdictReason, detection_reason, sandbox_verdict, attachment_verdict]
+    match: '.*(phish|malware|malicious|credential[_ -]?(theft|harvest)|bec\b|business[_ -]email[_ -]compromise|ransomware|trojan).*'
+    and:
+      - fields: [final_verdict, finalVerdict, disposition, delivery_action, delivery_status, action, mail_action]
+        match: 'quarantined?|block(ed)?|reject(ed)?|h[eo]ld|drop(ped)?|discard(ed)?'
+      - fields: [sender, from, suser, fromAddress, "envelope.from", mail_from, recipient]
+        match: '.+@.+'
+    severity: low
+    examples:
+      fires: [{final_verdict: "quarantined", verdict_reason: "phishing_campaign", sender: "a@x.example"}]
+      quiet: [{final_verdict: "blocked", verdict_reason: "spam_content", sender: "a@x.example"}]
+
+  - id: mail-refused-by-owner-delivered
+    title: "Mail that failed the sender's own check, delivered"
+    reason: "DMARC failed, the owner of the sender's domain asks to reject such mail, and the gateway delivered it: the name of the sender is probably false"
+    fields: [dmarc_policy, dmarcPolicy]
+    match: 'reject'
+    and:
+      - fields: [dmarc, dmarc_result, dmarcResult]
+        match: 'fail(ed)?'
+      - fields: [final_verdict, finalVerdict, disposition, delivery_action, delivery_status, action, mail_action]
+        match: 'delivered( to inbox)?|deliver|allow(ed)?|accept(ed)?|released'
+    severity: medium
+    examples:
+      fires: [{auth_results.dmarc: "fail", auth_results.dmarc_policy: "reject", final_verdict: "delivered"}]
+      quiet: [{auth_results.dmarc: "fail", auth_results.dmarc_policy: "none", final_verdict: "delivered"},
+              {auth_results.dmarc: "fail", auth_results.dmarc_policy: "reject", final_verdict: "quarantined"},
+              {auth_results.dmarc: "pass", auth_results.dmarc_policy: "reject", final_verdict: "delivered"}]
+
   - id: mail-attachment-malware-family
     title: "Malware attachment"
     reason: "Gmail named the malware family of an attachment (Google Workspace mail log)"

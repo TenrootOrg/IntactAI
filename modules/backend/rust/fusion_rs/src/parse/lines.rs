@@ -317,7 +317,7 @@ fn only_read(r: &Row) -> Option<bool> {
 }
 
 /// auditd writes one event as several records. The command (EXECVE) learns who ran it and at which terminal, a
-/// PATH record gets its full path (by the CWD record), who ran it as a program, and if it was only read. PROCTITLE
+/// PATH record gets its full path (by the CWD record), who ran it as a program, if it was only read, and which program changed it. PROCTITLE
 /// repeats the command for each file that a program touches (one `find /` 4,008 times): it counts once for a process.
 pub fn auditd_events(rows: &mut [Row]) {
     let is = |r: &Row, t: &str| r.get("type").and_then(Val::as_str) == Some(t);
@@ -348,6 +348,8 @@ pub fn auditd_events(rows: &mut [Row]) {
                     .chain([("intact.opened".into(), "run".into())]).collect()
             } else if only_read(r) == Some(true) {
                 vec![("intact.opened".into(), "read".into())]
+            } else if only_read(r) == Some(false) && r.text("success") != "no" {
+                vec![("intact.opened".into(), "write".into()), ("intact.by".into(), r.text("exe").into())]
             } else {
                 continue;
             };

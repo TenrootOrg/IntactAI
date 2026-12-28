@@ -50,6 +50,11 @@ def aws(name, at="10:00", who="AKIAEXAMPLEOLD", ip=IP, req=None, resp=None, **kw
             "requestParameters": req, "responseElements": resp, **kw}
 
 
+def machine(name, at="10:00", role="app/i-0123456789abcdef0", req=None):
+    who = {"type": "AssumedRole", "arn": f"arn:aws:sts::111122223333:assumed-role/{role}", "accountId": "111122223333"}
+    return {**aws(name, at, req=req), "eventSource": "ssm.amazonaws.com", "userIdentity": who}
+
+
 def m365(op, box="eve@example.org", at="10:00", who="adm@example.org", **kw):
     return {"CreationTime": f"2026-09-01T{at}:00", "Id": "1", "Operation": op, "OrganizationId": "o", "RecordType": 2, "ResultStatus": "Succeeded", "UserId": who,
             "Workload": "Exchange", "ClientIP": IP, "ObjectId": box, **kw}
@@ -164,6 +169,11 @@ RULES = {
         [TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW")],
         [[TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW", ip=OFFICE)],                     # the program that got the key
          [aws("CreateAccessKey", "10:02", req={"userName": "ann"}, resp=KEY), aws("GetUser", "10:09", who="AKIAEXAMPLENEW")]]),   # a new key of one's own
+    "AWS Machine Read a Protected Value, Then Sent a Command to Other Machines": (
+        [machine("GetParameter", req={"name": "/app/key", "withDecryption": True}), machine("SendCommand", "10:01", req={"documentName": "AWS-RunShellScript"})],
+        [[machine("GetParameter", req={"name": "/app/key", "withDecryption": False}), machine("SendCommand", "10:01", req={"documentName": "AWS-RunShellScript"})],
+         [machine("GetParameter", req={"name": "/app/key", "withDecryption": True}), machine("SendCommand", "10:30", req={"documentName": "AWS-RunShellScript"})],
+         [machine("GetParameter", req={"name": "/app/key", "withDecryption": True}), machine("SendCommand", "10:01", role="deploy/ci-run", req={"documentName": "AWS-RunShellScript"})]]),
     "Entra Device Registered After a Sign-in With a Device Code": (
         [{**user_in(risk="none"), "AuthenticationProtocol": "deviceCode"}, audit("Register device", "PC-1", "10:05")],
         [[user_in(risk="none"), audit("Register device", "PC-1", "10:05")],                           # an ordinary sign-in

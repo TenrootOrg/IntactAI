@@ -1542,3 +1542,80 @@ correlation:
 falsepositives:
 - A large office behind one address
 level: medium
+---
+title: AWS Protected Parameter Read by a Machine
+name: chain_aws_param_read
+id: 183eed10-1d9f-58aa-99f3-5870651d7a2d
+status: experimental
+description: An instance or a container read a protected value of the parameter store.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: ssm.amazonaws.com
+    eventName|startswith: GetParameter
+    requestParameters.withDecryption:
+    - 'true'
+    - true
+    userIdentity.type: AssumedRole
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+level: informational
+---
+title: AWS Command Sent to Machines by a Role
+name: chain_aws_command_by_machine
+id: fdc88e1d-4c01-556c-9c9b-9e9236f5a82a
+status: experimental
+description: A role sent a command to machines through Systems Manager.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: ssm.amazonaws.com
+    eventName:
+    - SendCommand
+    - StartSession
+    userIdentity.type: AssumedRole
+    userIdentity.arn|re: :assumed-role/[^/]+/i-[0-9a-f]{8,17}$
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+level: informational
+---
+title: AWS Machine Read a Protected Value, Then Sent a Command to Other Machines
+id: ce262a3d-da90-55fa-ad87-3f3711ba4d3f
+status: experimental
+description: The credentials of one instance read a protected value and, within five minutes, sent a command to machines through Systems Manager. With stolen credentials of an instance, an attacker goes
+  from machine to machine in this way.
+references:
+- https://www.elastic.co/security-labs/threat-command/cyberstrikeai-aws-cloudtrail-intrusion
+- https://attack.mitre.org/techniques/T1078/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.credential-access
+- attack.t1021.007
+- attack.t1552.005
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_aws_param_read
+  - chain_aws_command_by_machine
+  group-by:
+  - who
+  aliases:
+    who:
+      chain_aws_param_read: userIdentity.arn
+      chain_aws_command_by_machine: userIdentity.arn
+  timespan: 5m
+falsepositives:
+- A server that manages the other servers
+level: medium

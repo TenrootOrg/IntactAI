@@ -2997,3 +2997,97 @@ correlation:
 falsepositives:
 - An administrator who loads new rules
 level: medium
+---
+title: Password File Changed by a Shell or an Editor
+id: 5b912ffa-401c-5c03-9e3e-53bc722aae43
+status: experimental
+description: A shell, an editor or a script wrote to the list of accounts, passwords or administrators. The system's own programs, such as passwd and useradd, do this in normal work.
+references:
+- https://github.com/inostroza-Daniela/detection-engineering-lab
+- https://attack.mitre.org/techniques/T1098/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098
+- attack.t1136.001
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    type: PATH
+    intact.opened: write
+    full_path|re: ^/etc/(?:passwd|shadow|group|gshadow|sudoers|sudoers\.d/[^/]+)$
+    intact.by|re: /(?:ba|da|z|k|c|tc|a|fi)?sh$|/(?:vim?(?:\.\w+)?|nano|emacs\S*|python[\d.]*|busybox|tee|cp|mv|cat|dd|install|ed|sed|curl|wget|perl[\d.]*|php[\d.]*|awk|gawk|mawk)$
+  condition: selection
+falsepositives:
+- An administrator who edits the file by hand
+level: medium
+---
+title: Timed Task or Service File Written by a Shell
+id: 94682e21-8c2f-5255-bfde-eec1d8661c1f
+status: experimental
+description: A shell or a copy command wrote a timed task or a service of the system. Such a file starts a program again and again, also after a restart. Packages write these files with their own programs.
+references:
+- https://github.com/inostroza-Daniela/detection-engineering-lab
+- https://attack.mitre.org/techniques/T1053/003/
+- https://attack.mitre.org/techniques/T1543/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1053.003
+- attack.t1543.002
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    type: PATH
+    intact.opened: write
+    full_path|re: ^/(?:etc/(?:crontab|cron\.(?:d|hourly|daily|weekly|monthly)/[^/]+|rc\.local|init\.d/[^/]+|profile\.d/[^/]+|update-motd\.d/[^/]+)|var/spool/cron/.+|(?:etc|run|lib|usr/lib|usr/local/lib)/systemd/system/[^/]+\.(?:service|timer|socket|path)|(?:home/[^/]+|root)/\.config/systemd/user/[^/]+\.(?:service|timer))$
+    intact.by|re: /(?:ba|da|z|k|c|tc|a|fi)?sh$|/(?:busybox|tee|cp|mv|cat|dd|install|ed|sed|curl|wget|perl[\d.]*|php[\d.]*|awk|gawk|mawk)$
+  condition: selection
+falsepositives:
+- An administrator who installs an own service
+level: low
+---
+title: Hidden Timed Task, or One of a Server's Account
+id: fa0997da-871d-5296-aad8-0320214c4eb9
+status: experimental
+description: A timed task or a service has a name that starts with a dot, so that a list of files does not show it, or the account of a web server or database has a timed task. Neither is usual.
+references:
+- https://github.com/inostroza-Daniela/detection-engineering-lab
+- https://attack.mitre.org/techniques/T1053/003/
+- https://attack.mitre.org/techniques/T1543/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1053.003
+- attack.t1564.001
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    type: PATH
+    intact.opened: write
+  hidden:
+    full_path|re: ^/(?:etc/(?:crontab|cron\.(?:d|hourly|daily|weekly|monthly)/[^/]+|rc\.local|init\.d/[^/]+|profile\.d/[^/]+|update-motd\.d/[^/]+)|var/spool/cron/.+|(?:etc|run|lib|usr/lib|usr/local/lib)/systemd/system/[^/]+\.(?:service|timer|socket|path)|(?:home/[^/]+|root)/\.config/systemd/user/[^/]+\.(?:service|timer))$
+    full_path|contains:
+    - /etc/cron.d/.
+    - ly/.
+    - /system/.
+    - /init.d/.
+    - /profile.d/.
+    - /user/.
+  server:
+    full_path|re: ^/var/spool/cron/(?:crontabs/)?(?:www-data|apache|nginx|httpd|tomcat\d*|postgres|mysql|nobody|daemon|redis|elasticsearch)$
+  condition: selection and (hidden or server)
+falsepositives:
+- An application that sets its own timed task
+level: medium

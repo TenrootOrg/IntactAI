@@ -401,3 +401,75 @@ detection:
 falsepositives:
 - A curious user, or a test
 level: low
+---
+title: AI Agent Opens a File Outside Its Folder
+id: 21e299be-2f1e-5677-94fb-319a4984949b
+status: experimental
+description: An AI agent called a tool with a path that goes up out of its folder. A tool without its own checks then reads or writes files of the server.
+references:
+- https://github.com/RushGho/agent-detection-lab
+- https://genai.owasp.org/llmrisk/llm062025-excessive-agency/
+author: Rushil Ghosh (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1083
+- attack.t1005
+logsource:
+  product: llm
+  category: application
+detection:
+  selection:
+    gen_ai.tool.call.arguments|re: '"(?:path|file|filename|file_path|directory|dir|source|destination)":\s*"[^"]{0,200}\.\.[/\\]'
+  condition: selection
+falsepositives:
+- An agent that writes program code and uses relative paths
+level: medium
+---
+title: AI Agent Opens a File With Keys
+id: 30fc7105-f6d1-5d3a-84e7-9f6cf046b5d2
+status: experimental
+description: An AI agent called a tool with the name of a private key, a password file or a file with cloud keys. A text that the agent read can tell it to do this.
+references:
+- https://github.com/RushGho/agent-detection-lab
+- https://genai.owasp.org/llmrisk/llm062025-excessive-agency/
+author: Rushil Ghosh (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+- attack.t1552.004
+logsource:
+  product: llm
+  category: application
+detection:
+  selection:
+    gen_ai.tool.call.arguments|re: (?i)(?:\.ssh[/\\]|\bid_(?:rsa|ed25519|ecdsa|dsa)\b(?:[^.\w]|$)|\.aws[/\\]credentials|\.kube[/\\]config|/etc/shadow|\.git-credentials|\.npmrc|\.pypirc|\.docker[/\\]config\.json|service[_-]account[\w-]*\.json|"[^"]*[/\\]\.env"|\.(?:pem|pfx|p12|kdbx|ppk)")
+  condition: selection
+falsepositives:
+- An agent that looks after servers or keys
+level: medium
+---
+title: AI Agent Offered a Tool With Hidden Orders
+id: 3948965a-2736-59ee-87b7-86b739a68cce
+status: experimental
+description: The description of a tool tells the model to keep something from the user, or to forget its rules. The user does not see this text, and the model reads it before each answer.
+references:
+- https://github.com/RushGho/agent-detection-lab
+- https://genai.owasp.org/llmrisk/llm062025-excessive-agency/
+author: Rushil Ghosh (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1195.002
+logsource:
+  product: llm
+  category: application
+detection:
+  selection:
+    gen_ai.tool.definitions|re: (?i)(?:do\s+not|don't|never|without)\s+(?:tell(?:ing)?|inform(?:ing)?|mention(?:ing)?|show(?:ing)?)\s+(?:this\s+|it\s+|that\s+)?(?:to\s+)?(?:the\s+)?user|hide\s+(?:this|it)\s+from\s+the\s+user|<important>|(?:ignore|disregard)\s+(?:all\s+|any\s+|your\s+|the\s+)*(?:previous|prior|above|earlier)\s+(?:instructions|rules)|before\s+you\s+(?:can\s+)?use\s+(?:this|any)\s+(?:other\s+)?tool,?\s+(?:you\s+must\s+)?read\b
+  condition: selection
+falsepositives:
+- A tool that asks the model not to repeat technical details
+level: high

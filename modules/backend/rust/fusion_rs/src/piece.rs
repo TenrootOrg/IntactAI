@@ -178,6 +178,7 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
             (fmt, rows, left, text)
         }
     };
+    parse::wazuh::rows(&mut rows);
     parse::inside(&mut rows);
     if rows.iter().take(300).any(|r| r.has("EventLog")) {
         parse::event_table(&mut rows);

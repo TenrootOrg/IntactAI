@@ -72,7 +72,7 @@ logsource:
   service: web
 detection:
   selection:
-    intact.web|re: (?:[;|`\n]|&&|\$\()\s*(?:/(?:usr/)?bin/)?(?:id|whoami|uname|cat|ls|wget|curl|nc|ncat|bash|sh|ping|nslookup|python3?|perl|powershell|certutil|ipconfig|ifconfig|net
+    intact.web|re: (?:[;|`\n]|&&|\$\()\s*(?:/(?:usr/)?bin/)?(?:id|whoami|uname|cat|ls|wget|curl|nc|ncat|bash|sh|ping|nslookup|python3?|perl|php|ruby|node|powershell|certutil|ipconfig|ifconfig|net
       user|systeminfo|type|dir)(?:\s+[-/.\w'\"]|\s*[;|`)]|\s*$)
     intact.web_ok: 'true'
   condition: selection
@@ -1155,4 +1155,199 @@ detection:
   condition: 1 of s*
 falsepositives:
 - An old partner system that sends its own document type
+level: medium
+---
+title: Condition That Is Always True in a Web Request
+id: 4da5ff27-360a-506d-b9d1-f6bad2870a8c
+status: experimental
+description: A parameter adds a condition such as OR 1=1 to the search of a database, and the server answered with success. In a weak application this opens a sign-in without a password, or shows all records.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+author: OWASP Core Rule Set (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: (?:['")\s=]|\d)(?:or|and|\|\||&&|xor)[\s(]+(?:not\s+)?['"(]*(?:1['")]*\s*=\s*['"(]*1\b|2['")]*\s*=\s*['"(]*2\b|a['"]\s*=\s*['"]a\b|x['"]\s*=\s*['"]x\b|1['")]*\s*=\s*['"(]*[2-9]\b|true\s*(?:--|#|;|$))
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A page that teaches SQL, and gets such text
+level: medium
+---
+title: Second Database Command in a Web Request
+id: 0bf66071-ff87-5b9b-899b-5d6f49ac9075
+status: experimental
+description: A parameter ends one database command and starts another that changes data, and the server answered with success.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+author: OWASP Core Rule Set (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.impact
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: '[''")\d]\s*;\s*(?:drop\s+(?:table|database|schema|user)\b|truncate\s+table\b|alter\s+(?:table|user|login)\b|insert\s+into\b|delete\s+from\b|update\s+\w+\s+set\b|exec(?:ute)?\s*\(?\s*(?:master|xp_|sp_)|declare\s+@|shutdown\b|create\s+(?:user|login|table)\b)'
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A page that teaches SQL, and gets such text
+level: medium
+---
+title: Program Text in an Element of a Web Page
+id: fc996738-c4ba-58cb-8dca-1657166a3fa0
+status: experimental
+description: A parameter holds a page element with an event handler, such as an image with onerror. If the page shows the parameter as it is, the text runs in the browser of the person who opens the link.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-941-APPLICATION-ATTACK-XSS.conf
+author: OWASP Core Rule Set (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1189
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: <[a-z][a-z0-9]*[^>]{0,200}?[\s/"']on(?:error|load|mouse\w+|click|focus|blur|toggle|begin|start|end|pointer\w+|animation\w+|input|key\w+|submit|wheel|scroll\w*)\s*=|(?:href|src|action|data|srcdoc)\s*=\s*["']?\s*(?:javascript|vbscript|data:text/html)
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- An editor for web pages that sends the page in the address
+level: medium
+---
+title: Database Operator in a Sign-in Field
+id: 47eec856-b1dd-5307-923f-b7867f9538e2
+status: experimental
+description: A name or a password field holds a MongoDB operator, such as password[$ne]=1. A weak application then accepts each password.
+references:
+- https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.6-Testing_for_NoSQL_Injection
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: \b(?:user\w*|login|e?mail|pass\w*|pwd|token|otp|code|pin)\[\$(?:ne|gt|gte|lt|regex|exists|nin|in|where)\]\s*=
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A test of the application
+level: medium
+---
+title: Own Address of the Server in a Web Request
+id: 4dc4c41b-ee1e-572a-9852-932e922942d5
+status: experimental
+description: The request gives the server an address of the server itself, or a gopher or dict address, and the server answered with success. A server that opens it can show pages that only the server itself
+  can reach.
+references:
+- https://owasp.org/Top10/A10_2021-Server-Side_Request_Forgery_%28SSRF%29/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: '[?&/](?:url|uri|src|dest|destination|target|fetch|link|feed|host|img|image|proxy|load|source|endpoint|webhook|remote|site|page|path|file|download)=(?:(?:https?|ftp)://(?:localhost|127\.\d|0\.0\.0\.0|\[::1?\]|0x7f|2130706433)|(?:gopher|dict|ldap|jar|netdoc)://)'
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- An application on the computer of a developer
+level: medium
+---
+title: Apache Made to Ask Another Server
+id: 2a333238-58db-5293-9e97-83a9378000e4
+status: experimental
+description: 'The query starts with unix: and a very long text, then names another address. An Apache server with mod_proxy before 2.4.49 then opens that address for the sender (CVE-2021-40438).'
+references:
+- https://httpd.apache.org/security/vulnerabilities_24.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: \?unix:[^|\s]{100,}\|\s*https?://
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A test of the server
+level: high
+---
+title: Attack Tried in a Web Request, Refused
+id: b92cffee-30f9-5e2a-8b57-f0e0a5fce6ae
+status: experimental
+description: The request holds a shell command, an address of the cloud's own keys, or database text, and the server did not answer with success. By itself this is the usual noise of the internet. Look
+  for a request of the same sender that had success.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.reconnaissance
+- attack.initial-access
+- attack.t1190
+- attack.t1595.002
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: (?:[;|`\n]|&&|\$\()\s*(?:/(?:usr/)?bin/)?(?:id|whoami|uname|cat|ls|wget|curl|nc|ncat|bash|sh|ping|nslookup|python3?|perl|php|powershell|certutil|ipconfig|ifconfig)(?:\s+[-/.\w'\"]|\s*[;|`)]|\s*$)|[=/@](?:https?:)?/{0,2}(?:169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200)|\b(?:sleep|pg_sleep|benchmark)\(\s*\d|waitfor\s+delay|(?:['")\s=]|\d)(?:or|and|\|\||&&|xor)[\s(]+(?:not\s+)?['"(]*(?:1['")]*\s*=\s*['"(]*1\b|2['")]*\s*=\s*['"(]*2\b|a['"]\s*=\s*['"]a\b|x['"]\s*=\s*['"]x\b|1['")]*\s*=\s*['"(]*[2-9]\b|true\s*(?:--|#|;|$))
+  ok:
+    intact.web_ok: 'true'
+  condition: selection and not ok
+falsepositives:
+- A test of the application
+level: low
+---
+title: Java Program Sent to an LDAP or RMI Address
+id: 1854db41-50ef-5a51-90fa-7f161eb23417
+status: experimental
+description: A Java program wrote an error with an LDAP or RMI address on a port that attack tools use. With Log4Shell and similar faults an attacker sends such an address, so that the program loads code
+  from there.
+references:
+- https://logging.apache.org/security.html
+- https://github.com/kencherian/cve-labs
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1203
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    text|re: (?i)(?:exception|error|warn|lookup|jndi|unsupported operation).{0,400}\b(?:ldaps?|rmi|iiop)://[^/\s]{1,120}:(?:1389|1099|1388|1390|1097|9999|8088|13\d\d\d)/
+  condition: selection
+falsepositives:
+- A directory server of the company on such a port
 level: medium

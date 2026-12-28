@@ -119,6 +119,11 @@ nowait-detections (rules adapted in modules/backend/config/sigma-linux and sigma
   License: MIT
   Source:  https://github.com/elnady1bs/nowait-detections
 
+agent-detection-lab (rules adapted in modules/backend/config/sigma-linux/intact_ai.yml)
+  Copyright (c) 2026 Rushil Ghosh
+  License: MIT
+  Source:  https://github.com/RushGho/agent-detection-lab
+
 FalconFriday (detections adapted in modules/backend/config/sigma-linux)
   Copyright (c) FalconForce
   License: BSD-3-Clause

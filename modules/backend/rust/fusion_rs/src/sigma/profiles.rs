@@ -10,7 +10,8 @@ use std::borrow::Cow;
 use std::sync::{LazyLock, RwLock};
 
 /// The names of what an AI application was asked and answered; `profiles` below asks for the same ones
-pub const AI_TEXT: [&str; 7] = ["InputText", "OutputText", "gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.prompt", "gen_ai.completion", "gen_ai.tool.call.result"];
+pub const AI_TEXT: [&str; 9] = ["InputText", "OutputText", "gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.prompt", "gen_ai.completion", "gen_ai.tool.call.result",
+    "gen_ai.tool.call.arguments", "gen_ai.tool.definitions"];
 
 /// A set of (product, category, service), a bit for each: there are about 230 of them.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
@@ -339,7 +340,7 @@ pub fn profiles(ev: &Event) -> Profiles {
     }
     web(ev, &mut out);
     // What an AI application was asked, and what a tool or a document gave it
-    if has!(ev, "InputText", "OutputText", "gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.prompt", "gen_ai.completion", "gen_ai.tool.call.result") {
+    if has!(ev, "InputText", "OutputText", "gen_ai.input.messages", "gen_ai.output.messages", "gen_ai.prompt", "gen_ai.completion", "gen_ai.tool.call.result", "gen_ai.tool.call.arguments", "gen_ai.tool.definitions") {
         add!(out, "llm", "application", -);
     }
     if has!(ev, "query", "dns.question.name", "queryname", "qname", "dns.rrname", "query_name") && !has!(ev, "c-uri", "url")

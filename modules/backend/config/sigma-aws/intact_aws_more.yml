@@ -1936,3 +1936,61 @@ correlation:
 falsepositives:
 - A new application without its rights
 level: medium
+---
+title: AWS Keys of Several Users Tested From One Address (counted event)
+name: intact_aws_keys_of_several_users_tested_from_one_address
+id: 7d2e24c7-fedf-5dd2-b572-1440a05c88b6
+status: experimental
+description: 'Counted by: AWS Keys of Several Users Tested From One Address'
+references:
+- https://www.elastic.co/security-labs/threat-command/cyberstrikeai-aws-cloudtrail-intrusion
+- https://attack.mitre.org/techniques/T1078/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1078.004
+- attack.t1087.004
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: GetCallerIdentity
+    userIdentity.type:
+    - IAMUser
+    - Root
+  inside:
+    sourceIPAddress|re: ^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|.*amazonaws\.com$|AWS Internal$)
+  condition: selection and not inside
+level: informational
+---
+title: AWS Keys of Several Users Tested From One Address
+id: fb63534d-2535-5487-b0f5-eb172b185e9e
+status: experimental
+description: 'One public address asked AWS who it is, with the keys of three or more users within ten minutes. The call changes nothing and is allowed for each key: attackers test a list of stolen keys
+  with it.'
+references:
+- https://www.elastic.co/security-labs/threat-command/cyberstrikeai-aws-cloudtrail-intrusion
+- https://attack.mitre.org/techniques/T1078/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1078.004
+- attack.t1087.004
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_keys_of_several_users_tested_from_one_address
+  group-by:
+  - sourceIPAddress
+  timespan: 10m
+  condition:
+    gte: 3
+    field: userIdentity.arn
+falsepositives:
+- Several administrators behind the same office address who start their tools together
+level: medium

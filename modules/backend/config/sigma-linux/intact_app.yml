@@ -51,7 +51,9 @@ detection:
     _text|contains: PRIVATE KEY-----
   url:
     _text|re: \b[a-z][a-z0-9+]{2,15}://[^\s:/@\"']{1,40}:(?!\*|x{3,}|<|\$|%)[^\s@/*\"']{4,}@[\w.-]+
-  condition: 1 of them
+  own_name:                  # its lines start with "passwd: ", which reads like a field
+    intact.program: [passwd, chpasswd, gpasswd]
+  condition: (field or payload or bearer or jwt or key or url) and not own_name
 falsepositives:
 - A value that only looks like a secret
 level: low
