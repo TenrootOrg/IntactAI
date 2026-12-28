@@ -317,3 +317,36 @@ detection:
 falsepositives:
 - A developer tests the notifications of an application
 level: medium
+---
+title: Mail Attachment With a Program Behind a Document Name
+id: 6305463a-8dd0-5195-8363-78b42192ec01
+status: experimental
+description: The name of the attachment ends like a program, with the end of a document before it. Windows hides the last part, so a person sees a document and starts a program.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_susp_double_extension.yml
+author: Florian Roth (Nextron Systems), @blu3_team (idea), Nasreddine Bencherchali (Nextron Systems) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.defense-evasion
+- attack.t1566.001
+- attack.t1036.007
+logsource:
+  category: email
+detection:
+  sel_a:
+    attachment|re: (?i)\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|csv|mp[34]|html?|zip)[\s_]*\.(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|ps1|jar|msi|cpl|iso|img)\b
+  sel_b:
+    attachments|re: (?i)\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|csv|mp[34]|html?|zip)[\s_]*\.(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|ps1|jar|msi|cpl|iso|img)\b
+  sel_c:
+    attachment_name|re: (?i)\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|csv|mp[34]|html?|zip)[\s_]*\.(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|ps1|jar|msi|cpl|iso|img)\b
+  sel_d:
+    attachment_names|re: (?i)\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|csv|mp[34]|html?|zip)[\s_]*\.(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|ps1|jar|msi|cpl|iso|img)\b
+  sel_e:
+    AttachmentName|re: (?i)\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|csv|mp[34]|html?|zip)[\s_]*\.(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|ps1|jar|msi|cpl|iso|img)\b
+  sel_f:
+    AttachmentNames|re: (?i)\.(pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|csv|mp[34]|html?|zip)[\s_]*\.(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|ps1|jar|msi|cpl|iso|img)\b
+  condition: 1 of sel_*
+falsepositives:
+- 'None known: ask the sender by telephone'
+level: medium

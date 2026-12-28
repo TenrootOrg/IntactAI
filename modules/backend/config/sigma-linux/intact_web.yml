@@ -644,3 +644,143 @@ detection:
 falsepositives:
 - A file of the application with the same name
 level: high
+---
+title: Line Break Sent to Write a Header of the Answer
+id: 06d4dc30-b037-57c3-8ae8-6814c5de6f48
+status: experimental
+description: 'The request holds a line break and then the name of a header. A weak application writes it into its answer: an attacker sets a cookie or sends the visitor to another site.'
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-921-PROTOCOL-ATTACK.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: '[\r\n]+\s*(set-cookie|location|content-(type|length)|refresh|(x-)?forwarded-(for|host|server)|x-(host|via|remote-(ip|addr)|originating-ip))\s*:'
+  condition: selection
+falsepositives:
+- A security test of the application
+level: medium
+---
+title: Conditions of an LDAP Search Changed by a Request
+id: ca4b225a-faca-5c05-a147-0b9a80ed3693
+status: experimental
+description: The request closes the search of a directory and adds its own conditions. A weak application then signs in without a password, or shows all people.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-921-PROTOCOL-ATTACK.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: =[^&=()]*\)+\s*\(\s*([|&!]\s*\(|(uid|cn|sn|mail|objectclass|userpassword|samaccountname|memberof)\s*[~<>]?=)
+  condition: selection
+falsepositives:
+- A security test of the application
+level: medium
+---
+title: Password Field Sent as a Database Condition
+id: 32b24fc1-43cd-55b9-9638-45e9762bd2ed
+status: experimental
+description: A sign-in field was sent as a condition of MongoDB (not equal, greater than, pattern). A weak application then signs in without the password.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: \b(user(name)?|login|e?mail|pass(word|wd)?|pwd|pin|otp|code|token|secret|reset\w*)\]?\[\$(ne|gte?|lte?|n?in|regex|where|exists|not|or)\]|\[\$where\]
+  condition: selection
+falsepositives:
+- A security test of the application
+level: medium
+---
+title: Base Object of JavaScript Changed by a Request
+id: e8fe539a-6e0a-54e9-addc-187bc61e5aad
+status: experimental
+description: The request writes to the object that all other objects of a JavaScript program inherit from. A weak application then gives rights to each visitor, or runs a command.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-934-APPLICATION-ATTACK-GENERIC.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059.007
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: '[?&.\[]_{2}proto_{2}\]?\s*[\[.=]|\bconstructor\]?\s*(\.|\[)\s*prototype\b'
+  condition: selection
+falsepositives:
+- A security test of the application
+level: medium
+---
+title: Web Server Told to Call Itself
+id: 885373cc-ef90-591a-bf2d-43d400eef750
+status: experimental
+description: The address in the request points to the server itself. An attacker reaches services in this way that listen only inside. The server answered with success.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-934-APPLICATION-ATTACK-GENERIC.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.discovery
+- attack.t1190
+- attack.t1046
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: =(https?:)?//(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|0|\[::1?\]|\[::ffff:127\.[\d.]+\]|2130706433|0x7f[0-9a-f.]+)([:/?&#]|$)
+    intact.web_ok: 'true'
+  filter:
+    intact.web|re: (redirect|callback|return|next|continue|goto|origin|referr?er|post_?logout)[\w.-]*=(https?:)?//(localhost|127\.|0\.0\.0\.0|\[::1)
+  condition: selection and not filter
+falsepositives:
+- A program of a developer that signs in through a local address
+level: medium
+---
+title: Unusual Protocol in an Address That a Server Must Open
+id: a2e46807-3c00-58ec-bb4f-d9a1c43528fd
+status: experimental
+description: The address in the request uses a protocol that no web page needs (gopher, dict, phar, expect, jar). An attacker talks to services inside with it, or runs code.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-934-APPLICATION-ATTACK-GENERIC.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: =(url:)?(gopher|dict|phar|expect|netdoc|jar:(https?|file)|tftp|ldapi?)://?
+  condition: selection
+falsepositives:
+- A security test of the application
+level: medium

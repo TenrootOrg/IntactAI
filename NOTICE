@@ -92,6 +92,11 @@ Logwarden (GCP policies adapted to Sigma in modules/backend/config/sigma-gcp)
   License: Apache-2.0
   Source:  https://github.com/trufflesecurity/logwarden
 
+OWASP CRS (six web rules adapted to Sigma in modules/backend/config/sigma-linux/intact_web.yml)
+  Copyright (c) 2006-2020 Trustwave and contributors, (c) 2021-2026 CRS project
+  License: Apache-2.0
+  Source:  https://github.com/coreruleset/coreruleset
+
 Scanner detection rules (Notion, Slack, Duo, Box, Dropbox and Snowflake rules adapted to Sigma in modules/backend/config/sigma-saas)
   Copyright (c) Scanner, Inc.
   License: Apache-2.0

@@ -120,6 +120,7 @@ fn defaults() -> Row {
     "beaconing": {"connections": 20, "min_span_s": 1800, "max_jitter": 0.2, "min_interval_s": 10, "max_interval_s": 1800, "severity": "medium"},
     "inbound-remote-admin": {"ports": [3389, 5900, 5985, 5986, 445, 135, 139, 23], "severity": "medium"},
     "outbound-flood": {"connections": 1000, "window_s": 60, "severity": "high"},
+    "large-upload": {"bytes": 10000000000, "window_s": 86400, "times_more": 5, "severity": "medium"},
     "c2-retry": {"attempts": 200, "window_s": 3600, "failed_share": 0.5, "severity": "medium"},
     "cloud-launch-storm": {"attempts": 50, "window_s": 3600, "refused_share": 0.5, "severity": "medium", "regions": 3, "severity_with_regions": "high"},
     "web-scan": {"paths": 50, "window_s": 600, "severity": "medium"},
@@ -853,6 +854,72 @@ fn outbound_flood(flows: &Flows, p: &P) -> Res<Vec<Item>> {
         }
     }
     Ok(out)
+}
+
+/// What the inside computer sent, as firewalls, flow logs and proxies name it
+const SENT: [&str; 18] = ["bytes_out", "BytesOut", "bytesout", "sentbyte", "sent_bytes", "SentBytes", "bytes_sent", "BytesSent", "Bytes Sent", "orig_bytes", "src_bytes", "source.bytes",
+    "cs-bytes", "bytes_toserver", "flow.bytes_toserver", "out_bytes", "upload_bytes", "client_bytes"];
+const RECEIVED: [&str; 18] = ["bytes_in", "BytesIn", "bytesin", "rcvdbyte", "received_bytes", "ReceivedBytes", "bytes_received", "BytesReceived", "Bytes Received", "resp_bytes", "dst_bytes",
+    "destination.bytes", "sc-bytes", "bytes_toclient", "flow.bytes_toclient", "in_bytes", "download_bytes", "server_bytes"];
+
+/// One computer inside sent very much to one place outside, and got little back. A backup in the cloud looks the same: it comes on
+/// many days, or from many computers, and is low then.
+fn large_upload(rows: &Rows, flows: &Flows, p: &P) -> Res<Vec<Item>> {
+    let (need, window, times) = (p.num("bytes")?, p.num("window_s")?, p.num("times_more")?);
+    let step = flows.len() / 200 + 1;
+    let there = |l: &[&'static str]| -> Vec<&'static str> { l.iter().copied().filter(|k| flows.iter().step_by(step).any(|f| rows[f.row].0.raw.has(k))).collect() };
+    let (sent, received) = (there(&SENT), there(&RECEIVED));
+    if sent.is_empty() {
+        return Ok(Vec::new());
+    }
+    let size = |f: &Flow, l: &[&str]| l.iter().find_map(|k| get(&rows[f.row].0.raw, k).to_float()).filter(|n| n.is_finite() && *n > 0.0).unwrap_or(0.0);
+    let mut groups = Groups::new();
+    for f in flows.iter().filter(|f| !f.src_public && (f.dst_public() || !f.dst.truthy()) && !f.failed) {
+        let n = size(f, &sent);
+        if n > 0.0 {
+            groups.push((K::of(f.src)?, K::of(if f.domain.truthy() { f.domain } else { f.dst })?), (f.t, (f, n)));
+        }
+    }
+    let mut got = Vec::new();
+    for ((src, to), mut items) in groups.1 {
+        by_time(&mut items);
+        // A firewall writes a long connection many times, each time with all bytes so far.
+        let mut so_far: FxHashMap<String, f64> = FxHashMap::default();
+        for (_, (f, n)) in items.iter_mut() {
+            let port = get(&rows[f.row].0.n, "src_port");
+            if port.truthy() {
+                let before = so_far.insert(port.to_text().into_owned(), *n).filter(|b| *b <= *n).unwrap_or(0.0);
+                *n -= before;
+            }
+        }
+        let (mut total, mut first, mut most, mut best) = (0.0, 0, 0.0, 0..0);
+        let mut days: FxHashMap<i64, f64> = FxHashMap::default();
+        for i in 0..items.len() {
+            total += items[i].1.1;
+            *days.entry((items[i].0 / 86400.0) as i64).or_default() += items[i].1.1;
+            while items[i].0 - items[first].0 > window {
+                total -= items[first].1.1;
+                first += 1;
+            }
+            if total > most {
+                (most, best) = (total, first..i + 1);
+            }
+        }
+        let back: f64 = items[best.clone()].iter().map(|x| size(x.1.0, &received)).sum();
+        if most >= need && most >= times * back {
+            let often = days.values().filter(|n| **n >= need / 10.0).count() >= 3;
+            got.push((src, to, most, back, often, items[best].iter().map(|x| (x.0, x.1.0)).collect::<Vec<_>>()));
+        }
+    }
+    let many = |to: &K| got.iter().filter(|g| g.1.0.equals(to.0)).count() >= 3;
+    Ok(got.iter().map(|(src, to, most, back, often, win)| {
+        let usual = *often || many(to);
+        let gb = |n: f64| format!("{:.1} GB", n / 1e9);
+        row("large-upload", "Large amount of data sent out of the network", if usual { "low".into() } else { p.val("severity") }, &flow_members(win),
+            vec![("src_ip", src.0.clone()), (if win[0].1.domain.truthy() { "domain" } else { "dst_ip" }, to.0.clone())],
+            format!("{} sent {} to {} within {} h and received {}{}", src.0.to_text(), gb(*most), to.0.to_text(), (window / 3600.0) as i64, gb(*back),
+                if usual { ". This occurs on many days or from many computers, as a backup does" } else { "" }))
+    }).collect())
 }
 
 fn c2_retry(flows: &Flows, p: &P, floods: &[(Val, Val)]) -> Res<Vec<Item>> {
@@ -1713,7 +1780,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
     // A few accounts from each of many addresses is one act, not a spray of each address
     let alone: Vec<Val> = found.iter().filter(|f| !f.raw.has("fast")).map(|f| get(&f.n, "src_ip").clone()).collect();
     const RULES: &[&str] = &["brute-force", "distributed-spray", "mfa-fatigue", "port-scan", "host-sweep", "beaconing", "outbound-flood", "inbound-remote-admin",
-        "c2-retry", "cloud-launch-storm", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
+        "large-upload", "c2-retry", "cloud-launch-storm", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
         "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike"];
     let flood = || outbound_flood(&flows, &settings["outbound-flood"]);
     let got: Vec<Option<Res<Vec<Item>>>> = RULES.par_iter().map(|name| {
@@ -1726,6 +1793,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
             "host-sweep" => host_sweep(&flows, p),
             "beaconing" => beaconing(&flows, p),
             "outbound-flood" => flood(),
+            "large-upload" => large_upload(&timed, &flows, p),
             "inbound-remote-admin" => inbound_remote_admin(&flows, p),
             "c2-retry" => {
                 // A flood is not a retry.

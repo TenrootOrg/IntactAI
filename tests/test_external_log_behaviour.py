@@ -557,5 +557,31 @@ class NewNetwork(unittest.TestCase):
         self.assertEqual([], self.hits(*self.week(), key, **{"new-network": {"enabled": False}}))
 
 
+class LargeUpload(unittest.TestCase):
+    @staticmethod
+    def told(rows):
+        got = X._read_piece("c", "r", "\n".join(json.dumps(r) for r in rows), lambda *a: None, use_model=False)[0]
+        return [(r["n"]["severity"], r["n"]["message"]) for r in got if (r["raw"] or {}).get("behaviour") == "large-upload"]
+
+    @staticmethod
+    def sent(size, day=20, i=0, back=1000, src="10.0.0.5", **more):
+        return {"timestamp": f"2026-12-{day}T10:{i:02d}:00Z", "src_ip": src, "dst_ip": "203.0.113.9", "dst_port": 443, "bytes_out": size, "bytes_in": back, "action": "allow", **more}
+
+    def test_much_data_to_one_place(self):
+        got = self.told([self.sent(3_000_000_000, i=i) for i in range(5)])
+        self.assertEqual([g[0] for g in got], ["medium"])
+        self.assertIn("15.0 GB", got[0][1])
+
+    def test_ordinary_traffic(self):
+        self.assertEqual(self.told([self.sent(300_000_000, i=i) for i in range(5)]), [], "little")
+        self.assertEqual(self.told([self.sent(3_000_000_000, i=i, back=2_000_000_000) for i in range(5)]), [], "as much came back")
+        self.assertEqual(self.told([self.sent(3_000_000_000, i=i, dst_ip="10.0.9.9") for i in range(5)]), [], "stays inside")
+        self.assertEqual(self.told([self.sent(1_000_000_000 * (i + 1), i=i, src_port=50111) for i in range(9)]), [], "one connection, written nine times")
+
+    def test_a_backup_is_low(self):
+        self.assertEqual({g[0] for g in self.told([self.sent(6_000_000_000, day=d, i=i) for d in range(15, 20) for i in range(2)])}, {"low"})
+        self.assertEqual({g[0] for g in self.told([self.sent(6_000_000_000, i=i, src=f"10.0.0.{s}") for s in range(5, 9) for i in range(2)])}, {"low"})
+
+
 if __name__ == "__main__":
     unittest.main()

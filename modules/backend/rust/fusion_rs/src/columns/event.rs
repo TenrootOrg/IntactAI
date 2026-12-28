@@ -526,12 +526,24 @@ pub fn aws_who(raw: &Row) -> Option<Val> {
 
 /// Events whose TargetUserName is a group, not a person
 fn is_group_event(v: Option<&Val>) -> bool {
-    v.and_then(Val::number).is_some_and(|n| n.fract() == 0.0 && matches!(n as i64, 4727..=4735 | 4737 | 4754..=4758 | 4764 | 4799))
+    v.and_then(Val::to_float).is_some_and(|n| n.fract() == 0.0 && matches!(n as i64, 4727..=4735 | 4737 | 4754..=4758 | 4764 | 4799))
 }
 const NOT_A_DOMAIN: [&str; 8] = ["nt authority", "nt service", "builtin", "window manager", "font driver host", "iis apppool", "nt virtual machine", "workgroup"];
 
 fn before_dot(s: &str) -> String {
     lower(s.split('.').next().unwrap_or(""))
+}
+
+/// The same event in a table that a SIEM exported: its "TargetUserName" is the group, and the group became the person of the row.
+pub fn group_who(n: &mut Row, raw: &Row) {
+    if is_group_event(raw.get("EventID").or_else(|| raw.get("EventCode"))) && raw.get("TargetUserName").is_some_and(|g| n.get("user").is_some_and(|u| u.equals(g))) {
+        match raw.get("SubjectUserName").filter(|v| v.truthy()).cloned() {
+            Some(who) => n.set("user", who),
+            None => {
+                n.pop("user");
+            }
+        }
+    }
 }
 
 /// `_event_who`: the machine and the person of one Windows event

@@ -448,6 +448,33 @@ class SmallTables(unittest.TestCase):
         self.assertFalse(_loud(_told(self._table({"result": ["failed", "success"]}, action="delete file"))))
         self.assertFalse(_loud(_told(self._table({"status": ["failed", "success"]}, file="report.docx"))))
 
+    def test_a_plain_table_of_services_tasks_members_and_statements(self):
+        def names(**row):
+            return " ".join(_loud(_told([{"timestamp": "2026-12-20T10:00:01Z", "host": "ws01", **row}])))
+        service = lambda path: names(action="service_created", service_name="abc", service_path=path)  # noqa: E731
+        self.assertIn("Service Installation", service("%COMSPEC% /c echo x > \\\\.\\pipe\\abc"))
+        self.assertEqual("", service("C:\\Program Files\\Example\\updater.exe /svc"))
+        self.assertEqual("", names(action="created", service_name="checkout", path="/api/orders"), "a microservice")
+        task = lambda **k: names(action="scheduled task created", task_name="\\Updater", user="ann", **k)  # noqa: E731
+        self.assertIn("Task", task(command="powershell.exe -nop -w hidden -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA"))
+        self.assertEqual("", task(command="C:\\Program Files\\Example\\update.exe", arguments="/quiet"))
+        member = lambda group: names(action="user added to group", actor="ann", target="bob", group=group)  # noqa: E731
+        self.assertIn("Administrator Group", member("EXAMPLE\\Domain Admins"))
+        self.assertEqual("", member("Sales Team"))
+        said = lambda sql, **k: names(user="app", client="10.0.0.5", database="shop", statement=sql, **k)  # noqa: E731
+        for sql in ("EXEC xp_cmdshell 'whoami'", "COPY t FROM PROGRAM 'id'"):
+            self.assertTrue(said(sql), sql)
+        self.assertEqual("", said("SELECT name, price FROM items WHERE id = 7"))
+        self.assertEqual("", said("INSERT INTO notes VALUES ('exec xp_cmdshell is off')"), "a text in a value")
+
+    def test_the_person_of_a_group_change_is_not_the_group(self):
+        base = {"TimeCreated": "2026-12-20T10:00:01Z", "Computer": "dc01", "Channel": "Security", "TargetUserName": "Domain Admins", "MemberName": "CN=bob,DC=example,DC=com"}
+        who = lambda **k: [n.get("user") for n in _told([{**base, **k}] * 2)]  # noqa: E731
+        self.assertEqual(who(EventID=4728, SubjectUserName="ann"), ["ann", "ann"])
+        self.assertEqual(who(EventID="4728", SubjectUserName="ann"), ["ann", "ann"], "a CSV has only texts")
+        self.assertEqual(who(EventID=4728), [None, None])
+        self.assertEqual(who(EventID=4624, TargetUserName="bob", SubjectUserName="WS01$"), ["bob", "bob"])
+
     def test_records_read_in_number_order(self):
         def calls(ids):
             return [f'203.0.113.9 - - [20/Dec/2026:10:{i // 6:02}:{i % 6 * 10:02} +0000] "GET /v1/customers/{n} HTTP/1.1" 200 410 "-" "python-requests/2.32"' for i, n in enumerate(ids)]

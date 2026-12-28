@@ -358,6 +358,10 @@ pub fn profiles(ev: &Event) -> Profiles {
         Some("falco") => add!(out, "server", -, "falco"),
         _ => {}
     }
+    if has!(ev, "attachment", "attachments", "attachment_name", "attachment_names", "AttachmentName", "AttachmentNames")
+        && has!(ev, "recipient", "recipients", "recipient_address", "RecipientAddress", "to", "To", "rcpt") {
+        add!(out, -, "email", -);
+    }
     if ev.exact(n!("intact.sql")).is_some_and(Val::truthy) {
         add!(out, -, "database", -);
         add!(out, "server", -, "sql");

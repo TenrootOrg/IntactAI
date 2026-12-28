@@ -122,6 +122,7 @@ SQLI = ["owasp-crs-v030001-id942190-sqli"]
 
 # {rule: (rows that are the act, rows that are ordinary work)}; for a counted rule the rows together
 RULES = {
+    "Mail Attachment With a Program Behind a Document Name": ([{'timestamp': '2026-12-20T10:00:00Z', 'sender': 'it@example.org', 'recipient': 'ann@example.com', 'subject': 'Invoice', 'attachment': 'invoice.pdf.exe', 'verdict': 'delivered'}], [{'timestamp': '2026-12-20T10:00:00Z', 'sender': 'it@example.org', 'recipient': 'ann@example.com', 'subject': 'Invoice', 'attachment': 'invoice.2026.pdf', 'verdict': 'delivered'}]),
     "Name of a Site That Records Requests Looked Up": ([{'timestamp': '2026-12-20T10:00:00Z', 'src_ip': '10.0.0.7', 'query': 'webhook.site.', 'qtype': 'A'}], [{'timestamp': '2026-12-20T10:00:00Z', 'src_ip': '10.0.0.7', 'query': 'mywebhook.site.example.org', 'qtype': 'A'}]),
     "One Source Tried Many Kinds of Web Attack": (
         [gateway("Blocked", *k, at=i) for i, k in enumerate(KINDS)],

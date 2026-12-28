@@ -11,6 +11,9 @@ const LINE: [&str; 10] = ["textpayload", "text", "line", "message", "logmessage"
 // Where a log service says which program wrote it
 const SOURCE: [&str; 12] = ["logname", "loggroup", "loggroupname", "logstream", "logstreamname", "log.file.path", "programname", "syslogidentifier", "containername",
     "kubernetes.containername", "resource.labels.containername", "category"];
+/// A plain table of statements: the column of the statement, and one that says it is a database's
+const STATEMENT: [&str; 8] = ["statement", "sqltext", "sqlstatement", "querytext", "sqlquery", "sql", "commandtext", "query"];
+const DATABASE: [&str; 10] = ["databasename", "database", "dbname", "db", "schemaname", "schema", "dbtype", "dbengine", "databasetype", "engine"];
 const OWN_USERS: [&str; 11] = ["cloudsqladmin", "cloudsqlagent", "cloudsqlreplica", "rdsadmin", "rdsrepladmin", "azuresu", "azure_superuser", "alloydbadmin", "mysql.sys",
     "mysql.session", "mysql.infoschema"];
 
@@ -45,6 +48,10 @@ lazy_re!(KNOWN, r"(postgres|alloydb|pgsql)|(mysql|mariadb)|(sqlserver|mssql)|(re
 // A line without one of these is no database's: most lines of a cluster stop here.
 lazy_re!(MAYBE, concat!(r"[A-Z1-5]:  |Access denied for user|\[MY-\d|\[CLIENT:|^\S* *[\d:.]*\s*\d+ (?:Connect|Query|Execute|Prepare)\t|^\d+:[XCSM] \d\d |",
     r"^(?:\d{8} [\d:]{8}|\d{16}),(?:[^,]*,){3}\d+,\d+,[A-Z_]+,|^\d{10}\.\d+ \[\d+ |^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d\d (?:Logon|Server|Backup|spid\d+s?) "));
+lazy_re!(SQL_START, r"\s*(?:/\*.*?\*/\s*)?(?:select|insert|update|delete|create|alter|drop|grant|revoke|exec|execute|copy|load|set|truncate|backup|restore|call|do|with|declare|use)\b", I | S);
+// Words of one product: each has its own ways to start a program.
+lazy_re!(DIALECT, concat!(r"(\b(?:from|to)\s+program\b|\bpg_\w+|\blo_(?:import|export)\b)|(\binto\s+(?:out|dump)file\b|\bload_file\s*\(|\bsys_(?:exec|eval)\b|\bsoname\b)",
+    r"|(\bxp_\w+|\bsp_(?:configure|oa\w+|addsrvrolemember|execute_external_script|addextendedproc|add_job\w*)\b|\bopenrowset\b)"), I);
 lazy_re!(ADDRESS, r"[\d.]+|[\da-fA-F:.]*:[\da-fA-F:.]*");
 
 /// " ".join(s.lower().split())
@@ -277,7 +284,7 @@ pub fn facts(row: &Row) -> Row {
 }
 
 pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> C) -> Row {
-    let ours = |n: &str| LINE.contains(&n) || n.ends_with("request.statement") || n.ends_with("request.query") || n.contains("serverprincipalname") || n == "errorseverity";
+    let ours = |n: &str| LINE.contains(&n) || STATEMENT.contains(&n) || n.ends_with("request.statement") || n.ends_with("request.query") || n.contains("serverprincipalname") || n == "errorseverity";
     if !cells().any(|(k, _)| ours(&norm_of(k))) {
         return Row::new();
     }
@@ -333,6 +340,15 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
         says.extend(f.keys.iter().filter_map(|(k, _)| k.strip_prefix("attr.command.")).filter(|k| !k.is_empty()).map(str::to_string));
         return done("mongodb", Said { event, level: all(&["s"]), user: g(&["attr.principalname", "attr.user"]), client: g(&["attr.remote", "attr.client"]),
                                       name: g(&["attr.db", "attr.authenticationdatabase"]), app: g(&["attr.doc.application.name"]), says: says.join(" "), ..Default::default() });
+    }
+    // A table that somebody exported from a database's audit: no product's columns, but the statement names the product.
+    if let (Some(said), Some(_)) = (first(&STATEMENT).and_then(Val::as_str).filter(|s| SQL_START.is_begin(s)), first(&DATABASE)) {
+        let engine = all(&["dbtype", "dbengine", "databasetype", "engine"]);
+        if let Some(i) = KNOWN.search(&engine).or_else(|| DIALECT.search(said)).and_then(|m| (1..5).find(|i| m.get(*i).is_some())) {
+            return done(["postgresql", "mysql", "sqlserver", "redis"][i - 1], Said { user: g(&["user", "username", "dbuser", "loginname", "login", "account"]), name: g(&DATABASE[..4]),
+                client: g(&["client", "clientip", "clientaddress", "srcip", "sourceip", "remotehost", "host"]), app: g(&["applicationname", "application", "programname"]),
+                sql: said.into(), ..Default::default() });
+        }
     }
     let Some(Val::Str(line)) = first(&LINE) else { return Row::new() };
     if super::chars(line) < 12 {

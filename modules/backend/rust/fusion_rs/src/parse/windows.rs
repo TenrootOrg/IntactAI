@@ -396,6 +396,45 @@ fn one(r: &Row, names: &mut Names) -> Row {
     said(more)
 }
 
+const PLAIN: [&str; 5] = ["servicename", "taskname", "group", "groupname", "targetgroup"];
+lazy_re!(MADE, r"creat|install|regist|\bnew\b|\badd");
+lazy_re!(ADMINS, r"(?i)(?:.*\\)?(domain admins|enterprise admins|schema admins|(?:enterprise )?key admins|dnsadmins|account operators|backup operators|server operators|esx admins)");
+
+/// A service, a scheduled task or a member of an administrator group in a table that names no Windows event: the event that
+/// Windows writes for it. The public rules ask for these events, so such a table met none of them.
+fn plain(r: &[(String, String)]) -> Option<Vec<(&'static str, String)>> {
+    let get = |l: &[&str]| l.iter().find_map(|n| r.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()));
+    if get(&["eventid", "eventcode", "winlogeventid"]).is_some() {
+        return None;
+    }
+    let act = lower(&get(&["action", "event", "eventtype", "eventname", "eventaction", "activity", "operation"])?).replace('_', " ");
+    if !MADE.is_match(&act) {
+        return None;
+    }
+    let who = || get(&["user", "username", "actor", "account", "createdby", "subjectusername"]).unwrap_or_default();
+    let event = |channel: &str, by: &str, id: &str| vec![("Channel", channel.to_string()), ("Provider_Name", by.into()), ("EventID", id.into())];
+    // (A path from "/" is a service of Linux.)
+    let program = |l: &[&str]| get(l).filter(|p| !p.starts_with('/'));
+    if act.contains("service") {
+        let path = program(&["servicepath", "servicefilename", "servicebinary", "imagepath", "binarypath", "binpath", "commandline", "command", "path", "executable"])?;
+        let mut e = event("System", "Service Control Manager", "7045");
+        e.extend([("ServiceName", get(&["servicename"])?), ("ImagePath", path), ("AccountName", get(&["serviceaccount", "runas"]).unwrap_or_default())]);
+        return Some(e);
+    }
+    if act.contains("task") {
+        let run = program(&["taskcommand", "command", "commandline", "cmdline", "taskrun", "taskaction", "program", "executable"])?;
+        let args = get(&["arguments", "args", "taskarguments"]).unwrap_or_default();
+        let mut e = event("Security", "Microsoft-Windows-Security-Auditing", "4698");
+        e.extend([("TaskName", get(&["taskname"])?), ("SubjectUserName", who()), ("TaskContent", format!("<Exec><Command>{run}</Command><Arguments>{args}</Arguments></Exec>"))]);
+        return Some(e);
+    }
+    let group = get(&["group", "groupname", "targetgroup"]).filter(|g| ADMINS.is_full(strip(g)))?;
+    let mut e = event("Security", "Microsoft-Windows-Security-Auditing", "4728");
+    let name = strip(&group).rsplit('\\').next().unwrap_or("").to_string();
+    e.extend([("TargetUserName", name), ("SubjectUserName", who()), ("MemberName", get(&["member", "membername", "target", "targetuser", "addeduser"]).unwrap_or_default())]);
+    Some(e)
+}
+
 /// What `one` reads, and Wazuh
 const ASKED: [&str; 14] = ["_extra1", "event_id", "StringInserts", "EventRecordID", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID",
     "action_evtlog_event_id", "winEventId"];
@@ -413,6 +452,13 @@ pub fn fields(rows: &mut [Row]) {
             let Some(event) = r.get(&cell).filter(|v| xml(v)).and_then(|v| super::xml::rows(v.as_str()?).into_iter().next()) else { return };
             r.pop(&cell);
             event.0.into_iter().for_each(|(k, v)| r.set(k, v));
+        });
+    }
+    let word = |k: &str| lower(k).chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    if rows.iter().take(50).any(|r| r.iter().any(|(k, _)| PLAIN.contains(&&*word(k)))) {
+        rows.par_iter_mut().with_min_len(64).for_each(|r| {
+            let more = plain(&r.iter().map(|(k, v)| (word(k), text(Some(v)).into_owned())).filter(|(_, v)| !v.is_empty()).collect::<Vec<_>>());
+            more.into_iter().flatten().for_each(|(k, v)| r.set_default(k, v.into()));
         });
     }
     if !named(rows, &ASKED) {

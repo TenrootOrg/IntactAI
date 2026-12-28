@@ -2041,3 +2041,34 @@ detection:
 falsepositives:
 - Accounts of administrators moved from another domain
 level: high
+---
+title: Account Added to an Administrator Group of the Domain
+id: e7785025-89df-5092-b311-cbdd287a87f2
+status: experimental
+description: An account became a member of a group that can control the whole domain. Make sure that a known administrator did this for a known reason.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Windows%20Security%20Events/Analytic%20Rules/UserAccountAddedToPrivlegeGroup_1h.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.007
+- attack.t1078.002
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID:
+    - '4728'
+    - '4756'
+    - '4732'
+  sel_sid:
+    TargetSid|re: ^S-1-5-21-[\d-]+-(512|518|519|526|527)$
+  sel_name:
+    TargetUserName|re: (?i)^(domain admins|enterprise admins|schema admins|(enterprise )?key admins|dnsadmins|account operators|backup operators|server operators|esx admins)$
+  condition: selection and 1 of sel_*
+falsepositives:
+- An administrator adds a new colleague
+level: medium

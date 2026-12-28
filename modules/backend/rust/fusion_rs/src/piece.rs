@@ -223,6 +223,9 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
                 r.n.set("user", who);
             }
         }
+        if !given {
+            columns::group_who(&mut r.n, &r.raw);
+        }
         if given {
             if events && r.raw.get("Computer").is_some_and(Val::truthy) {
                 columns::event_who(&mut r.n, &r.raw);
