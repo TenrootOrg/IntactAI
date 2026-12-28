@@ -148,6 +148,14 @@ class AttackPath(unittest.TestCase):
         got = [r.split("`")[1] for r in used.split("\n") if "file (path)" in r]
         self.assertEqual(got, ["/up/a.ashx", r"c:\temp\art\gp.exe", "/tmp/w.sh"])
 
+    def test_earlier_traces_are_no_indicators(self):
+        self.step("EDR: Shell", "asset:h2", "2025-12-31T00:22:00", ev_cmdline="/tmp/own-test.sh")
+        self.step("EDR: Shell", "asset:h2", "2025-12-31T00:23:00", foe=["198.51.100.7"], ev_cmdline="/tmp/foe.sh", belief=.6)
+        self.chain()
+        _, used = self.both()
+        self.assertNotIn("own-test", used)
+        self.assertIn("/tmp/foe.sh", used, "the attacker's address was there: it counts, however early")
+
     def test_ordinary_work_has_no_indicators(self):
         for i in range(6):
             self.step(f"EDR: Change {i}", "asset:h2", f"2026-01-01T0{i}:00:00", who=[r"corp\admin"])

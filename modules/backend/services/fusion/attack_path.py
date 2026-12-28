@@ -223,9 +223,11 @@ def _used(graph) -> tuple:
         r["machines"] |= machines
 
     for st in _stories():
+        began = main_start(st)
         for s in st.get("steps") or []:
             fs = [by_id[i] for i in s.get("finding_ids") or [] if i in by_id]
-            if not s.get("start"):
+            # Earlier traces are nobody's indicator yet: the owner's test page of the day before was one (2026-12-28).
+            if not s.get("start") or began and not s.get("foe") and (t := story._hour(s["start"])[2]) and t < began:
                 continue
             machines = {_host_label(graph, a) for f in fs for a in f.asset_ids or [] if not story._is_log(a)}
             foe = s.get("foe") or []
