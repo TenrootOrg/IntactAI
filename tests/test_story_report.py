@@ -254,6 +254,14 @@ class LongChainIsToldToItsEnd(unittest.TestCase):
         self.assertLess(out.index("opened the vault"), out.index("**Why it matters:**"))
         self.assertTrue(all(x in self.asked[0] for x in ("Vault opened", "GET /secrets", "Dump (ann)")))
 
+    def test_each_addition_stands_at_its_time(self):
+        """At the end of the section they sent the reader from midnight back to the evening."""
+        text = ("**What happened:** One chain reached dc01.\n\nOn 2026-01-01 at 09:00 UTC the site was scanned.\n\nAt 20:25 UTC dc01 was dumped. More at 22:00.\n\n"
+                "At 2026-01-02 00:01 UTC a session opened.\n\n**Why it matters:** the domain.")
+        out = self._run("On 2026-01-01 at 10:00 UTC the vault was opened.\n\nAt 23:21 UTC a role was given.\n\nOn 2026-01-02 at 03:00 UTC a pod started.\n\nA last word.", text=text)
+        at = [out.index(x) for x in ("One chain", "was scanned", "vault", "was dumped", "a role", "a session", "a pod", "last word", "**Why")]
+        self.assertEqual(at, sorted(at))
+
     def test_a_name_in_bold_is_no_heading(self):
         self.assertIn("**app01** opened", self._run("At 10:00 UTC **app01** opened the vault."))
 

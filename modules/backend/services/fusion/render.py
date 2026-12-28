@@ -926,7 +926,9 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
                                         max(5.0, (hi - lo).total_seconds() * 0.25)))
         start = (lo - pad).strftime("%Y-%m-%dT%H:%M:%S")
         end = (hi + pad).strftime("%Y-%m-%dT%H:%M:%S")
-        labels = sorted(set(hosts.values()))
+        # Machines first: six log files filled the "Hosts" line of a phase, and it named no machine.
+        logs = {v for a, v in hosts.items() if a.startswith("asset:log_source:")}
+        labels = sorted(set(hosts.values()), key=lambda v: (v in logs, v))
         span_h = round((hi - lo).total_seconds() / 3600, 1)
         # The distinct detections inside this window, highest severity first, with
         # the "on <host>" tail stripped so one rule across hosts is one title. This
@@ -961,7 +963,7 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
             # 04:21:48" for a last step at 03:21:48 (2026-12-17). Shown times use this.
             "activity": {"start": lo.strftime("%Y-%m-%dT%H:%M:%S"), "end": hi.strftime("%Y-%m-%dT%H:%M:%S")},
             "cross_host": cross, "mitre": mitre,
-            "hosts": sorted(hosts.keys()), "host_labels": labels,
+            "hosts": sorted(hosts.keys()), "host_labels": labels, "log_count": len(logs),
             "window": {"start": start, "end": end}, "span_hours": span_h,
             "top_titles": titles,
             # Which findings the window holds — for a per-window question (the decision model's
@@ -1110,6 +1112,15 @@ def _win_precision(zt) -> int:
     return 19 if spans and min(spans) < 1.0 else 16
 
 
+def _where(z, n) -> str:
+    """The machines of a phase, then how many logs of no machine (cloud, identity) it holds."""
+    hs, k = z.get("host_labels") or [], z.get("log_count") or 0
+    if k >= len(hs):
+        return ", ".join(hs[:n]) + ("…" if len(hs) > n else "")
+    m = compact_hosts(hs[:len(hs) - k])
+    return ", ".join(m[:n]) + (f" +{len(m) - n} more" if len(m) > n else "") + (f", and {k} cloud or service log(s)" if k else "")
+
+
 def phases_at_a_glance_md(zt, names=None) -> str:
     """Every phase on one screen, so the reader can choose before reading any of them.
 
@@ -1130,8 +1141,7 @@ def phases_at_a_glance_md(zt, names=None) -> str:
            "|---|---|---|---|---|---|---|"]
     _p = _win_precision(rows)
     for z in rows:
-        w, hs = shown_window(z), (z.get("host_labels") or [])
-        hosts = ", ".join(hs[:4]) + ("…" if len(hs) > 4 else "")
+        w, hosts = shown_window(z), _where(z, 4)
         nm = names.get(z["n"]) or (z.get("top_titles") or ["—"])[0][:48]
         mitre = ", ".join((z.get("mitre") or [])[:4]) or "—"
         out.append(f"| {z['n']} | {nm} | {w['start'][:_p]} → {w['end'][:_p]} | "
@@ -1268,7 +1278,7 @@ def phase_name(pf) -> str:
     stages = " & ".join(t for t, _ in c.most_common(2)) or "Suspicious activity"
     if _CALM.get():      # Threat Hunting: a pattern the detections match, not a stage reached
         stages = (stages + " patterns") if c else "Activity"
-    hosts = sorted({a for f in pf for a in (f.asset_ids or [])})
+    hosts = {a for f in pf for a in (f.asset_ids or []) if not a.startswith("asset:log_source:")}
     return stages + (f" across {len(hosts)} hosts" if len(hosts) > 1 else "")
 
 
@@ -1334,9 +1344,11 @@ def phase_findings(graph, z, *, min_severity="informational"):
 def phase_section_md(graph, z, body, *, name, min_severity="informational", eff_detail="summary") -> str:
     """One phase in the report: heading, the facts, the body (the model's narrative,
     or phase_brief_md without one) and THIS phase's own timeline."""
-    hs = ", ".join((z.get("host_labels") or [])[:6])
+    from .attack_path import attack_steps_md, beliefs
+    hs = _where(z, 12)
     pf = phase_findings(graph, z, min_severity=min_severity)
     rows = z.get("row_count") or len(pf)
+    steps = attack_steps_md(graph, z)
     return "\n".join([
         f"### Phase {z['n']} — {name}\n",
         f"- **Window:** `{shown_window(z)['start']}` → `{shown_window(z)['end']}`\n"   # when it ran (#45)
@@ -1352,8 +1364,9 @@ def phase_section_md(graph, z, body, *, name, min_severity="informational", eff_
            if (z.get("story_brief") or {}).get("stands_out") else "")
         + (f"- **Pattern:** {z['pattern']}\n" if z.get("pattern") else ""),   # blank line: the body is not a bullet
         (body or "").rstrip() + "\n",
-        timeline_md(graph, pf, window=z["window"], eff_detail=eff_detail,
-                    max_groups=TIMELINE_MAX_GROUPS, heading="**Timeline — this phase**",
+        steps,
+        timeline_md(graph, pf, window=z["window"], eff_detail=eff_detail, first=beliefs(z),
+                    max_groups=TIMELINE_MAX_GROUPS // 2 if steps else TIMELINE_MAX_GROUPS, heading="**Timeline — this phase**",
                     note=f"{len(pf)} finding(s) in this phase, in order")])
 
 
@@ -5162,7 +5175,7 @@ def report_header(graph, *, window=None, min_severity="informational") -> str:
 
 
 def timeline_md(graph, findings, *, window=None, eff_detail="summary",
-                max_groups=None, heading="## Timeline of Events", note=None) -> str:
+                max_groups=None, heading="## Timeline of Events", note=None, first=None) -> str:
     """The chronological timeline for ONE scope, as markdown.
 
     Extracted verbatim from facts_md so a SEGMENTED report can render one timeline
@@ -5174,7 +5187,9 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
     scope it is given, so calling it per narrow phase would flip a macro case to
     `explicit` inside every section and blow the report up. `max_groups` budgets
     the collapse cap across phases -- TIMELINE_MAX_GROUPS is per-invocation, so N
-    phases would otherwise allow 40xN groups.
+    phases would otherwise allow 40xN groups. `first`: {finding id: how likely it is an attack
+    step}, the rows that the cap keeps; without it the earliest stay, and the setup scripts of the
+    day before took the place of the attack (2026-12-28).
     """
     cap = TIMELINE_MAX_GROUPS if max_groups is None else max(1, int(max_groups))
     out = []
@@ -5246,9 +5261,10 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
                     return t[: -(len(lb) + 4)]
             return t
 
+        from .story import _bare          # "EDR: X" and "Logs: X" are one rule in two logs
         groups: "OrderedDict[tuple, list]" = OrderedDict()
         for f in tl:
-            groups.setdefault((_norm_title(f.title), f.severity,
+            groups.setdefault((_bare(_norm_title(f.title)), f.severity,
                                tuple(f.mitre or [])), []).append(f)
         # The cap must NEVER be able to drop a critical: groups are in chronological
         # order, so a plain head-slice silently hid late criticals behind earlier
@@ -5257,10 +5273,19 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
         _ordered = list(groups.items())
         _crit = [kv for kv in _ordered if kv[0][1] == "critical"]
         _rest = [kv for kv in _ordered if kv[0][1] != "critical"]
+        if first:
+            _rest.sort(key=lambda kv: -max(first.get(x.id, 0) for x in kv[1]))
         _keep = _crit + _rest[: max(0, cap - len(_crit))]
         _keep.sort(key=lambda kv: min((x.ts for x in kv[1] if x.ts), default=""))
         _omitted = len(_ordered) - len(_keep)
         for (title, sv, mit), fs in _keep:
+            logged = {}
+            for x in fs:
+                logged.setdefault(_norm_title(x.title), []).append(x)
+            if len(logged) == 1:
+                title = next(iter(logged))
+            else:
+                title += " (in " + " and ".join(sorted({t.rpartition(" — ")[2].split(": ", 1)[0] for t in logged})) + ")"
             ts_all = sorted(x.ts for x in fs if x.ts)
             when = fmt_ts(ts_all[0])
             if len(ts_all) > 1 and ts_all[-1] != ts_all[0]:
@@ -5268,7 +5293,8 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
             hosts = compact_hosts(sorted({_host_label(graph, a) for f2 in fs for a in (f2.asset_ids or [])}))
             hs = (f" · {', '.join(hosts[:4])}" + ("…" if len(hosts) > 4 else "")) if hosts else ""
             mitre = f" `[{', '.join(mit)}]`" if mit else ""
-            times = f" · ×{len(fs)}" if len(fs) > 1 else ""
+            _n = max(map(len, logged.values()))      # the copy in the other log is no second time
+            times = f" · ×{_n}" if _n > 1 else ""
             # The old names the rows were logged under: grouping took "(logged as ...)" off the
             # title and pre-rename rows read as current (#66).
             # Per host ("X logged as Y"): one tag after a mixed row read as if every host had the
@@ -5506,8 +5532,12 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
                            key=lambda ir: len(_assets_of(ir[0])))
         more_iocs = max(0, len(kept_iocs) - TABLE_ROWS_MAX)
         kept_iocs = kept_iocs[:TABLE_ROWS_MAX]
+    from .attack_path import used_md
+    used = used_md(graph)
+    if used:
+        out.append("## Indicators of Compromise (IOCs)\n\n" + used)
     if kept_iocs or common_iocs:
-        out.append("## Indicators to check\n" if calm else "## Indicators of Compromise (IOCs)\n")
+        out.append("### Other indicators\n" if used else "## Indicators to check\n" if calm else "## Indicators of Compromise (IOCs)\n")
         out.append("_Only validated or high-confidence indicators are listed; "
                    f"{suppressed} merely-observed artefact(s) were suppressed as noise._\n"
                    if suppressed else

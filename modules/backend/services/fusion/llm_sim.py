@@ -2357,7 +2357,8 @@ CHAIN_CHECK_PROMPT = (
     "rights or reset; something put in place for later access; data or files of users collected, packed, copied or sent out; an image or a program placed where others run it; a machine or service that the text "
     "does not name. Leave out what the text already tells in other words, repeats, and steps that ordinary work "
     "explains.\n"
-    "Reply with the missing sentences only, as one to six short paragraphs in the style of the text: when (to the "
+    "Reply with the missing sentences only, in the style of the text, as one to eight short paragraphs in order of time: "
+    "one paragraph for each moment, and each starts with its date and time (On 2026-01-31 at 14:05 UTC, ...). Say when (to the "
     "minute, UTC), where, which account or address, what, and whether it worked. State only what the steps and the "
     "evidence show, and call an attempt an attempt. No heading, no introduction. When nothing is missing, reply NONE.")
 
@@ -2388,7 +2389,38 @@ def _complete_chain(text, p, z, mask, chars, ask) -> str:
         return text
     if not more or more.upper().startswith("NONE") or re.search(r"(?m)^#|\*\*[^*\n]+:\*\*", more):   # a heading of its own
         return text
-    return text.replace("**Why it matters:**", more + "\n\n**Why it matters:**", 1)
+    return _by_time(text, more)
+
+
+_MOMENT = re.compile(r"(\d{4}-\d\d-\d\d)|(?<![\d:])([01]\d|2[0-3]):([0-5]\d)")
+
+
+def _moments(paragraphs):
+    """The first moment that each paragraph names. Without one it goes with the paragraph before; a time
+    without a date is of the day named last."""
+    day, at = "", ""
+    for p in paragraphs:
+        own = ""
+        for m in _MOMENT.finditer(p):
+            if m[1]:
+                day = m[1]
+            elif not own:
+                own = f"{day} {m[2]}:{m[3]}"
+        at = own or at
+        yield at
+
+
+def _by_time(text, more) -> str:
+    """The added paragraphs, each at its time. At the end they sent the story from midnight back to the evening."""
+    head, mark, tail = text.partition("**Why it matters:**")
+    told = [p for p in head.split("\n\n") if p.strip()]
+    told = list(zip(_moments(told), told))
+    new = [p.strip() for p in more.split("\n\n") if p.strip()]
+    for at, p in zip(_moments(new), new):
+        # Behind the last paragraph that starts before it; one without a date closes the story.
+        n = max((i + 1 for i, (t, _) in enumerate(told) if not at or at[0] == " " or t <= at), default=len(told))
+        told.insert(n, (at, p))
+    return "\n\n".join(p for _, p in told) + "\n\n" + mark + tail
 
 
 def _phase_retries() -> int:

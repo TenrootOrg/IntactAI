@@ -1008,6 +1008,7 @@ def _step_out(graph, s, why=""):
             "severity": s["severity"], "tactic": s["tactic"], "belief": s["belief"],
             "belief_word": "confirmed" if s.get("confirmed") else belief_word(s["belief"]),
             "accounts": [a.split(":")[-1] for a in s["accounts"]][:5],
+            "foe": sorted(_shown(a) for a in s.get("foe") or ()),
             "rare": [e.split(":", 1)[1] for e in s["rare"]][:5],
             "new": [render._host_label(graph, e) if e.startswith("asset:") else e.split(":", 1)[1]
                     for e in s["new"]][:5],
