@@ -462,6 +462,7 @@ fn inner_fields(raw: &Row, depth: usize) -> Result<Row, Raised> {
     Ok(more.row)
 }
 
+lazy_re!(VM_COMMAND, r"/virtualmachines/([\w.-]+)");
 /// `_cloud_who`: who did it and to which account, for a cloud audit row whose columns do not say
 pub fn cloud_who(n: &mut Row, ev: &Row) {
     if ev.has("intact.saas") && !matches!(ev.text("intact.cloud").as_str(), "entra" | "azure") {
@@ -482,6 +483,17 @@ pub fn cloud_who(n: &mut Row, ev: &Row) {
         users.sort_unstable();
         users.dedup();
         n.set("users", Val::List(users.into_iter().map(Val::from).collect()));
+    }
+    let what = ev.text("intact.object");
+    if matches!(ev.text("intact.act").as_str(), "role-added" | "azure-role-added") && !what.is_empty() && !n.get("message").is_some_and(Val::truthy) {
+        let or = |k: &str, d: &str| Some(ev.text(k)).filter(|v| !v.is_empty()).unwrap_or_else(|| d.into());
+        n.set("message", format!("{} gave the role {} to {what}", or("intact.actor", "Somebody"), or("intact.role", "not named")).into());
+    }
+    // A command that the cloud runs inside a machine belongs to that machine, not to the log file.
+    if ev.text("intact.op").contains("/runcommand") && !n.get("host").is_some_and(Val::truthy) {
+        if let Some(vm) = VM_COMMAND.search(&what).and_then(|m| m.get(1).map(str::to_owned)) {
+            n.set("host", vm.into());
+        }
     }
 }
 

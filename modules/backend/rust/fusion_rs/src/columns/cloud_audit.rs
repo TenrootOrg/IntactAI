@@ -37,6 +37,8 @@ lazy_re!(HIDING_FOLDER, r"(?i)(^|[\\/:])(rss|conversation history|archive)");
 // users/<id>/members/$ref -> (users, members); applications(appId='...')/addPassword -> (applications, addPassword)
 lazy_re!(GRAPH_PATH, r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)(?:\([^)]*\)|/+[^/?]+)?(?:/+([A-Za-z0-9.]+))?");
 // users/<id>/messages, users('<id>')/mailFolders/...: whose mail is read
+// whose files: a SharePoint site, a library, the drive of a person
+lazy_re!(GRAPH_FILES, r"(?i)https?://[^/]+/(?:v1\.0|beta)/+(?:sites|drives|users)/+([^/?]+)/+(?:lists|pages|drives?|items|root)(?![\w.])");
 lazy_re!(GRAPH_MAILBOX, r"(?i)https?://[^/]+/(?:v1\.0|beta)/+users(?:/+|\(')([^/?')]+)(?:'\))?/+(?:messages|mailfolders)(?![\w.])");
 // Microsoft's own portals (Microsoft 365, Entra, Azure): the server of the portal asks for the person who has it open, and names no browser.
 const PORTALS: [&str; 3] = ["00000006-0000-0ff1-ce00-000000000000", "74658136-14ec-4630-ad9b-26e160ff0fc6", "c44b4083-3bb0-49c1-b47d-974e53cbdf3c"];   // gitleaks:allow (public application ids)
@@ -361,6 +363,9 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
         }
         if let Some(who) = GRAPH_MAILBOX.begin(&uri).and_then(|m| m.get(1).map(lower)) {
             out.set("intact.mailbox", who.into());
+        }
+        if let Some(whose) = GRAPH_FILES.begin(&uri).and_then(|m| m.get(1).map(lower)) {
+            out.set("intact.files_of", whose.into());
         }
         return out;
     }

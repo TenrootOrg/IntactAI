@@ -481,7 +481,7 @@ fn made<'a>(s: &str) -> Got<'a> {
 
 /// A Windows Security event's Keywords -> "success" / "failure": the words, or the raw mask
 /// (bit 53 success, 52 failure)
-fn audit_status(v: Option<&Val>) -> Option<&'static str> {
+pub(super) fn audit_status(v: Option<&Val>) -> Option<&'static str> {
     let k = text(v);
     let k = lower(strip(&k));
     if k.contains("audit success") {

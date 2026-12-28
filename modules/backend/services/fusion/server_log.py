@@ -56,7 +56,7 @@ _CLIENT = ("cip", "clientip", "clientips", "clientipaddress", "remoteaddr", "rem
            "clienthost", "srcip")
 _REFERER = ("csreferer", "referer", "referrer", "httpreferer", "http.request.referrer", "requestreferer")
 _FORWARDED = ("cfconnectingip", "trueclientip", "xforwardedfor", "xforwardedfors", "httpxforwardedfor", "csxforwardedfor", "requestxforwardedfor", "xrealip",
-              "forwardedfor", "xff", "clientrealip")
+              "forwardedfor", "xff", "clientrealip", "network.forwardedip")
 _REQUEST = re.compile(r"([A-Z]{3,10}) (\S+)(?: HTTP/\d(?:\.\d)?)?")
 # One line of NCSA common / combined (nginx, ingress-nginx, Apache, Tomcat, gunicorn, Werkzeug), wherever it starts
 _NCSA = re.compile(r'(?:^|\s)(\S+) \S+ (\S+) \[\d\d/[A-Z][a-z]{2}/\d{4}[: ][^\]]+\] "([A-Z]{3,10}) ([^"\s]+)[^"]*" (\d{3})(?: (?:\d+|-)(?: "([^"]*)" "([^"]*)"(?: "([\da-fA-F.:, ]+)")?)?)?')
@@ -131,11 +131,20 @@ def shared_address(ip):
     return "private" if keys._public_ip(str(a)) is False else None
 
 
+def no_port(s) -> str:
+    """203.0.113.7:33116, [2001:db8::1]:443 -> the address. Azure's Application Gateway writes each visitor so."""
+    m = _WITH_PORT.fullmatch(s)
+    return m.group(1) or m.group(2) if m else s
+
+
+_WITH_PORT = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}|\[([0-9A-Fa-f:.]+)\](?::\d{1,5})?")
+
+
 def _visitor(forwarded):
     """The visitor in an X-Forwarded-For list: each proxy adds the address it saw at the end, so what is
     left of the first own address from the right is only what the visitor claims."""
     for part in reversed(str(forwarded or "").split(",")):
-        ip = _ip(part.strip())
+        ip = _ip(no_port(part.strip()))
         if ip and not shared_address(ip):
             return ip
     return None

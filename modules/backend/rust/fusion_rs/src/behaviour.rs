@@ -122,7 +122,7 @@ fn defaults() -> Row {
     "c2-retry": {"attempts": 200, "window_s": 3600, "failed_share": 0.5, "severity": "medium"},
     "cloud-launch-storm": {"attempts": 50, "window_s": 3600, "refused_share": 0.5, "severity": "medium", "regions": 3, "severity_with_regions": "high"},
     "web-scan": {"paths": 50, "window_s": 600, "severity": "medium"},
-    "web-login-brute-force": {"posts": 20, "window_s": 600, "severity": "medium"},
+    "web-login-brute-force": {"posts": 20, "sure": 200, "window_s": 600, "severity": "medium"},
     "web-host-sweep": {"hosts": 100, "answered": 3, "window_s": 3600, "severity": "medium", "severity_with_answers": "high"},
     "web-attack-kinds": {"kinds": 3, "window_s": 3600, "severity": "medium"},
     "web-login-guessed": {"failures": 10, "window_s": 3600, "severity": "high"},
@@ -130,7 +130,8 @@ fn defaults() -> Row {
     "web-page-walk": {"pages": 20, "window_s": 600, "severity": "medium", "severity_after_guess": "high"},
     "web-changes-after": {"writes": 5, "severity": "high", "severity_after_scan": "medium"},
     "web-blind-write": {"refused": 20, "severity": "medium"},
-    "web-file-taken": {"severity": "medium"},
+    "web-file-taken": {"severity": "medium", "severity_database": "high"},
+    "web-much-taken": {"bytes": 50000000, "window_s": 3600, "severity": "medium"},
     "web-secret-given": {"quiet_s": 3600, "severity": "medium"},
     "web-mapped": {"pages": 3, "window_s": 3600, "severity": "medium"},
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
@@ -1386,7 +1387,19 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
         }
     }
     match web::run(&timed, &|name| on(name).then(|| &settings[name])) {
-        Ok(got) => found.extend(got),
+        Ok(got) => found.extend(got.into_iter().map(|mut f| {
+            // the server that wrote the lines, where it is one
+            let hosts: BTreeSet<String> = match f.raw.get("example_rows") {
+                Some(Val::List(l)) => l.iter().filter_map(|i| if let Val::Int(i) = i { Some(text_or(get(&timed[*i as usize].0.n, "host")).into_owned()) } else { None }).collect(),
+                _ => BTreeSet::new(),
+            };
+            if let (1, Some(h)) = (hosts.len(), hosts.first()) {
+                if !h.is_empty() && !f.n.has("host") {
+                    f.n.set("host", h.as_str().into());
+                }
+            }
+            f
+        })),
         Err(e) => log.push((format!("behaviour rules for web logs failed: {e}"), "warning")),
     }
     let names: Vec<_> = found.iter().take(5).map(|f| get(&f.n, "rule").to_text()).collect();

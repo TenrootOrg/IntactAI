@@ -6,6 +6,8 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, VecDeque};
 
 lazy_re!(LOGIN_PATH, r"(log[_-]?in|log[_-]?on|sign[_-]?in|wp-login\.php|xmlrpc\.php|/auth\b|/session|/token\b|j_security_check|owa/auth|/api/v\d+/login|/user/login|/account/login)", I);
+lazy_re!(DOOR, r"^/(?:admin\w*|manage\w*|backend|backoffice|panel|cpanel|portal|console|cms|wp-admin)/?(?:(?:default|index|home|main)?\.(?:aspx?|php|jspx?|html?|do|cfm|cgi))?$", I);
+lazy_re!(DATABASE, r"\.(?:sql|bak|dump|mdb|sqlite3?|db)(?:\.(?:gz|zip|7z|bz2|xz))?$", I);
 lazy_re!(PATH_ID, r"(?<=/)(?:\d+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,})(?=/|$)", I);
 lazy_re!(QUERY_ID, r"[?&]([\w.-]*id)=((?:\d+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,}))(?=&|$)", I);
 lazy_re!(PAGE, r"[?&](offset|page|skip|start|cursor|after|start_?index|page_?(?:no|num|number|index))=([^&]+)", I);
@@ -31,8 +33,8 @@ lazy_re!(MAP, concat!(r"/(?:openapi\.(?:json|ya?ml)|swagger(?:\.json|\.ya?ml|-ui
     r"elmah\.axd|trace\.axd)$|\.js\.map$"), I);
 lazy_re!(TOOL, concat!(r"^-?$|curl|wget|python|aiohttp|httpx|go-http-client|libwww|^java/|okhttp|axios|node-fetch|undici|scrapy|httpie|",
     r"powershell|nuclei|zgrab|masscan|nmap|nikto|sqlmap|gobuster|dirbuster|feroxbuster|ffuf|fuzz"), I);
-const SIZES: [&str; 13] = ["sc-bytes", "body_bytes_sent", "bytes_sent", "bytes", "size", "response_size", "ResponseSize", "edgeResponseBytes", "EdgeResponseBytes",
-    "EdgeResponseBodyBytes", "sent_bytes", "response_body_len", "httpRequest.responseSize"];
+const SIZES: [&str; 15] = ["sc-bytes", "body_bytes_sent", "bytes_sent", "bytes", "size", "response_size", "ResponseSize", "edgeResponseBytes", "EdgeResponseBytes",
+    "EdgeResponseBodyBytes", "sent_bytes", "response_body_len", "httpRequest.responseSize", "http.response.body.bytes", "http.response.bytes"];
 const GATEWAY: [&str; 7] = ["urlcategory", "urlclass", "urlsupercategory", "curi", "hierarchy", "umbrellaaction", "ccl"];
 
 /// re.sub(r"[\W_]", "", k).lower()
@@ -242,6 +244,8 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
     let ip = || ("src_ip", src.clone());
     let mut out = Vec::new();
     let (mut scan, mut sweep, mut guess) = (None::<f64>, None::<f64>, None::<f64>);
+    let mut brute = None::<f64>;
+    let mut guessed: BTreeSet<&str> = BTreeSet::new();     // the pages where it tried passwords: no "change" was made there
 
     let mut bad: Vec<Seen> = vs.iter().filter(|v| v.1.status.starts_with('4')).copied().collect();
     if let Some(p) = on("web-scan").filter(|_| bad.len() >= 10) {
@@ -255,14 +259,24 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
 
     let mut logins: Vec<Seen> = vs.iter().filter(|v| v.1.sign_in()).copied().collect();
     if let Some(p) = on("web-login-brute-force") {
-        for win in windows(&mut logins, p.num("window_s")?) {
-            let win = &logins[win];
+        let sure = p.num("sure")?;
+        let mut knocks: Vec<Seen> = vs.iter().filter(|v| v.1.method == "POST" && !v.1.sign_in() && DOOR.is_match(&v.1.path)).copied().collect();
+        for (l, need) in [(&mut logins, p.num("posts")?), (&mut knocks, sure)] {
+          for win in windows(l, p.num("window_s")?) {
+            let win = &l[win];
             let posts: usize = win.iter().map(|v| v.1.weight).sum();
-            if posts as f64 >= p.num("posts")? && lone() {
+            // A school behind one address: the server says 401 to a wrong password, and most were right.
+            let wrong: usize = win.iter().filter(|v| v.1.status == "401").map(|v| v.1.weight).sum();
+            if posts as f64 >= need && !(wrong > 0 && wrong * 2 < posts && (posts as f64) < sure) && lone() {
+                if posts as f64 >= sure {
+                    brute = Some(brute.map_or(win[0].0, |b| b.min(win[0].0)));
+                    guessed.extend(win.iter().map(|v| &*v.1.page));
+                }
                 let first = win.iter().map(|v| &*v.1.page).min().unwrap_or("");
                 out.push(row("web-login-brute-force", "Web login brute force", p.val("severity"), &members(win), vec![ip(), ("url", first.into())],
                     format!("{who} posted {posts} times to {}", first_of(win.iter().map(|v| &*v.1.page), 3))));
             }
+          }
         }
     }
 
@@ -376,9 +390,9 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
                 format!("{who} read within {} min from {}: {}", p.minutes("window_s")?, from(&site), each(&l, "pages of"))));
         }
     }
-    let since = [scan, sweep, guess].into_iter().flatten().reduce(f64::min);
+    let since = [scan, sweep, guess, brute].into_iter().flatten().reduce(f64::min);
     if let (Some(p), Some(since)) = (on("web-changes-after"), since) {
-        let win: Vec<Seen> = vs.iter().filter(|v| v.0 >= since && v.1.ok() && v.1.write()).copied().collect();
+        let win: Vec<Seen> = vs.iter().filter(|v| v.0 >= since && v.1.ok() && v.1.write() && !guessed.contains(&*v.1.page)).copied().collect();
         let need = if guess.is_some() { 1.0 } else { p.num("writes")? };
         if win.len() as f64 >= need && lone() {
             let mut top: BTreeMap<String, usize> = BTreeMap::new();
@@ -387,14 +401,14 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
             top.sort_by_key(|x| std::cmp::Reverse(x.1));
             let top: Vec<String> = top.iter().take(8).map(|(k, c)| format!("{k} ({})", thousands(*c))).collect();
             let count = |f: fn(&Visit) -> String| thousands(win.iter().map(|v| f(v.1)).collect::<BTreeSet<_>>().len());
-            let why = if guess.is_some() { "guessing a password" } else if sweep.is_some() { "a sweep over host names" } else { "a scan" };
+            let why = if guess.is_some() { "guessing a password" } else if sweep.is_some() { "a sweep over host names" } else if scan.is_some() { "a scan" } else { "many sign-in attempts" };
             let sev = if guess.is_none() && sweep.is_none() { "severity_after_scan" } else { "severity" };
             out.push(row("web-changes-after", "Changes by an address that attacked the web site", p.val(sev), &members(&win), vec![ip()],
                 format!("{who} made {} changes that were accepted after {why}: {} paths on {} host(s): {}", thousands(win.len()), count(|v| v.page.clone()), count(|v| v.site.clone()), top.join(", "))));
         }
     }
     if let Some(p) = on("web-blind-write") {
-        let tries: Vec<Seen> = vs.iter().filter(|v| v.1.write() && SETTINGS.is_match(&v.1.path)).copied().collect();
+        let tries: Vec<Seen> = vs.iter().filter(|v| v.1.write() && SETTINGS.is_match(&v.1.path) && !guessed.contains(&*v.1.page)).copied().collect();
         let done: Vec<Seen> = tries.iter().filter(|v| v.1.ok()).copied().collect();
         let first = logins.iter().find(|v| v.1.ok() || v.1.moved()).map(|v| v.0);
         if let Some(last) = done.last().filter(|_| first.is_none_or(|f| done[0].0 < f) && lone()) {
@@ -409,10 +423,38 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
         let files: Vec<Seen> = vs.iter().filter(|v| v.1.read() && FILE.is_match(&v.1.path) && !STATIC.is_match(&v.1.path) && !answers.start_page(v.1)).copied().collect();
         if !files.is_empty() && lone() {
             let pages: BTreeSet<&str> = files.iter().map(|v| &*v.1.page).collect();
-            out.push(row("web-file-taken", "Export, backup or debug page read", if since.is_some() { p.val("severity") } else { "low".into() }, &members(&files),
+            let database = files.iter().any(|v| DATABASE.is_match(&v.1.path));
+            let sev = if since.is_some() && database { p.val("severity_database") } else if since.is_some() || database && outsider() { p.val("severity") } else { "low".into() };
+            out.push(row("web-file-taken", "Export, backup or debug page read", sev, &members(&files),
                 vec![ip(), ("url", (&*files[0].1.page).into())],
                 format!("{who} read {} export, backup or debug address(es){}: {}", thousands(pages.len()), if since.is_some() { ", and it attacked the web site too" } else { "" },
                     first_of(pages.iter(), 5))));
+        }
+    }
+    if let (Some(p), Some(since)) = (on("web-much-taken"), since) {
+        let window = p.num("window_s")?;
+        let got: Vec<(Seen, usize)> = vs.iter().filter(|v| v.0 >= since && v.1.ok() && !guessed.contains(&*v.1.page) && !LOGIN_PATH.is_match(&v.1.page) && v.1.size.len() < 13 && !v.1.size.is_empty() && v.1.size.bytes().all(|c| c.is_ascii_digit()))
+            .filter_map(|v| Some((*v, v.1.size.parse::<usize>().ok()? * v.1.weight))).collect();
+        let (mut most, mut best, mut total, mut first) = (0usize, 0..0, 0usize, 0usize);
+        for (i, x) in got.iter().enumerate() {
+            total += x.1;
+            while x.0.0 - got[first].0.0 > window {
+                total -= got[first].1;
+                first += 1;
+            }
+            if total > most {
+                (most, best) = (total, first..i + 1);
+            }
+        }
+        if most > 0 && most as f64 >= p.num("bytes")? && lone() {
+            let mut large: BTreeMap<String, usize> = BTreeMap::new();
+            got[best.clone()].iter().for_each(|(v, n)| *large.entry(format!("{}{}", v.1.site, v.1.shape())).or_default() += n);
+            let mut large: Vec<_> = large.into_iter().collect();
+            large.sort_by_key(|x| std::cmp::Reverse(x.1));
+            let large: Vec<String> = large.iter().take(5).map(|(k, n)| format!("{k} ({} MB)", thousands(n / 1_000_000))).collect();
+            let win: Vec<Seen> = got[best].iter().map(|x| x.0).collect();
+            out.push(row("web-much-taken", "Large amount of data sent to an address that attacked the web site", p.val("severity"), &members(&win), vec![ip()],
+                format!("The web server sent {} MB to {who} within {} min after it attacked the web site: {}", thousands(most / 1_000_000), p.minutes("window_s")?, large.join(", "))));
         }
     }
     let mut shared = Vec::new();

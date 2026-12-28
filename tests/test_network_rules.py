@@ -348,6 +348,7 @@ def guess(fails, then=200, path="/auth/token", at=0, **k):
 
 
 UUID = "0b9f0a52-7d3e-4c1a-9d10-00000000{:04d}"
+BRUTE, MUCH = "Web login brute force", "Large amount of data sent to an address that attacked the web site"
 SECRET, MAPPED, MAPS = "Web server gave a file with secrets", "Script mapped a web application", ["/openapi.json", "/server-status", "/static/app.js.map"]
 SWEEP, BULK, KINDS_, GUESS, WALK, CHANGE, BLIND, FILE = (
     "One address asked for many host names", "One client read many objects of one kind", "One address tried several kinds of web attack", "Password guessing that worked",
@@ -406,6 +407,14 @@ WEB = [
     ("a monitor reads the status", [log("/", size=2005)] + [log(p, ua="curl/8 Uptime-Kuma/1.23", size=700 + i, at=i) for i, p in enumerate(MAPS)], {}),
     ("a client reads one description", [log("/", size=2005)] + [log("/openapi.json", ua="python-requests/2", size=700, at=i) for i in range(20)], {}),
     ("a file of the site", [log("/files/price-list.xlsx"), log("/import/form"), log("/js/debug.js")], {}),
+    # -- a sign-in page without such a name, a copy of the database, much data to an attacker
+    ("passwords tried on the start page of the administration", [log("/admin/Default.aspx", method="POST", at=i // 4) for i in range(400)], {BRUTE: "medium"}),
+    ("an administrator works there", [log("/admin/Default.aspx", method="POST", at=i * 5) for i in range(60)], {BLIND: "low"}),
+    ("... then took the database and much data", [log("/admin/", method="POST", at=i // 4) for i in range(400)] + [log(f"/files/part{i}.bin", size=9_000_000, at=200 + i) for i in range(8)]
+     + [log("/backups/shop.sql", size=90_000, at=300)], {BRUTE: "medium", MUCH: "medium", FILE: "high"}),
+    ("the sign-in page sent back many times is no theft", [log("/wp-login.php", method="POST", size=200_000, at=i // 4) for i in range(400)], {BRUTE: "medium"}),
+    ("a visitor downloads much", [log(f"/files/part{i}.bin", size=9_000_000, at=i) for i in range(8)], {}),
+    ("a visitor finds the database", [log("/", size=2005), log("/backups/shop.sql", size=90_000)], {FILE: "medium"}),
 ]
 
 
@@ -413,7 +422,7 @@ class Web(_Read):
     """What one address did over many requests (services/fusion/web_behaviour.py)."""
 
     def web(self, rows):
-        titles = {SWEEP, BULK, KINDS_, GUESS, WALK, CHANGE, BLIND, FILE, SECRET, MAPPED, "Web scanning"}
+        titles = {SWEEP, BULK, KINDS_, GUESS, WALK, CHANGE, BLIND, FILE, SECRET, MAPPED, BRUTE, MUCH, "Web scanning"}
         return {r["n"]["rule"]: r["n"]["severity"] for r in self.read(rows) if r["n"].get("rule") in titles}
 
     def test_each_check(self):
@@ -453,6 +462,22 @@ class Web(_Read):
         self.assertEqual(direct["src_ip"], "198.51.100.9", "anybody can write the header")
         got = [r["n"] for r in self.read([log(size=2005), log("/.env", ip=IN, size=311, tail=f' "{OUT}"')]) if r["n"].get("rule") == SECRET]
         self.assertEqual([(n["src_ip"], n["severity"]) for n in got], [(OUT, "medium")])
+
+    def test_the_visitor_behind_a_proxy_in_the_elastic_schema(self):
+        rows = [{"@timestamp": ts(i // 4), "source.address": IN, "source.ip": IN, "network.forwarded_ip": OUT, "url.path": "/admin/", "http.request.method": "POST",
+                 "http.response.status_code": 200, "http.response.body.bytes": 900, "user_agent.original": BROWSER, "event.dataset": "iis.access"} for i in range(400)]
+        self.assertEqual([r["n"]["src_ip"] for r in self.read(rows) if r["n"].get("rule") == BRUTE], [OUT])
+        for given in (f"{OUT}:33116", f"198.51.100.1:80, {OUT}:33116"):     # Azure's Application Gateway adds the port
+            port = [{**r, "x_forwarded_for": given} for r in rows]
+            self.assertEqual([r["n"]["src_ip"] for r in self.read(port) if r["n"].get("rule") == BRUTE], [OUT], given)
+        self.assertEqual({r["n"]["src_ip"] for r in self.read([{"time": ts(i // 4), "remote_addr": IN, "request_method": "POST", "url": "/admin/", "status": 200, "x_forwarded_for": f"[2001:db9::7]:443, {OUT}:33116"}
+                                                               for i in range(400)]) if r["n"].get("rule") == BRUTE}, {OUT})
+
+    def test_the_finding_names_the_server_that_wrote_the_lines(self):
+        def rows(*hosts):
+            return [{"time": ts(i // 4), "hostname": hosts[i % len(hosts)], "remote_addr": OUT, "request_method": "POST", "url": "/admin/", "status": 200} for i in range(400)]
+        self.assertEqual([r["n"].get("host") for r in self.read(rows("web7")) if r["n"].get("rule") == BRUTE], ["web7"])
+        self.assertEqual([r["n"].get("host") for r in self.read(rows("web7", "web8")) if r["n"].get("rule") == BRUTE], [None])
 
     def test_one_finding_for_each_visit_to_secret_files(self):
         def got(rows):

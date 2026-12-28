@@ -1465,6 +1465,15 @@ def lowered(ev) -> int:
     return 0
 
 
+def refused(ev) -> bool:
+    """Did Windows refuse what this row is about? Object access is logged for both answers, and most rules do
+    not look: three refused tries to copy the directory were told as a stolen domain (2026-12-28)."""
+    return str(ev.get("EventID") or "").strip() in ("4656", "4662", "4663", "5145") and _audit_status(ev.get("Keywords")) == "failure"
+
+
+ONE_LESS = {"critical": "high", "high": "medium", "medium": "low"}
+
+
 def evaluate(row, rules=None, _cache=None) -> list:
     """The rules (level >= medium) that match one row, best first."""
     rules = load()["rules"] if rules is None else rules

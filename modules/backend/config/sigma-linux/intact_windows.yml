@@ -1931,3 +1931,87 @@ detection:
 falsepositives:
 - A second administrator with a poor name
 level: high
+---
+title: Cluster Administrator File Read by a Script Program
+id: e3977d01-9948-55f0-b2f3-6e9946583ab7
+status: experimental
+description: A script program or a copy tool read the file with the sign-in of a Kubernetes administrator. With this file, somebody controls the cluster from any computer that reaches it. kubectl reads the file itself.
+references:
+- https://attack.mitre.org/techniques/T1552/001/
+- https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4663
+    AccessMask: '0x1'
+  file:
+    ObjectName|re: (?i)\\([^\\]*kubeconfig[^\\]*|\.kube\\config|(super-)?admin\.conf)$
+  from:
+    ProcessName|re: (?i)\\(powershell|pwsh|cmd|wscript|cscript|python\w*|robocopy|xcopy|curl|7z\w?|rar|winrar|tar)\.exe$
+  condition: sel and file and from
+falsepositives:
+- An administrator who copies or prepares the file
+level: medium
+---
+title: Password of a Domain Account Set by Command
+id: 44f3ea95-48ec-5007-a1a1-a99840406799
+status: experimental
+description: A command gave an account of the domain a new password. The new password is in the command itself. An attacker with the rights of an administrator takes over an account in this way. Ask the owner of the account.
+references:
+- https://attack.mitre.org/techniques/T1098/
+- https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/net-user
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098
+- attack.t1531
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  net:
+    CommandLine|re: (?i)\bnet1?(\.exe)?"?\s+user\s+("[^"]+"|[^\s/"]+)\s+("[^"]+"|[^\s/"*]\S*)\s(.*\s)?/do
+  new:
+    CommandLine|re: (?i)\s/(add|del)
+  script:
+    CommandLine|re: (?i)\bset-adaccountpassword\b.*-reset\b|\bdsmod(\.exe)?\"?\s+user\s.*-pwd\s
+  condition: (net and not new) or script
+falsepositives:
+- A help desk that sets passwords with a script
+level: medium
+---
+title: Password of a Person Reset by a Machine Account
+id: d6c1b338-e566-5c01-bb3d-e33c25760ca9
+status: experimental
+description: A program with the rights of the system on a domain controller gave an account of the domain a new password. A help desk does this with its own account. An attacker who controls the server does it as the system.
+references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4724
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4724
+  by:
+    SubjectUserName|endswith: $
+  machine:
+    TargetUserName|endswith: $
+  domain:
+    TargetDomainName|fieldref: SubjectDomainName
+  condition: sel and by and domain and not machine
+falsepositives:
+- A tool for passwords that runs as the system on a domain controller
+level: medium

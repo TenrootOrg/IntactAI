@@ -15,7 +15,7 @@ import functools
 import re
 
 from .keys import _public_ip
-from .server_log import shared_address
+from .server_log import no_port, shared_address
 
 # -- web application firewall -----------------------------------------------------------
 _ACTION = ("action", "action_s", "properties.action", "securityaction", "securityactions", "jsonpayload.enforcedsecuritypolicy.outcome", "request_status", "req_status", "act", "deviceaction")
@@ -96,7 +96,7 @@ def cdn(ip) -> bool:
 
 
 _FORWARDED = {"cfconnectingip", "httpcfconnectingip", "httptrueclientip", "xforwardedfor", "httpxforwardedfor", "xrealip", "httpxrealip",
-              "xoriginalforwardedfor", "xff"}
+              "xoriginalforwardedfor", "xff", "forwardedip"}
 _PEER = {"cip", "clientip", "remoteaddr", "remoteip", "remoteaddress", "clientaddress", "srcip", "sourceip"}
 # "GET / HTTP/1.1" 200 12 "referer" "agent" "203.0.113.7, 10.0.0.1"  (the usual log format of nginx behind a proxy)
 _TAIL = re.compile(r'"\s+"([\d.]{7,15}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]+)((?:,[^"]*)?)"')
@@ -124,7 +124,7 @@ def _true_client(r):
         m = _TAIL.findall(str(r["_line"]))
         given = (m[-1][0] + m[-1][1]).split(",") if m else []
     # From the right: each proxy adds the address it saw, and the left part is what the visitor claimed.
-    return next((ip for ip in (str(g).strip() for g in reversed(given)) if _public_ip(ip) and not cdn(ip)), None)
+    return next((ip for ip in (no_port(str(g).strip()) for g in reversed(given)) if _public_ip(ip) and not cdn(ip)), None)
 
 
 _ASKED = ("request_method", "method", "request", "http_method", "requestMethod", "request_uri", "request.method", "request.uri")

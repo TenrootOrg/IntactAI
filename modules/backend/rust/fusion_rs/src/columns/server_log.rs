@@ -28,7 +28,7 @@ const PROGRAM: &[&str] = &["syslogidentifier", "processname", "process.name", "p
 // Who wrote it, for one finding per program: the container, else the program
 const WRITER: &[&str] = &["resource.labels.containername", "kubernetes.containername", "kubernetes.container.name", "containername", "container.name"];
 const FORWARDED: &[&str] = &["cfconnectingip", "trueclientip", "xforwardedfor", "xforwardedfors", "httpxforwardedfor", "csxforwardedfor", "requestxforwardedfor", "xrealip",
-    "forwardedfor", "xff", "clientrealip"];
+    "forwardedfor", "xff", "clientrealip", "network.forwardedip"];
 
 const STATUS: &[&str] = &["scstatus", "scstatusd", "httpstatus", "httpstatusd", "httprequest.status", "http.response.statuscode", "responsecode", "downstreamstatus",
     "statuscode", "elbstatuscode", "edgeresponsestatus", "status"];
@@ -113,9 +113,15 @@ pub fn shared_address(ip: &str) -> Option<Shared> {
     (crate::keys::public_ip(&a.to_string()) == Some(false)).then_some(Shared::Private)
 }
 
+lazy_re!(WITH_PORT, r"^(?:(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}|\[([0-9A-Fa-f:.]+)\](?::\d{1,5})?)$");
+/// `no_port`: 203.0.113.7:33116, [2001:db8::1]:443 -> the address
+pub fn no_port(s: &str) -> String {
+    WITH_PORT.search(s).and_then(|m| m.get(1).or_else(|| m.get(2)).map(String::from)).unwrap_or_else(|| s.to_string())
+}
+
 /// `_visitor`: the first own address from the right of an X-Forwarded-For list
 fn visitor(forwarded: &str) -> Option<String> {
-    forwarded.rsplit(',').find_map(|p| address(strip(p).to_string()).filter(|ip| shared_address(ip).is_none()))
+    forwarded.rsplit(',').find_map(|p| address(no_port(strip(p))).filter(|ip| shared_address(ip).is_none()))
 }
 
 /// What a request's fields are, from a line or from columns

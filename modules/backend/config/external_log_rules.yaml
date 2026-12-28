@@ -498,7 +498,7 @@ behaviour:
   ad-account-abuse: {severity: high}       # self-add to group, own UPN to a bare name, RID 500 password by another
   cloud-launch-storm: {attempts: 50, window_s: 3600, refused_share: 0.5, severity: medium, regions: 3, severity_with_regions: high}
   web-scan:         {paths: 50, window_s: 600, severity: medium}
-  web-login-brute-force: {posts: 20, window_s: 600, severity: medium}
+  web-login-brute-force: {posts: 20, sure: 200, window_s: 600, severity: medium}   # sure: start page of an administration area
   web-host-sweep:   {hosts: 100, answered: 3, window_s: 3600, severity: medium, severity_with_answers: high}
   web-attack-kinds: {kinds: 3, window_s: 3600, severity: medium}
   web-login-guessed: {failures: 10, window_s: 3600, severity: high}
@@ -506,7 +506,8 @@ behaviour:
   web-page-walk:    {pages: 20, window_s: 600, severity: medium, severity_after_guess: high}
   web-changes-after: {writes: 5, severity: high, severity_after_scan: medium}
   web-blind-write:  {refused: 20, severity: medium}         # fewer refused: low
-  web-file-taken:   {severity: medium}                      # an address that did nothing else: low
+  web-file-taken:   {severity: medium, severity_database: high}   # an address that did nothing else: low; a database copy: medium
+  web-much-taken:   {bytes: 50000000, window_s: 3600, severity: medium}   # only an address that attacked the site
   dns-ptr-sweep:    {lookups: 100, window_s: 600, severity: medium}
   dns-tunnel:       {subdomains: 100, window_s: 3600, long_label: 40, long_queries: 20, severity: medium}
 

@@ -1540,3 +1540,174 @@ correlation:
 falsepositives:
 - A start script on a server that reads all secrets of its application
 level: medium
+---
+title: Commands Run on Virtual Machines One After Another by an Application (counted event)
+name: intact_commands_run_on_virtual_machines_one_after
+id: 5a8fe61b-bf5e-54de-b59d-3742d9f7aea1
+status: experimental
+description: 'Counted by: Commands Run on Virtual Machines One After Another by an Application'
+references:
+- https://microsoft.github.io/Azure-Threat-Research-Matrix/Execution/AZT301/AZT301/
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_vm_command_executed.yml
+- https://attack.mitre.org/techniques/T1651/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1651
+- attack.t1078.004
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: azure
+    intact.op|endswith:
+    - /runcommand/action
+    - /runcommands/write
+    intact.ok: 'true'
+    intact.app: 'true'
+  condition: selection
+falsepositives:
+- A deployment tool that sends each step as its own command
+level: low
+---
+title: Commands Run on Virtual Machines One After Another by an Application
+id: 3ee2d050-fc3d-53d3-a1fc-0e0625f3fdb8
+status: experimental
+description: An application, not a person, ran about 30 commands or more on virtual machines within an hour through Azure (60 rows, since each command is first accepted and then succeeds). Each command runs as SYSTEM or root, without a sign-in to the machine. A deployment sends a few long scripts; a person with the stolen secret of an application types one command after another.
+references:
+- https://microsoft.github.io/Azure-Threat-Research-Matrix/Execution/AZT301/AZT301/
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_vm_command_executed.yml
+- https://attack.mitre.org/techniques/T1651/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1651
+- attack.t1078.004
+correlation:
+  type: event_count
+  rules:
+  - intact_commands_run_on_virtual_machines_one_after
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 60
+falsepositives:
+- A deployment tool that sends each step as its own command
+level: high
+---
+title: Commands Run on Many Virtual Machines by One Application (counted event)
+name: intact_commands_run_on_many_virtual_machines_by
+id: 327b3b66-9c18-5392-afa8-3ec626c92b79
+status: experimental
+description: 'Counted by: Commands Run on Many Virtual Machines by One Application'
+references:
+- https://microsoft.github.io/Azure-Threat-Research-Matrix/Execution/AZT301/AZT301/
+- https://attack.mitre.org/techniques/T1651/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1651
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: azure
+    intact.op|endswith:
+    - /runcommand/action
+    - /runcommands/write
+    intact.ok: 'true'
+    intact.app: 'true'
+  condition: selection
+falsepositives:
+- A deployment or update tool
+level: low
+---
+title: Commands Run on Many Virtual Machines by One Application
+id: 7e99ffde-1e60-5571-bf5f-d3f60c180545
+status: experimental
+description: An application, not a person, ran commands on five virtual machines or more within an hour through Azure. Each command runs as SYSTEM or root. Ask the owner if this application does this.
+references:
+- https://microsoft.github.io/Azure-Threat-Research-Matrix/Execution/AZT301/AZT301/
+- https://attack.mitre.org/techniques/T1651/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1651
+correlation:
+  type: value_count
+  rules:
+  - intact_commands_run_on_many_virtual_machines_by
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- A deployment or update tool
+level: medium
+---
+title: Files of Several SharePoint Sites Read by a Script as an Application (counted event)
+name: intact_files_of_several_sharepoint_sites_read_by
+id: c6f4647a-2323-51a1-ae2b-d0a72df5ed6d
+status: experimental
+description: 'Counted by: Files of Several SharePoint Sites Read by a Script as an Application'
+references:
+- https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview
+- https://attack.mitre.org/techniques/T1213/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213.002
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: graph
+    intact.files_of|re: .+
+    intact.app: 'true'
+    intact.ok: 'true'
+    intact.script: 'true'
+  condition: selection
+falsepositives:
+- A report or migration script of the administrators
+level: low
+---
+title: Files of Several SharePoint Sites Read by a Script as an Application
+id: 99d7bf6c-b93a-5f20-a8b1-f77be22ecc5a
+status: experimental
+description: An application read lists, pages or files of 5 or more SharePoint sites, libraries or personal drives through Microsoft Graph within an hour, and the program was curl, PowerShell or a bare Python request. A person who holds the secret of the application looks through the documents of the company this way.
+references:
+- https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview
+- https://attack.mitre.org/techniques/T1213/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213.002
+correlation:
+  type: value_count
+  rules:
+  - intact_files_of_several_sharepoint_sites_read_by
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.files_of
+falsepositives:
+- A report or migration script of the administrators
+level: medium

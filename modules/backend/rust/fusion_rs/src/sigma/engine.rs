@@ -178,6 +178,11 @@ pub fn lowered(ev: &Event, p: Profiles) -> i32 {
     let works = ev.row.has("intact.web") && !ev.row.has("intact.refused");
     if refused && !works && is("webserver") && (!is("proxy") || public()) { 4 } else { 0 }
 }
+/// `sigma_eval.refused`: did Windows refuse what this row is about?
+pub fn refused(ev: &Event) -> bool {
+    ev.get(n!("EventID")).is_some_and(|v| matches!(strip(&v.to_text()), "4656" | "4662" | "4663" | "5145"))
+        && super::event::audit_status(ev.get(n!("Keywords")).as_deref()) == Some("failure")
+}
 /// The level of a rule on a row, and does it count toward a burst: `evaluate`. `to`: from `lowered`
 pub fn level_on(r: &Rule, to: i32) -> (&str, bool) {
     if to > 0 && rank(&r.level) <= to { ("low", false) } else { (&r.level, r.burst) }

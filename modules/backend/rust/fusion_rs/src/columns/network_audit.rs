@@ -163,8 +163,8 @@ pub fn cdn(ip: &str) -> bool {
     shared_address(ip.trim_matches(['[', ']'])) == Some(Shared::Cdn)
 }
 
-const FORWARDED: [&str; 9] = ["cfconnectingip", "httpcfconnectingip", "httptrueclientip", "xforwardedfor", "httpxforwardedfor", "xrealip", "httpxrealip",
-    "xoriginalforwardedfor", "xff"];
+const FORWARDED: [&str; 10] = ["cfconnectingip", "httpcfconnectingip", "httptrueclientip", "xforwardedfor", "httpxforwardedfor", "xrealip", "httpxrealip",
+    "xoriginalforwardedfor", "xff", "forwardedip"];
 const PEER: [&str; 8] = ["cip", "clientip", "remoteaddr", "remoteip", "remoteaddress", "clientaddress", "srcip", "sourceip"];
 const ASKED: [&str; 8] = ["request_method", "method", "request", "http_method", "requestMethod", "request_uri", "request.method", "request.uri"];
 // "GET / HTTP/1.1" 200 12 "referer" "agent" "203.0.113.7, 10.0.0.1"
@@ -220,7 +220,7 @@ fn true_client(r: &Row) -> Option<String> {
         }
     }
     // From the right: each proxy adds the address it saw, and the left part is what the visitor claimed.
-    given.iter().rev().map(|g| strip(g)).find(|ip| public_ip(ip) == Some(true) && !cdn(ip)).map(String::from)
+    given.iter().rev().map(|g| super::server_log::no_port(strip(g))).find(|ip| public_ip(ip) == Some(true) && !cdn(ip))
 }
 
 /// `web_row`: a request that Cloudflare or a Google Cloud load balancer logged, under the names of a web

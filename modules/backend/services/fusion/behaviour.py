@@ -1035,7 +1035,12 @@ def run(rows, params=None, log=None, about="") -> list:
             continue
         found += got
     try:
-        found += web_behaviour.run(rows, ps, off)
+        web = web_behaviour.run(rows, ps, off)
+        for f in web:                                      # the server that wrote the lines, where it is one
+            hosts = {(rows[i].get("n") or {}).get("host") or "" for i in f["raw"]["example_rows"]}
+            if len(hosts) == 1 and "" not in hosts:
+                f["n"].setdefault("host", hosts.pop())
+        found += web
     except Exception as e:                                 # noqa: BLE001
         log(f"behaviour rules for web logs failed: {e}", "warning")
     log(f"behaviour: {len(auth):,} sign-in row(s), {len(flows):,} connection row(s) checked — "

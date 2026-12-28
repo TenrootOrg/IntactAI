@@ -1866,3 +1866,192 @@ detection:
 falsepositives:
 - A backup of a user profile that somebody put in this folder
 level: high
+---
+title: Passwords of an Application Read by Its Web or Database Server
+id: f509cb98-034b-5ead-bf16-5d659755b1b5
+status: experimental
+description: 'A command that a web site or a database started read the file with the passwords of the application. The application reads this file itself, without a command: an attacker inside the server does this.'
+references:
+- https://attack.mitre.org/techniques/T1552/001/
+- https://attack.mitre.org/detectionstrategies/DET0203
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  category: process_creation
+detection:
+  read:
+    CommandLine|re: (?i)(\b(type|more|cat|head|tail|less|findstr|grep|strings|base64|copy|xcopy|cp|gc|get-content|select-string)\b)[^|&;]*(appsettings(\.[\w-]+)?\.json|web\.config|applicationhost\.config|connectionstrings\.config|wp-config\.php|configuration\.php|settings\.py|local_settings\.py|database\.ya?ml|secrets\.ya?ml|application(-[\w]+)?\.(ya?ml|properties)|hibernate\.cfg\.xml|(^|[\\/\s'\"])\.env(\.[\w-]+)?|parameters\.ya?ml|credentials\.(json|xml|ya?ml))(['\"\s;&|)]|$)
+  user:
+    User|re: (?i)(^|\\)(iis apppool\\.+|www-data|apache|nginx|httpd|http|tomcat\d*|jetty|postgres|mysql|mssql\S*|oracle|nobody)$
+  parent:
+    ParentImage|re: (?i)(^|[\\/])(w3wp|php-cgi|php-fpm[\d.]*|php|httpd|apache2|nginx|tomcat\d*|java|node|postgres|mysqld|mariadbd|sqlservr|gunicorn|uwsgi)(\.exe)?(:.*)?$
+  condition: read and (user or parent)
+falsepositives:
+- A start script of the application in a container
+level: high
+---
+title: Program Started With Sudo in Another Root Folder
+id: a204055b-3c4f-55db-a199-13510cd6677c
+status: experimental
+description: sudo was told to use another folder as the root of the system. Few people use this option, and the hole CVE-2025-32463 gives administrator rights with it. Examine the version of sudo and what ran next.
+references:
+- https://nvd.nist.gov/vuln/detail/CVE-2025-32463
+- https://github.com/SigmaHQ/sigma/blob/master/rules-emerging-threats/2025/Exploits/CVE-2025-32463/file_event_lnx_exploit_cve_2025_32463.yml
+- https://attack.mitre.org/techniques/T1548/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1068
+- attack.t1548.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  run:
+    CommandLine|re: (?i)(^|[\s;&|'\"(/])sudo\s+(-\w+\s+)*(-R|--chroot)[\s=]
+  condition: run
+falsepositives:
+- An administrator who repairs a system from a rescue folder
+level: medium
+---
+title: Kubernetes Node Asked Directly by Command
+id: ff6a6280-d845-5b4f-861d-268ce9c18793
+status: experimental
+description: A command asked a Kubernetes node itself for its pods, or to run something in them. This goes round the sign-in and the audit log of the cluster.
+references:
+- https://attack.mitre.org/techniques/T1613/
+- https://github.com/cyberark/kubeletctl
+- https://attack.mitre.org/techniques/T1609/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.execution
+- attack.t1613
+- attack.t1609
+logsource:
+  category: process_creation
+detection:
+  ask:
+    CommandLine|re: (?i)\b(curl|wget|http|https|iwr|invoke-webrequest|invoke-restmethod|irm|kubeletctl)\b.*:(10250|10255)/(pods|runningpods|run|exec|attach|containerlogs|portforward|cri|logs)\b
+  tool:
+    CommandLine|re: (?i)\bkubeletctl(\.exe)?\s+.*\b(pods|runningpods|scan|exec|run)\b
+  condition: ask or tool
+falsepositives:
+- A cluster administrator who looks for a fault
+level: high
+---
+title: Container Image Written to a Registry With a Bare Web Request
+id: 96c5b8d9-c85d-5cca-adc0-c711a8f55829
+status: experimental
+description: A command wrote a container image or its description straight into the registry, without docker or a build tool. The next start of the workload then runs what was written.
+references:
+- https://attack.mitre.org/techniques/T1525/
+- https://distribution.github.io/distribution/spec/api/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1525
+- attack.t1195.002
+logsource:
+  category: process_creation
+detection:
+  put:
+    CommandLine|re: (?i)\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b(?=.*(\s-X\s*(PUT|POST|PATCH)\b|--request[\s=]+(PUT|POST|PATCH)\b|-Method\s+(PUT|POST|PATCH)\b|--method=(PUT|POST|PATCH)\b|\s(-T|--upload-file)\s)).*/v2/[^\s'\"]+/(manifests|blobs/uploads)/
+  condition: put
+falsepositives:
+- A build script that gives an image a second name
+level: medium
+---
+title: Whole Shared Folder Copied to a Folder for Temporary Files
+id: 23b238a9-e413-5299-99e4-e90bea7aa8fb
+status: experimental
+description: A command copied a shared folder with all that is in it to a folder for temporary files. A backup goes to a disk for backups; an attacker collects files like this before they leave.
+references:
+- https://attack.mitre.org/techniques/T1039/
+- https://attack.mitre.org/techniques/T1074/001/
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_susp_copy_lateral_movement.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1039
+- attack.t1074.001
+logsource:
+  category: process_creation
+detection:
+  tool:
+    CommandLine|re: (?i)\b(robocopy|xcopy|copy-item|cpi)(\.exe)?\b
+  from:
+    CommandLine|re: (?i)(robocopy|xcopy|copy-item|cpi)(\.exe)?['\"]?\s+(-path\s+)?['\"]?\\\\[\w.-]+\\[^\\\s'\"]+(\\[^\s'\"]*)?['\"]?\s
+  all:
+    CommandLine|re: (?i)\s([/-](e|s|mir)\b|-recurse\b|-r\b)
+  to:
+    CommandLine|re: (?i)\\\\[\w.-]+\\.*\s.*([\\/](temp|tmp|perflogs|public|programdata|dev[\\/]shm)([\\/]|['\"\s]|$)|\\windows\\(temp|systemtemp|tasks)\\|%te?mp%|\$env:te?mp)
+  own:
+    CommandLine|re: (?i)\\\\[^\s]+\\(sysvol|netlogon|ccmcache|sms\w*|sccm\w*|deploymentshare\$?|wsus\w*|software|install\w*|print\$)(\\|\s|['\"])
+  condition: tool and from and all and to and not own
+falsepositives:
+- An administrator who moves files by hand
+level: medium
+---
+title: Folder of a Web Site Copied or Packed to a Folder for Temporary Files
+id: 1df8b63f-051c-51bd-9d44-c8edaed52ede
+status: experimental
+description: A command copied or packed the folder of a web site into a folder for temporary files. An attacker does this to take the program code, its passwords and the uploads of customers.
+references:
+- https://attack.mitre.org/techniques/T1005/
+- https://attack.mitre.org/techniques/T1560/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1005
+- attack.t1074.001
+- attack.t1560
+logsource:
+  category: process_creation
+detection:
+  tool:
+    CommandLine|re: (?i)(\b(robocopy|xcopy|copy-item|cpi|compress-archive|createfromdirectory|7z\w?|rar|tar|zip|rsync)(\.exe)?\b|\bcp\s+-\w*[ra])
+  web:
+    CommandLine|re: (?i)(\\inetpub\\(?!logs|temp|history)[\w.-]+|\\wwwroot(\\|\s|['\"]|$)|\\htdocs(\\|\s|['\"]|$)|(/var/www|/usr/share/nginx|/srv/(www|http))(/|[\s'"]|$))
+  to:
+    CommandLine|re: (?i)([\\/](temp|tmp|perflogs|public|programdata|dev[\\/]shm)([\\/]|['\"\s]|$)|\\windows\\(temp|systemtemp|tasks)\\|%te?mp%|\$env:te?mp)
+  condition: tool and web and to
+falsepositives:
+- A deployment or an administrator who makes a copy before a change
+level: medium
+---
+title: Cluster Administrator File Read or Copied by Command
+id: bb76f351-d8f0-567c-8eff-e6661fcbddba
+status: experimental
+description: A command read or copied the file with the sign-in of a Kubernetes administrator. With this file, somebody controls the cluster from any computer that reaches it. kubectl reads the file itself.
+references:
+- https://attack.mitre.org/techniques/T1552/001/
+- https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  read:
+    CommandLine|re: (?i)\b(cat|less|more|head|tail|base64|gzip|tar|cp|scp|rsync|curl|wget|nc)\b[^|;&]*([\w./-]*kubeconfig[\w.-]*|/\.kube/config|/etc/kubernetes/(super-)?admin\.conf|/etc/rancher/\w+/\w+\.yaml)\b
+  own:
+    CommandLine|re: (?i)\bcp\s+(-\w+\s+)*/etc/(kubernetes/admin\.conf|rancher/\S+)\s+\S*(\.kube|kubeconfig)
+  opt:
+    CommandLine|re: --kubeconfig[= ]
+  condition: read and not 1 of own* and not opt
+falsepositives:
+- An administrator who looks at the file or prepares it for a colleague
+level: medium

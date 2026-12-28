@@ -1336,6 +1336,9 @@ def _shape_of(v) -> str | None:
     return None
 
 
+_PLACE = re.compile(r"(?i)(?:(?:us|eu|ap|sa|ca|me|af|il|mx|cn|europe|asia|australia|northamerica|southamerica|africa)-(?:gov-)?[a-z]+-?\d(?:-?[a-f])?|(?:north|south|east|west|central)[a-z]+\d?|[a-z]+(?:north|south|east|west|central)\d?|.*\S\s+\S.*)")
+
+
 def _fits(field, vals, col) -> bool:
     try:
         return _fits_values(field, vals, col)
@@ -1361,6 +1364,9 @@ def _fits_values(field, vals, col) -> bool:
     if field == "severity":
         return sum(1 for v in vals if _severity(v, _sev_scale(col, vals))) >= 0.5 * k
     if field == "host":
+        # "Southeast Asia", eu-west-1: where the cloud answered, not a machine
+        if _norm_name(col).endswith("location") and any(_PLACE.fullmatch(str(v).strip()) for v in vals):
+            return False
         # CORP\\WS01 (Carbon Black) is a machine, unless the column may as well name an account
         machine = not any(f == "user" for f, _ in _cands(col))
         bad = sum(1 for x, v in zip(shapes, vals) if x in ("ip", "user", "time", "url") and not (machine and x == "user" and "\\" in str(v)))
@@ -2619,6 +2625,9 @@ def rule_fields(raw, depth=0) -> dict:
     return more
 
 
+_VM_COMMAND = re.compile(r"/virtualmachines/([\w.-]+)")
+
+
 def _cloud_who(n, ev):
     """Who did it and to which account, for a cloud audit row whose columns do not say: Sentinel
     keeps InitiatedBy and TargetResources as JSON text, and an application is no user column."""
@@ -2627,6 +2636,12 @@ def _cloud_who(n, ev):
         n["user"] = who
     if ev["intact.cloud"] == "entra" and _UPN.fullmatch(what) and what.lower() != str(n.get("user") or "").lower():
         n["users"] = sorted({*(n.get("users") or []), what})
+    if ev.get("intact.act") in ("role-added", "azure-role-added") and what and not n.get("message"):
+        n["message"] = f"{who or 'Somebody'} gave the role {ev.get('intact.role') or 'not named'} to {what}"
+    # A command that the cloud runs inside a machine belongs to that machine, not to the log file.
+    m = _VM_COMMAND.search(what) if "/runcommand" in str(ev.get("intact.op") or "") else None
+    if m and not n.get("host"):
+        n["host"] = m.group(1)
 
 
 def sigma_pass(out, log=None, events=None) -> dict:
@@ -2682,6 +2697,10 @@ def sigma_pass(out, log=None, events=None) -> dict:
             continue
         hit_rows += 1
         n = r["n"]
+        for h in hits:
+            titles[h["title"]] = titles.get(h["title"], 0) + 1
+        if sigma_eval.refused(ev):
+            hits = [{**h, "title": h["title"] + " (refused)", "level": sigma_eval.ONE_LESS.get(h["level"], h["level"])} for h in hits]
         top = hits[0]
         # The product already called it an alert: its title stays, Sigma is added.
         product_alert = n.get("detected_by") or _SEV_RANK.get(n.get("severity") or "", 0) >= 2
@@ -2696,8 +2715,6 @@ def sigma_pass(out, log=None, events=None) -> dict:
                                      for h in hits[:5]})
         if any(h["mitre"] for h in hits):
             n["mitre"] = sorted({m for h in hits for m in h["mitre"]} | set(n.get("mitre") or []))
-        for h in hits:
-            titles[h["title"]] = titles.get(h["title"], 0) + 1
     top = sorted(titles.items(), key=lambda x: -x[1])[:5]
     log(f"Sigma: {len(loaded['rules']):,} rule(s) over {len(out):,} row(s) in {time.time() - t0:.0f}s — "
         f"{hit_rows:,} row(s) matched" + (": " + "; ".join(f"{t} ×{c}" for t, c in top) if top else ""), "info")

@@ -1,7 +1,7 @@
 //! `sigma_pass` and `correlation_pass` of external_logs.py: the rules over the rows of a log.
 use super::compile::{rank, Rule};
 use super::correlate::{correlate, seen, Seen};
-use super::engine::{level_on, lowered, Rules};
+use super::engine::{level_on, lowered, refused, Rules};
 use super::event::Event;
 use super::profiles::profiles;
 use crate::ts;
@@ -62,19 +62,25 @@ fn list(l: BTreeSet<Str>) -> Val {
 }
 
 /// A hit raises the row to a detection; the product's own title is kept when it has one.
-fn mark(n: &mut Row, hits: &[&Rule], to: i32) {
+fn mark(n: &mut Row, hits: &[&Rule], to: i32, refused: bool) {
     let Some(top) = hits.first() else { return };
     let severity = n.text("severity");
     let by = n.get("detected_by").filter(|v| v.truthy());
     let product_alert = by.is_some() || rank(&severity) >= 2;
     let mut by = texts(by);
-    by.extend(hits.iter().take(5).map(|h| format!("sigma{}: {}", if level_on(h, to).1 { "" } else { " (context)" }, h.title).into()));
-    let level = level_on(top, to).0;
+    let said = |h: &Rule| format!("{}{}", h.title, if refused { " (refused)" } else { "" });
+    by.extend(hits.iter().take(5).map(|h| format!("sigma{}: {}", if level_on(h, to).1 { "" } else { " (context)" }, said(h)).into()));
+    let level = match level_on(top, to).0 {
+        "critical" if refused => "high",
+        "high" if refused => "medium",
+        "medium" if refused => "low",
+        l => l,
+    };
     if rank(level) > rank(&severity) {
         n.set("severity", level.into());
     }
     if !product_alert || !n.get("rule").is_some_and(Val::truthy) {
-        n.set("rule", top.title.as_str().into());
+        n.set("rule", said(top).into());
     }
     n.set("detected_by", list(by));
     if hits.iter().any(|h| !h.mitre.is_empty()) {
@@ -128,7 +134,7 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
             if to == 4 && rank(&n.text("severity")) >= 2 {
                 n.set("severity", "low".into());
             }
-            mark(n, &hits.iter().map(|i| &rules.engine.rules[*i as usize]).collect::<Vec<_>>(), to);
+            mark(n, &hits.iter().map(|i| &rules.engine.rules[*i as usize]).collect::<Vec<_>>(), to, refused(&ev));
             (hits, Ok(if with_counts { seen(rules, &ev, p) } else { Vec::new() }))
         }).collect();
         for (hits, c) in done {

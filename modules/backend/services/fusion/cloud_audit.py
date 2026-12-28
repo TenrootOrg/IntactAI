@@ -48,6 +48,8 @@ _GRAPH_MAP = {"users", "groups", "applications", "serviceprincipals", "directory
 # users/<id>/members/$ref -> (users, members); applications(appId='...')/addPassword -> (applications, addPassword)
 _GRAPH_PATH = re.compile(r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)(?:\([^)]*\)|/+[^/?]+)?(?:/+([A-Za-z0-9.]+))?")
 # users/<id>/messages, users('<id>')/mailFolders/...: whose mail is read
+# whose files: a SharePoint site, a library, the drive of a person
+_GRAPH_FILES = re.compile(r"(?i)https?://[^/]+/(?:v1\.0|beta)/+(?:sites|drives|users)/+([^/?]+)/+(?:lists|pages|drives?|items|root)(?![\w.])")
 _GRAPH_MAILBOX = re.compile(r"(?i)https?://[^/]+/(?:v1\.0|beta)/+users(?:/+|\(')([^/?')]+)(?:'\))?/+(?:messages|mailfolders)(?![\w.])")
 # Microsoft's own portals: the server of the portal asks for the person who has it open, and names no browser.
 _PORTALS = {"00000006-0000-0ff1-ce00-000000000000": "Microsoft 365 admin center", "74658136-14ec-4630-ad9b-26e160ff0fc6": "Entra admin center",
@@ -204,6 +206,9 @@ def facts(row) -> dict:
         m = _GRAPH_MAILBOX.match(uri)
         if m:
             out["intact.mailbox"] = m.group(1).lower()
+        m = _GRAPH_FILES.match(uri)
+        if m:
+            out["intact.files_of"] = m.group(1).lower()
         return out
     elastic365 = any(k.startswith("o365.") for k in r.keys)
     op = r.get("activitydisplayname")

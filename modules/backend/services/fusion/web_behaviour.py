@@ -14,7 +14,7 @@ from .network_audit import cdn
 
 DEFAULTS = {
     "web-scan": {"paths": 50, "window_s": 600, "severity": "medium"},
-    "web-login-brute-force": {"posts": 20, "window_s": 600, "severity": "medium"},
+    "web-login-brute-force": {"posts": 20, "sure": 200, "window_s": 600, "severity": "medium"},
     "web-host-sweep": {"hosts": 100, "answered": 3, "window_s": 3600, "severity": "medium", "severity_with_answers": "high"},
     "web-attack-kinds": {"kinds": 3, "window_s": 3600, "severity": "medium"},
     "web-login-guessed": {"failures": 10, "window_s": 3600, "severity": "high"},
@@ -22,13 +22,18 @@ DEFAULTS = {
     "web-page-walk": {"pages": 20, "window_s": 600, "severity": "medium", "severity_after_guess": "high"},
     "web-changes-after": {"writes": 5, "severity": "high", "severity_after_scan": "medium"},
     "web-blind-write": {"refused": 20, "severity": "medium"},
-    "web-file-taken": {"severity": "medium"},
+    "web-file-taken": {"severity": "medium", "severity_database": "high"},
+    "web-much-taken": {"bytes": 50_000_000, "window_s": 3600, "severity": "medium"},
     "web-secret-given": {"quiet_s": 3600, "severity": "medium"},
     "web-mapped": {"pages": 3, "window_s": 3600, "severity": "medium"},
 }
 
 _LOGIN_PATH = re.compile(r"(log[_-]?in|log[_-]?on|sign[_-]?in|wp-login\.php|xmlrpc\.php|/auth\b|/session|"
                          r"/token\b|j_security_check|owa/auth|/api/v\d+/login|/user/login|/account/login)", re.I)
+# The start page of an administration area often is its sign-in page and has no such name. A signed-in
+# administrator posts there too: only a number that no hand reaches counts (`sure`).
+_DOOR = re.compile(r"^/(?:admin\w*|manage\w*|backend|backoffice|panel|cpanel|portal|console|cms|wp-admin)/?(?:(?:default|index|home|main)?\.(?:aspx?|php|jspx?|html?|do|cfm|cgi))?$", re.I)
+_DATABASE = re.compile(r"\.(?:sql|bak|dump|mdb|sqlite3?|db)(?:\.(?:gz|zip|7z|bz2|xz))?$", re.I)
 _ID = r"(?:\d+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,})"
 _PATH_ID = re.compile(rf"(?<=/){_ID}(?=/|$)", re.I)
 _QUERY_ID = re.compile(rf"[?&]([\w.-]*id)=({_ID})(?=&|$)", re.I)
@@ -50,7 +55,7 @@ _MAP = re.compile(r"/(?:openapi\.(?:json|ya?ml)|swagger(?:\.json|\.ya?ml|-ui(?:\
 _TOOL = re.compile(r"^-?$|curl|wget|python|aiohttp|httpx|go-http-client|libwww|^java/|okhttp|axios|node-fetch|undici|scrapy|httpie|"
                      r"powershell|nuclei|zgrab|masscan|nmap|nikto|sqlmap|gobuster|dirbuster|feroxbuster|ffuf|fuzz", re.I)
 _SIZES = ("sc-bytes", "body_bytes_sent", "bytes_sent", "bytes", "size", "response_size", "ResponseSize", "edgeResponseBytes", "EdgeResponseBytes",
-          "EdgeResponseBodyBytes", "sent_bytes", "response_body_len", "httpRequest.responseSize")
+          "EdgeResponseBodyBytes", "sent_bytes", "response_body_len", "httpRequest.responseSize", "http.response.body.bytes", "http.response.bytes")
 # Columns of a forward proxy or web gateway: its users ask for the hosts of everybody.
 _GATEWAY = {"urlcategory", "urlclass", "urlsupercategory", "curi", "hierarchy", "umbrellaaction", "ccl"}
 # What a payload in the address is an attempt at. One kind is one broken link or one curious person.
@@ -217,11 +222,18 @@ def run(rows, ps, off) -> list:
 
         p = on("web-login-brute-force")
         logins = [v for v in vs if v.sign_in]
-        if p and logins:
-            for w in _windows([(v.t, v) for v in logins], p["window_s"]):
+        knocks = [v for v in vs if v.method == "POST" and not v.sign_in and _DOOR.search(v.path)]
+        guessed = set()                                    # the pages where it tried passwords: no "change" was made there
+        for l, need in ((logins, "posts"), (knocks, "sure")) if p else ():
+            for w in _windows([(v.t, v) for v in l], p["window_s"]) if l else ():
                 win = [x[1] for x in w]
                 posts = sum(v.weight for v in win)
-                if posts >= p["posts"] and lone():
+                # A school behind one address: the server says 401 to a wrong password, and most were right.
+                wrong = sum(v.weight for v in win if v.status == "401")
+                if posts >= p[need] and not (0 < wrong < posts / 2 and posts < p["sure"]) and lone():
+                    if posts >= p["sure"]:
+                        after["brute"] = min(after.get("brute", win[0].t), win[0].t)
+                        guessed |= {v.page for v in win}
                     paths = sorted({v.page for v in win})
                     add("web-login-brute-force", "Web login brute force", p["severity"], win, {"src_ip": src, "url": paths[0]},
                         f"{src} posted {posts} times to {', '.join(paths[:3])}")
@@ -303,17 +315,17 @@ def run(rows, ps, off) -> list:
         p = on("web-changes-after")
         if p and after:
             since = min(after.values())
-            win = [v for v in vs if v.t >= since and v.ok and v.write]
+            win = [v for v in vs if v.t >= since and v.ok and v.write and v.page not in guessed]
             if len(win) >= (1 if "guess" in after else p["writes"]) and lone():
                 top = Counter(f"{v.method} {v.site}{v.shape}" for v in win)
-                why = "guessing a password" if "guess" in after else "a sweep over host names" if "sweep" in after else "a scan"
-                add("web-changes-after", "Changes by an address that attacked the web site", p["severity_after_scan" if set(after) == {"scan"} else "severity"], win, {"src_ip": src},
+                why = "guessing a password" if "guess" in after else "a sweep over host names" if "sweep" in after else "a scan" if "scan" in after else "many sign-in attempts"
+                add("web-changes-after", "Changes by an address that attacked the web site", p["severity_after_scan" if not after.keys() & {"guess", "sweep"} else "severity"], win, {"src_ip": src},
                     f"{src} made {len(win):,} changes that were accepted after {why}: {len({v.page for v in win}):,} paths on {len({v.site for v in win}):,} host(s): "
                     + ", ".join(f"{k} ({c:,})" for k, c in sorted(top.items(), key=lambda x: (-x[1], x[0]))[:8]))
 
         # A change of a setting that nobody signed in for. (The log may start in the middle of a session: context alone.)
         p = on("web-blind-write")
-        tries = [v for v in vs if v.write and _SETTINGS.search(v.path)] if p else []
+        tries = [v for v in vs if v.write and _SETTINGS.search(v.path) and v.page not in guessed] if p else []
         done = [v for v in tries if v.ok]
         first = next((v.t for v in logins if v.ok or v.status in ("302", "303")), None)
         if done and (first is None or done[0].t < first) and lone():
@@ -326,9 +338,30 @@ def run(rows, ps, off) -> list:
         files = [v for v in vs if v.ok and v.method in ("GET", "") and _FILE.search(v.path) and not _STATIC.search(v.path)
                  and not answers.start_page(v)] if p else []
         if files and lone():
-            add("web-file-taken", "Export, backup or debug page read", p["severity"] if after else "low", files, {"src_ip": src, "url": files[0].page},
+            database = any(_DATABASE.search(v.path) for v in files)    # no visitor needs a copy of the database
+            add("web-file-taken", "Export, backup or debug page read", p["severity_database"] if after and database else p["severity"] if after or database and outsider() else "low", files, {"src_ip": src, "url": files[0].page},
                 f"{src} read {len({v.page for v in files}):,} export, backup or debug address(es)" + (", and it attacked the web site too" if after else "") + ": "
                 + ", ".join(sorted({v.page for v in files})[:5]))
+
+        # One finding for each address: the hour in which it got most. A sign-in page sent back 20,000 times is much data too, but nothing was taken.
+        p = on("web-much-taken") if after else None
+        got = [(v.t, v, int(v.size) * v.weight) for v in vs if v.t >= min(after.values()) and v.ok and v.page not in guessed and not _LOGIN_PATH.search(v.page) and v.size.isdigit() and v.size.isascii() and len(v.size) < 13] if p else []
+        most = most_win = total = first = 0
+        for i, x in enumerate(got):
+            total += x[2]
+            while x[0] - got[first][0] > p["window_s"]:
+                total -= got[first][2]
+                first += 1
+            if total > most:
+                most, most_win = total, (first, i + 1)
+        if most and most >= p["bytes"] and lone():
+            win = [x[1] for x in got[most_win[0]:most_win[1]]]
+            large = Counter()
+            for _, v, n in got[most_win[0]:most_win[1]]:
+                large[v.site + v.shape] += n
+            add("web-much-taken", "Large amount of data sent to an address that attacked the web site", p["severity"], win, {"src_ip": src},
+                f"The web server sent {most // 1_000_000:,} MB to {src} within {p['window_s'] // 60} min after it attacked the web site: "
+                + ", ".join(f"{k} ({n // 1_000_000:,} MB)" for k, n in sorted(large.items(), key=lambda x: (-x[1], x[0]))[:5]))
 
         p = on("web-secret-given")
         given = [v for v in vs if v.ok and v.method in ("GET", "") and _SECRET.search(v.path) and not answers.start_page(v)] if p else []
