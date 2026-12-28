@@ -1179,10 +1179,13 @@ detection:
     eventName:
     - ModifyInstanceMetadataOptions
     intact.person: 'true'
+  flat:
     requestParameters.httpTokens: optional
+  nested:
+    requestParameters.ModifyInstanceMetadataOptionsRequest.HttpTokens: optional
   failed:
     errorCode|exists: true
-  condition: selection and not failed
+  condition: selection and (flat or nested) and not failed
 falsepositives:
 - An old program needs it
 level: low
@@ -1449,3 +1452,518 @@ detection:
 falsepositives:
 - A new application without its rights
 level: low
+---
+title: AWS One Protection of GuardDuty Turned Off
+id: 8a2cdaaf-8534-58f6-a5fa-cb5723559016
+status: experimental
+description: A part of GuardDuty (for example the watch over S3 data, over Kubernetes or over disks) was switched off. The rest still runs, so nobody sees that it is blind there.
+references:
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: guardduty.amazonaws.com
+    eventName:
+    - UpdateDetector
+    - UpdateMemberDetectors
+    - UpdateOrganizationConfiguration
+    - UpdateMalwareScanSettings
+  new:
+    requestParameters.features.status: DISABLED
+  new2:
+    requestParameters.features|contains: DISABLED
+  old:
+    requestParameters.dataSources.s3Logs.enable: 'false'
+  old2:
+    requestParameters.dataSources.kubernetes.auditLogs.enable: 'false'
+  failed:
+    errorCode|exists: true
+  condition: selection and (new or new2 or old or old2) and not failed
+falsepositives:
+- 'An administrator who saves cost: confirm who and why'
+level: medium
+---
+title: AWS Key Policy Written With the Lock-out Check Turned Off
+id: 539f54f9-9ae9-5b7b-a6f4-4d475cafc6c7
+status: experimental
+description: A key got a new policy, and the check that keeps the owner from being locked out was switched off for it. Who does this can make all data under the key unreadable for the company.
+references:
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - PutKeyPolicy
+    - CreateKey
+    - ReplicateKey
+    requestParameters.bypassPolicyLockoutSafetyCheck: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A script of the administrators that always sets this option
+level: medium
+---
+title: AWS Outside Key Store Disconnected or Deleted
+id: d3517e3f-278b-5a45-935d-f5c602f196a2
+status: experimental
+description: The connection to the store that holds the company's own keys was cut. All data under these keys is unreadable until it is back.
+references:
+- https://attack.mitre.org/techniques/T1486/
+- https://attack.mitre.org/techniques/T1489/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+- attack.t1489
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - DisconnectCustomKeyStore
+    - DeleteCustomKeyStore
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- Planned work on the key store
+level: medium
+---
+title: AWS Record of Configuration Changes Deleted
+id: 4dca5e13-bdde-5ece-9f5d-fa6f42263a73
+status: experimental
+description: The place that collects the configuration of all accounts, or the rule for how long it is kept, was deleted. Investigators then cannot see what was changed.
+references:
+- https://attack.mitre.org/techniques/T1562/008/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: config.amazonaws.com
+    eventName:
+    - DeleteConfigurationAggregator
+    - DeleteRetentionConfiguration
+    - DeleteOrganizationConfigRule
+    - DeleteEvaluationResults
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- The set-up of the accounts is rebuilt
+level: medium
+---
+title: AWS List of Access Keys Read From a Bucket
+id: d83f86ad-cf9c-51c8-a413-27c61092cdd9
+status: experimental
+description: A person opened a file that by its name holds access keys or a private key.
+references:
+- https://attack.mitre.org/techniques/T1552/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - GetObject
+    intact.person: 'true'
+    requestParameters.key|re: (?i)(^|[/_.-])((aws|iam|root|user|admin)?[_-]?(access)?[_-]?keys?\.(csv|txt|json|xlsx?)|credentials(\.(csv|txt|json))?|id_(rsa|ed25519|ecdsa)|[^/]*\.(kdbx|ppk))$
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- The owner opens the own file
+level: medium
+---
+title: AWS Script Bound to Machines Through Systems Manager
+id: 68d99776-b4ef-5afe-9c70-8cd0266a0a37
+status: experimental
+description: A document that runs a script was bound to machines. It runs there now, and again each time it is due.
+references:
+- https://attack.mitre.org/techniques/T1651/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1651
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - CreateAssociation
+    - UpdateAssociation
+    intact.person: 'true'
+    requestParameters.name|re: ^(arn:.*/)?AWS-Run(ShellScript|PowerShellScript|RemoteScript|Document|AnsiblePlaybook)$|^AWS-ApplyAnsiblePlaybooks$
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- An administrator who keeps machines in order this way
+level: medium
+---
+title: AWS Session on a Machine Downloads and Runs a Script
+id: 1d288b1a-e05f-583d-986e-48ea40778a33
+status: experimental
+description: A person started a session on a machine with a command that gets a script from the internet and runs it at once.
+references:
+- https://attack.mitre.org/techniques/T1651/
+- https://attack.mitre.org/techniques/T1105/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1651
+- attack.t1105
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - StartSession
+    - SendCommand
+    requestParameters.parameters.command|re: (?i)(curl|wget)\b.*\|\s*(sudo\s+)?(ba|z|da)?sh\b
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- The installation of a program as its maker describes it
+level: high
+---
+title: AWS Disk Copy Read Block by Block by a Person
+id: 8f8451b6-ace0-5236-9dc7-ffa3591240b4
+status: experimental
+description: A person read the contents of a disk copy straight over the API. No machine and no new disk is needed for this, so it leaves few traces.
+references:
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: ebs.amazonaws.com
+    eventName:
+    - GetSnapshotBlock
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A tool of the administrators for backups or forensics
+level: medium
+---
+title: AWS Way of Network Traffic Changed by a Person
+id: 9f5ef3f2-87cb-5cd6-9bdb-0091054699d8
+status: experimental
+description: A person deleted or changed a route. This can lead traffic through a machine of an attacker, or cut a network off.
+references:
+- https://attack.mitre.org/techniques/T1562/007/
+- https://attack.mitre.org/techniques/T1557/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+- attack.t1557
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - DeleteRoute
+    - ReplaceRoute
+    - ReplaceRouteTableAssociation
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- Work on the network
+level: low
+---
+title: AWS Disk Taken From One Machine and Put Into Another (counted event)
+name: intact_aws_disk_taken_from_one_machine_and_put_into_another
+id: 9a5f30cd-1d50-5c07-bf72-3cf7da7f0d32
+status: experimental
+description: 'Counted by: AWS Disk Taken From One Machine and Put Into Another'
+references:
+- https://attack.mitre.org/techniques/T1003/002/
+- https://attack.mitre.org/techniques/T1578/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1003.002
+- attack.t1578
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - DetachVolume
+    - AttachVolume
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+level: informational
+---
+title: AWS Disk Taken From One Machine and Put Into Another
+id: f1f84541-5b66-58a3-827c-9bdbbed1d1a5
+status: experimental
+description: A disk was detached from a machine and attached to another one within an hour. This is how the passwords of a server are read without a sign-in on it.
+references:
+- https://attack.mitre.org/techniques/T1003/002/
+- https://attack.mitre.org/techniques/T1578/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1003.002
+- attack.t1578
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_disk_taken_from_one_machine_and_put_into_another
+  group-by:
+  - requestParameters.volumeId
+  timespan: 1h
+  condition:
+    gte: 2
+    field: requestParameters.instanceId
+falsepositives:
+- The repair of a machine that does not start
+level: medium
+---
+title: AWS Names of Users or Roles Guessed (counted event)
+name: intact_aws_names_of_users_or_roles_guessed
+id: 0a10b7ae-3bb0-5ee0-bcee-427a26477bd0
+status: experimental
+description: 'Counted by: AWS Names of Users or Roles Guessed'
+references:
+- https://attack.mitre.org/techniques/T1087/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1087.004
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - GetUser
+    - GetRole
+    - GetLoginProfile
+    errorCode|contains: NoSuchEntity
+  condition: selection
+level: informational
+---
+title: AWS Names of Users or Roles Guessed
+id: aa9a28fc-23a5-5377-b132-2cbb3b7fc573
+status: experimental
+description: One identity asked for five or more users or roles that do not exist within five minutes. The owner of an account reads the list; who has no right to the list guesses.
+references:
+- https://attack.mitre.org/techniques/T1087/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1087.004
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_names_of_users_or_roles_guessed
+  group-by:
+  - userIdentity.arn
+  timespan: 5m
+  condition:
+    gte: 5
+    field: requestParameters.userName
+falsepositives:
+- A tool that sets up accounts and looks first if they exist
+level: medium
+---
+title: AWS Many Machines Stopped by a Person (counted event)
+name: intact_aws_many_machines_stopped_by_a_person
+id: 2e514d97-c141-5bc8-a6f6-a9dd720ce088
+status: experimental
+description: 'Counted by: AWS Many Machines Stopped by a Person'
+references:
+- https://attack.mitre.org/techniques/T1489/
+- https://attack.mitre.org/techniques/T1529/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - StopInstances
+    - TerminateInstances
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+level: informational
+---
+title: AWS Many Machines Stopped by a Person
+id: e9b158d0-a0de-57de-8922-9bc8b8a60459
+status: experimental
+description: A person stopped ten or more machines within ten minutes.
+references:
+- https://attack.mitre.org/techniques/T1489/
+- https://attack.mitre.org/techniques/T1529/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+correlation:
+  type: event_count
+  rules:
+  - intact_aws_many_machines_stopped_by_a_person
+  group-by:
+  - userIdentity.arn
+  timespan: 10m
+  condition:
+    gte: 10
+falsepositives:
+- Planned work, or an environment for tests that is switched off
+level: medium
+---
+title: AWS AI Models Asked For Again and Again Without a Right (counted event)
+name: intact_aws_ai_models_asked_for_again_and_again_without_a_right
+id: 34dd2a2c-ad49-550f-9d5e-828bdd0a8113
+status: experimental
+description: 'Counted by: AWS AI Models Asked For Again and Again Without a Right'
+references:
+- https://attack.mitre.org/techniques/T1580/
+- https://attack.mitre.org/techniques/T1526/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1580
+- attack.t1526
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: bedrock.amazonaws.com
+    eventName:
+    - ListFoundationModels
+    - GetFoundationModel
+    - GetFoundationModelAvailability
+    - ListInferenceProfiles
+    - GetModelInvocationLoggingConfiguration
+    errorCode|contains:
+    - AccessDenied
+    - Unauthorized
+  condition: selection
+level: informational
+---
+title: AWS AI Models Asked For Again and Again Without a Right
+id: ec7fbac2-cfc4-5705-a2d2-57c58fb1e309
+status: experimental
+description: One identity was refused five or more times when it asked which AI models the account has. Thieves of keys look first for AI models that they can use at the cost of the company.
+references:
+- https://attack.mitre.org/techniques/T1580/
+- https://attack.mitre.org/techniques/T1526/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1580
+- attack.t1526
+correlation:
+  type: event_count
+  rules:
+  - intact_aws_ai_models_asked_for_again_and_again_without_a_right
+  group-by:
+  - userIdentity.arn
+  timespan: 10m
+  condition:
+    gte: 5
+falsepositives:
+- A new application without its rights
+level: medium
+---
+title: AWS Key Tried by a Tool That Searches for Secrets
+id: 94deefd5-93d2-54ed-9c01-15849e0d4cb7
+status: experimental
+description: A tool that searches code for forgotten keys used this key to see if it works. The key is therefore in code or in a file that somebody searched.
+references:
+- https://github.com/trufflesecurity/trufflehog
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - GetCallerIdentity
+    userAgent|contains:
+    - TruffleHog
+    - gitleaks
+    - noseyparker
+    - detect-secrets
+    - kingfisher
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- The company searches its own code
+level: medium

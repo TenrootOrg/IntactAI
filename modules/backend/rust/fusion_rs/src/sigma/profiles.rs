@@ -318,7 +318,10 @@ pub fn profiles(ev: &Event) -> Profiles {
     if has!(ev, "action") && has!(ev, "actionlabel") && has!(ev, "isotimestamp", "timestamp") {
         add!(out, "cisco", -, "duo");
     }
-    if has!(ev, "EventType") && has!(ev, "InitiatorIP") && has!(ev, "DeviceUUID", "ConnectionID") {
+    // The second form: the same event as a syslog line (%FTD-0-430001: SrcIP: …)
+    if has!(ev, "EventType") && has!(ev, "InitiatorIP") && has!(ev, "DeviceUUID", "ConnectionID")
+        || has!(ev, "SrcIP") && has!(ev, "SID") && has!(ev, "GID") && has!(ev, "syslog_header") && ev.get(n!("syslog_header")).is_some_and(|t| t.to_text().contains("%FTD-"))
+    {
         add!(out, "cisco", -, "secure_firewall");
     }
     if has!(ev, "verb") && (has!(ev, "objectRef.resource") || has!(ev, "requestURI") && has!(ev, "user.username")) {

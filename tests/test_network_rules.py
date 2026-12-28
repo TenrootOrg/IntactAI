@@ -237,6 +237,10 @@ RULES = {
         [v1("rec_del", "DNS", at=i) for i in range(10)] + [v1("rec_add", "DNS", at=i) for i in range(100)]),
 }
 
+# The rules of 2026-12-28: their rows stand in a file
+import test_rule_examples as more  # noqa: E402
+RULES.update({e["title"]: (more.rows_of(e), [e["everyday"]]) for e in more.EXAMPLES if e["file"].startswith("sigma-network/")})
+
 
 class _Read(unittest.TestCase):
     @classmethod

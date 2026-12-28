@@ -1841,3 +1841,443 @@ detection:
 falsepositives:
 - 'An administrator does this on purpose: confirm who and why'
 level: medium
+---
+title: M365 Warning That a User Opened a Malicious Link
+id: 48d02a67-1a47-5a1a-b664-18adeb58d931
+status: experimental
+description: Microsoft saw that a user opened a link that it knows as malicious. The page can have got the password of the user.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_safe_links_detection.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - AlertEntityGenerated
+    - AlertTriggered
+    Name|contains:
+    - malicious URL click
+    - clicked through to a potentially malicious
+  condition: selection
+falsepositives:
+- A test mail of the company's own training
+level: high
+---
+title: M365 Warning of a Malicious Mail That Stays in a Mailbox
+id: ef87d7b0-a832-53b6-abaa-58f033bdc9a8
+status: experimental
+description: Microsoft found a malicious mail after it was delivered, and could not take it back.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_zap_activity_detection.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - AlertEntityGenerated
+    - AlertTriggered
+    Name|contains: not removed after delivery
+  condition: selection
+falsepositives:
+- A test mail of the company's own training
+level: medium
+---
+title: M365 Warning of a Malicious Mail Taken Back After Delivery
+id: fd2b56d4-c66b-5f5f-9864-250528a5036a
+status: experimental
+description: Microsoft took a mail out of mailboxes after it was delivered. The users could open it before that.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_zap_activity_detection.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - AlertEntityGenerated
+    - AlertTriggered
+    Name|re: (?i)(malicious|malware|phish|campaign).*removed after delivery
+  condition: selection
+falsepositives:
+- Mass mail that was judged late
+level: low
+---
+title: M365 User Reported a Mail as Malicious
+id: 1e3c3bba-11d9-5d30-b1d0-bbca9c0c810c
+status: experimental
+description: A user reported a mail as phishing or malware. Look who else got the same mail.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_reported_by_user_found_malicious.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - AlertEntityGenerated
+    - AlertTriggered
+    Name|contains: reported by user as malware or phish
+  condition: selection
+falsepositives:
+- Advertising that a user does not want
+level: low
+---
+title: M365 Extended Audit Log Turned Off for a User
+id: 769fea25-36dc-55ed-8bff-3a7244ce18f2
+status: experimental
+description: The licence of a user was changed so that the extended audit log no longer runs. Which mails were read is not recorded from then on.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_advanced_audit_disabled.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation|re: (?i)^change user license\.?$
+  plan:
+    ExtendedProperties.additionalDetails|re: DisabledPlans=\[[^\]]*M365_ADVANCED_AUDITING
+  plan2:
+    ExtendedProperties|re: DisabledPlans=\[[^\]]*M365_ADVANCED_AUDITING
+  condition: selection and (plan or plan2)
+falsepositives:
+- A cheaper licence was given
+level: medium
+---
+title: Entra Rule for Guests From Other Organisations Changed
+id: 63d90d74-5537-5e19-9dbd-10d649d857e2
+status: experimental
+description: The rule that says which other organisations may send guests was changed. An attacker adds the own organisation to it.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_external_identity_policy_changed.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1484.002
+- attack.t1562
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation|re: (?i)^(update|add) policy\.?$
+  b2b:
+    ModifiedProperties.PolicyDetail.NewValue|contains: B2BManagementPolicy
+  b2b2:
+    ModifiedProperties.PolicyDetail|contains: B2BManagementPolicy
+  b2b3:
+    ModifiedProperties|contains: B2BManagementPolicy
+  condition: selection and (b2b or b2b2 or b2b3)
+falsepositives:
+- An administrator lets a new partner in
+level: medium
+---
+title: M365 Inbox of a Mailbox Opened to Another Account
+id: 69ef5b44-53e9-53f7-92b8-614b0f1fc600
+status: experimental
+description: An account can now read the inbox, or the whole mailbox from its top folder, of somebody else.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_mailbox_folder_read_permission_granted.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.persistence
+- attack.t1098.002
+- attack.t1114.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - Add-MailboxFolderPermission
+    - Set-MailboxFolderPermission
+    intact.ok: 'true'
+    Parameters.Identity|re: (?i)(:\\?$|:\\+(inbox|posteingang|bo.te de r.ception|bandeja de entrada|sent items|top of information store)\b)
+    Parameters.AccessRights|re: (?i)\b(owner|editor|publishingeditor|author|publishingauthor|reviewer|readitems)\b
+  free:
+    Parameters.AccessRights|re: (?i)folderowner
+  condition: selection and not free
+falsepositives:
+- A colleague takes over the mail during leave
+level: medium
+---
+title: M365 Mail About Pay or Bank Details Deleted for Good
+id: f8a61279-0ae7-54d6-8b09-785c8cc677cf
+status: experimental
+description: A mail about the pay or about a changed bank account was deleted so that it cannot come back. Who sends the pay of somebody else to another account hides the notice this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_password_and_payroll_compromise_behavior.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1070.008
+- attack.t1657
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: HardDelete
+    intact.ok: 'true'
+  s:
+    AffectedItems.Subject|re: (?i)(direct deposit|payroll|(bank|salary) (account|details).{0,20}(chang|updat)|(chang|updat)\w* .{0,20}bank (account|details))
+  s2:
+    AffectedItems|re: (?i)(direct deposit|payroll|(bank|salary) (account|details).{0,20}(chang|updat)|(chang|updat)\w* .{0,20}bank (account|details))
+  condition: selection and (s or s2)
+falsepositives:
+- A person who tidies up the folder with deleted mail
+level: medium
+---
+title: M365 Mail About a Password or Sign-in Deleted for Good
+id: 17162e43-dda9-53c5-ba3d-1c894b6186f4
+status: experimental
+description: A mail about a changed password or a new sign-in was deleted so that it cannot come back. A thief hides such mails from the owner of the mailbox.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_password_and_payroll_compromise_behavior.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: HardDelete
+    intact.ok: 'true'
+  s:
+    AffectedItems.Subject|re: (?i)(password (was |has been )?(reset|changed)|new sign-?in|unusual sign-?in|security info was (added|updated|deleted)|verification code|multi-?factor)
+  s2:
+    AffectedItems|re: (?i)(password (was |has been )?(reset|changed)|new sign-?in|unusual sign-?in|security info was (added|updated|deleted)|verification code|multi-?factor)
+  condition: selection and (s or s2)
+falsepositives:
+- A person who tidies up the folder with deleted mail
+level: low
+---
+title: M365 Inbox Opened to Everyone
+id: fe470cc0-2233-5845-ad05-bacd765aa3cf
+status: experimental
+description: Each account of the organisation, or each person without a sign-in, can read the inbox of this mailbox.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_mailbox_inbox_folder_shared_with_all_users.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.persistence
+- attack.t1098.002
+- attack.t1114.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - ModifyFolderPermissions
+    - AddFolderPermissions
+    intact.ok: 'true'
+    Item.ParentFolder.MemberRights|contains: ReadAny
+    Item.ParentFolder.MemberUpn:
+    - Everyone
+    - Anonymous
+    - Default
+    Item.ParentFolder.Path|re: (?i)^\\+(inbox|posteingang|bo.te de r.ception|bandeja de entrada|sent items)?$
+  condition: selection
+falsepositives:
+- A shared mailbox of a team
+level: medium
+---
+title: M365 Sent Mail Deleted for Good
+id: 07bb0284-26b3-5bb7-a76f-330782892ba5
+status: experimental
+description: A mail was deleted from the folder with sent mails so that it cannot come back. Who sends mail from a stolen mailbox hides it this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_send_and_hard_delete_suspicious_behavior.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: HardDelete
+    intact.ok: 'true'
+    Folder.Path|re: (?i)\\+(sent items|gesendete elemente|gesendete objekte|.l.ments envoy.s|elementos enviados)$
+  condition: selection
+falsepositives:
+- A user who tidies up
+level: low
+---
+title: M365 Mail and Files Searched for Passwords and Money (counted event)
+name: intact_m365_mail_and_files_searched_for_passwords_and_money
+id: 8ff5285a-9a7d-56f5-b26a-7cb286c320ce
+status: experimental
+description: 'Counted by: M365 Mail and Files Searched for Passwords and Money'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_suspicious_search_behavior.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_sharepoint_suspicious_search_behavior.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1114.002
+- attack.t1213.002
+- attack.t1552
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation|startswith: SearchQuer
+  a:
+    QueryText|re: (?i)(passw|credential|\bsecrets?\b|private key|\bapi.?key|\bpwd\b|kennwort|mot de passe|contrase|\b(invoice|payment|remittance|iban|swift|payroll|routing|direct deposit|wire transfer|bank
+      (account|details|routing))s?\b)
+  b:
+    SearchQueryText|re: (?i)(passw|credential|\bsecrets?\b|private key|\bapi.?key|\bpwd\b|kennwort|mot de passe|contrase|\b(invoice|payment|remittance|iban|swift|payroll|routing|direct deposit|wire transfer|bank
+      (account|details|routing))s?\b)
+  condition: selection and (a or b)
+level: informational
+---
+title: M365 Mail and Files Searched for Passwords and Money
+id: 0ae89df5-bb17-561c-ad36-5b90e521be25
+status: experimental
+description: One account searched mail or files within an hour for three or more different words about passwords and payments. Who takes over an account looks first for what can be used or sold.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_suspicious_search_behavior.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_sharepoint_suspicious_search_behavior.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1114.002
+- attack.t1213.002
+- attack.t1552
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_mail_and_files_searched_for_passwords_and_money
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 3
+    field: intact.query
+falsepositives:
+- A person who works with payments, or who looks for a guide
+level: medium
+---
+title: M365 Hidden Folder for Deleted Mail Emptied (counted event)
+name: intact_m365_hidden_folder_for_deleted_mail_emptied
+id: fb7a7cd0-ae73-501e-b828-64947b2dc3a0
+status: experimental
+description: 'Counted by: M365 Hidden Folder for Deleted Mail Emptied'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_hard_delete_excessive_volume.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1070.008
+- attack.t1485
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: HardDelete
+    intact.ok: 'true'
+    Folder.Path|re: (?i)^\\+recoverable items\\
+  system:
+    UserId|startswith:
+    - NT AUTHORITY
+    - S-1-5-18
+  condition: selection and not system
+level: informational
+---
+title: M365 Hidden Folder for Deleted Mail Emptied
+id: c9f84d66-06c2-5d62-b233-5e9af9f98182
+status: experimental
+description: 'Mail was removed five or more times within an hour from the folder that keeps deleted mail for a restore. Nobody opens this folder by chance: the traces of an attack are removed here.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_hard_delete_excessive_volume.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1070.008
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_m365_hidden_folder_for_deleted_mail_emptied
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 5
+falsepositives:
+- A user who removes private mail
+level: medium
+---
+title: M365 Mail Sent In by an Administrator Is Malicious
+id: 8d4ad4a6-3c52-510e-9e64-5ca1358dbef6
+status: experimental
+description: An administrator sent a mail to Microsoft for a second look, and Microsoft calls it phishing or malware. Look who else got the same mail.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_reported_by_admin_found_malicious.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: AdminSubmission
+    RescanResult.RescanVerdict|re: (?i)^(phish|malware|highconfphish|malicious)
+  condition: selection
+falsepositives:
+- A test mail of the company's own training
+level: medium

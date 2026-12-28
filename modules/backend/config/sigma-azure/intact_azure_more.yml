@@ -578,7 +578,9 @@ detection:
     intact.act: role-added
     intact.by_app: 'true'
     intact.ok: 'true'
-  condition: sel
+  reads:
+    intact.role|re: (?i)^((directory|global|reports|message center|usage summary reports|guest inviter|directory synchronization accounts?|.*) readers?|guest( user)?|user|restricted guest user)$
+  condition: sel and not reads
 falsepositives:
 - A tool of the organisation that manages accounts
 level: high
@@ -1517,8 +1519,112 @@ detection:
     - '50079'
     - '50074'
     - '50158'
+    - '50072'
+    - '53002'
     - '53003'
+    - '53004'
+    - '530032'
   condition: selection
 falsepositives:
 - 'An old script of the organisation, after the second factor became necessary: change the script and the password'
+level: medium
+---
+title: Entra Account Created and Deleted Within a Day (counted event)
+name: intact_entra_account_created_and_deleted_within_a_day
+id: 409d85f7-61ed-55dd-8780-172c97a90269
+status: experimental
+description: 'Counted by: Entra Account Created and Deleted Within a Day'
+references:
+- https://learn.microsoft.com/en-us/entra/architecture/security-operations-user-accounts#short-lived-accounts
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1136.003
+- attack.t1070
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(add|delete) user\.?$
+    intact.ok: 'true'
+  condition: selection
+level: informational
+---
+title: Entra Account Created and Deleted Within a Day
+id: d8fd1748-b5ca-5a64-996b-04364ec658b9
+status: experimental
+description: The same account was created and deleted within a day. An attacker uses such an account for one step and removes the trace.
+references:
+- https://learn.microsoft.com/en-us/entra/architecture/security-operations-user-accounts#short-lived-accounts
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1136.003
+- attack.t1070
+correlation:
+  type: value_count
+  rules:
+  - intact_entra_account_created_and_deleted_within_a_day
+  group-by:
+  - intact.object
+  timespan: 1d
+  condition:
+    gte: 2
+    field: intact.op
+falsepositives:
+- A test of the administrators, or a name that was written wrong
+level: medium
+---
+title: Entra Many Accounts Deleted by One Person (counted event)
+name: intact_entra_many_accounts_deleted_by_one_person
+id: 7ad7e59d-6049-5046-b2ae-15ff9145309c
+status: experimental
+description: 'Counted by: Entra Many Accounts Deleted by One Person'
+references:
+- https://attack.mitre.org/techniques/T1531/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^delete user\.?$
+    intact.ok: 'true'
+  condition: selection
+level: informational
+---
+title: Entra Many Accounts Deleted by One Person
+id: acc86e8a-1da9-5904-9659-9a9d45e055f2
+status: experimental
+description: One person or program deleted five or more accounts within ten minutes. Who wants to do damage locks the company out this way.
+references:
+- https://attack.mitre.org/techniques/T1531/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+correlation:
+  type: value_count
+  rules:
+  - intact_entra_many_accounts_deleted_by_one_person
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- Accounts of people who left are cleaned up, or a script of the administrators
 level: medium

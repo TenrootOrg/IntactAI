@@ -70,3 +70,15 @@ c0d3734d-330f-4a03-aae2-65dacc6a8222: "Webshell Remote Command Execution -- each
 # It reads only a label of a public audit configuration that marks each curl, wget, base64, ssh and nc; the command itself is
 # judged by the process rules.
 f7158a64-6204-4d6d-868a-6e6378b467e0: "Suspicious C2 Activities -- each base64 of the package manager, each curl and each ssh of an administrator (252 of 482 on one test network were apt)"
+# It asks for "Add user" OR "Delete user" in one row, so each new account is "created and deleted" (2026-12-28). An account
+# that really was made and removed is found by "Entra Account Created and Deleted Within a Day" (config/sigma-azure):
+6f583da0-3a90-4566-a4ed-83c09fe18bbf: "Account Created And Deleted Within A Close Time Frame -- every new account"
+# Windows Firewall and AppLocker: their logs reach these rules since 2026-12-28 (the names of the logs were wrong or missing).
+# Each installation and update of a program does this; what matters (a program in a temporary folder, all rules deleted,
+# a script that was really blocked) has rules of its own that stay as they are:
+cde0a575-7d3d-4a49-9817-b8004a7bf105: "Uncommon New Firewall Rule Added In Windows Firewall Exception List -- each installed program"
+c187c075-bb3e-4c62-b4fa-beae0ffc211f: "A Rule Has Been Deleted From The Windows Firewall Exception List -- each removed or updated program"
+557e3bd3-7f21-495d-8d50-7c8bdfb8041c: "AppLocker Application Would Have Been Blocked -- the test mode: nothing was blocked, and it warns all day"
+# It reports each folder, and a calendar that colleagues may read is ordinary. The inbox and the whole mailbox are
+# judged by "M365 Inbox of a Mailbox Opened to Another Account" (config/sigma-saas/intact_m365_audit.yml):
+1435475e-2128-4417-a34f-59770733b0d5: "O365 Mailbox Folder Read Permission Assigned -- also a shared calendar"

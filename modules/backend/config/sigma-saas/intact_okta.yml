@@ -850,3 +850,88 @@ detection:
 falsepositives:
 - 'The help desk: a telephone is lost'
 level: low
+---
+title: Okta One Session on Two Kinds of Computer (counted event)
+name: intact_okta_one_session_on_two_kinds_of_computer
+id: a23ca111-6a06-5900-98b6-4c6ddee183c6
+status: experimental
+description: 'Counted by: Okta One Session on Two Kinds of Computer'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/application/okta_suspicious_use_of_a_session_cookie.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1539
+- attack.t1550.004
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    eventType:
+    - policy.evaluate_sign_on
+    - user.authentication.sso
+    - user.session.access_admin_app
+    - user.session.start
+    client.userAgent.os|re: \w
+    authenticationContext.externalSessionId|re: ^\w[\w-]{5,}$
+  none:
+    client.userAgent.os:
+    - Unknown
+    - UNKNOWN
+  none2:
+    authenticationContext.externalSessionId:
+    - unknown
+    - UNKNOWN
+    - trs-unknown
+  condition: selection and not none and not none2
+level: informational
+---
+title: Okta One Session on Two Kinds of Computer
+id: c9dd4874-0710-500b-bd82-f3d8f9c8951e
+status: experimental
+description: 'The same session was used from two different systems within a day. A session belongs to one browser: somebody copied its cookie.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/application/okta_suspicious_use_of_a_session_cookie.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1539
+- attack.t1550.004
+correlation:
+  type: value_count
+  rules:
+  - intact_okta_one_session_on_two_kinds_of_computer
+  group-by:
+  - authenticationContext.externalSessionId
+  timespan: 1d
+  condition:
+    gte: 2
+    field: client.userAgent.os
+falsepositives:
+- The browser was updated together with its system, or shows itself as a telephone
+level: medium
+---
+title: Okta New Telephone or Computer Registered
+id: 9509ad38-88f2-506a-a54d-9e88ea8b98ab
+status: experimental
+description: A device was registered for the second factor or for the sign-in without a password.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/application/okta_new_device_enrolled_on_account.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    eventType: device.enrollment.create
+  condition: selection
+falsepositives:
+- A user with a new telephone
+level: low

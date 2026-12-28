@@ -468,7 +468,8 @@ fn facts<'a>(r: &Fields<'a>, own: Own<'_, 'a>) -> Result<Row, Raised> {
     if let Some(m) = FALCO.search(or_empty(own("syslog_header")).as_ref()) {   // its text form: the facts in brackets became the columns
         return Ok(falco(m.get(1).unwrap_or(""), m.get(2).unwrap_or("")));
     }
-    if let (Some(p), Some(rule), true) = (look(r, &["priority"]), look(r, &["rule"]), look(r, &["output"]).is_some()) {
+    // "output" is missing where falco.yaml has json_include_output_property: false; "source" is then the second sign
+    if let (Some(p), Some(rule), true) = (look(r, &["priority"]), look(r, &["rule"]), look(r, &["output"]).or_else(|| look(r, &["source"])).is_some()) {
         if r.keys.iter().any(|(k, _)| k.contains("outputfields.")) {
             return Ok(falco(&p.to_text(), &rule.to_text()));
         }

@@ -53,6 +53,11 @@ def duo(action, n=0, **said):
     return {"action": action, "description": json.dumps(said), "isotimestamp": at(n), "object": "eve", "timestamp": 1797760800 + n, "username": "Bob"}
 
 
+def duo_activity(before, after):
+    return {"ts": "2026-12-20T10:00:00.000000+00:00", "activity_id": "1", "action": {"name": "user_update"}, "actor": {"name": "ops", "type": "admin"},
+            "target": {"name": "bob", "details": json.dumps({"uname": "bob", "status": after})}, "old_target": {"details": json.dumps({"uname": "bob", "status": before})}}
+
+
 def duo_auth(result, reason, n=0, who="eve", factor="duo_push"):
     return {"event_type": "authentication", "factor": factor, "result": result, "reason": reason, "txid": f"t{n}", "isotimestamp": at(n), "user": {"name": who}, "application": {"name": "VPN"}, "access_device": {"ip": IP}}
 
@@ -187,7 +192,7 @@ RULES = {
     "PingOne Secrets of Many Applications Read": ([p1("SECRET.READ", i, ("APPLICATION", f"a{i}")) for i in range(5)], [p1("SECRET.READ", i, ("APPLICATION", "a1")) for i in range(5)]),
     "PingOne Application Created": ([p1("APPLICATION.CREATED")], [p1("APPLICATION.UPDATED")]),
     "Duo Administrator Created": ([duo("admin_create")], [duo("admin_update"), duo("admin_login")]),
-    "Duo User Can Sign In Without a Second Factor": ([duo("user_update", status="Bypass")], [duo("user_update", status="Active"), duo("user_update", email="x")]),
+    "Duo User Can Sign In Without a Second Factor": ([duo("user_update", status="Bypass"), duo_activity("Active", "Bypass")], [duo("user_update", status="Active"), duo("user_update", email="x"), duo_activity("Bypass", "Active"), duo_activity("Bypass", "Bypass")]),
     "Duo Admin API Application Created": ([duo("integration_create", type="Admin API"), duo("integration_create", type="adminapi")], [duo("integration_create", type="UNIX Application")]),
     "Duo Application Secret Key Viewed": ([duo("integration_skey_view")], [duo("integration_update")]),
     "Duo Secret Keys of Many Applications Viewed": ([{**duo("integration_skey_view", i), "object": f"app{i}"} for i in range(5)], [duo("integration_skey_view", i) for i in range(5)]),

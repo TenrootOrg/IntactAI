@@ -462,6 +462,13 @@ class Rules(unittest.TestCase):
                         self.assertIn(title, self.found(form(h)), h[0])
                     self.assertNotIn(title, self.found(form(quiet)))
 
+    def test_falco_without_its_text(self):
+        """falco.yaml: json_include_output_property: false"""
+        row = lambda priority: {"hostname": "n2", "time": "2026-12-20T00:31:31.105074854Z", "source": "syscall", "priority": priority, "rule": "Read sensitive file untrusted",  # noqa: E731
+                                "output_fields": {"container.id": "c1", "k8s.pod.name": "web-1", "proc.cmdline": "cat /etc/shadow"}}
+        self.assertIn("Falco Alert of Error or Warning Level", self.found([row("Warning")]))
+        self.assertEqual({"Falco Notice"}, self.found([row("Notice")]))
+
     def test_the_rules_are_generic_and_say_their_source(self):
         for f in os.listdir(S.LINUX_BUNDLED):
             with open(os.path.join(S.LINUX_BUNDLED, f), encoding="utf-8") as h:

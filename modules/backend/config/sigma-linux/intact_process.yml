@@ -2682,3 +2682,82 @@ detection:
 falsepositives:
 - 'An administrator who makes space: confirm who and why'
 level: medium
+---
+title: Right to Do All Without a Password Written on Linux
+id: a0b4ff00-c980-5504-aa66-7062c7fd34d2
+status: experimental
+description: A command wrote a line that lets an account do all as root without a password.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_nopasswd_entry_in_sudoers_file.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1548.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)\b(echo|printf|tee|sed|cat)\b.*\bALL\s*=\s*\(\s*(ALL|root)(\s*:\s*ALL)?\s*\)\s*NOPASSWD\s*:\s*ALL\b
+  cloud:
+    CommandLine|re: (?i)(cloud-init|90-cloud|packer|vagrant|kitchen|runner)
+  condition: selection and not cloud
+falsepositives:
+- The set-up of a new server
+level: high
+---
+title: Container Started That Controls Its Computer
+id: e4d9bc44-0aa0-57a1-a75a-5945f9829acc
+status: experimental
+description: A container was started with all rights and with the processes or the disk of its computer. Who is in it is root on the computer.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_suspicious_privileged_container_execution.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+- attack.t1610
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)\b(docker|podman|nerdctl)\s+(container\s+)?(run|create)\b
+  a:
+    CommandLine|re: (?i)--privileged\b.*(--pid[= ]host|(-v|--volume)[= ]/:|--mount\s+\S*src=/,)
+  b:
+    CommandLine|re: (?i)(--pid[= ]host|(-v|--volume)[= ]/:).*--privileged\b
+  c:
+    CommandLine|re: (?i)(-v|--volume)[= ]/:/\S*.*\b(chroot|nsenter)\b
+  known:
+    CommandLine|re: (?i)(node-exporter|cadvisor|datadog|falco|promtail|agent)
+  condition: selection and (a or b or c) and not known
+falsepositives:
+- A tool that watches the computer
+level: medium
+---
+title: Root Shell Through a Permitted Program
+id: 4c41e320-8ecd-5b9e-a38f-cd5348aa351d
+status: experimental
+description: sudo was used with a program that itself starts a shell, for example make, a compiler or a tool for settings. A right for one program became a right for all.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_c89_privilege_escalation.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_make_privilege_escalation.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)\bsudo\s+(-\S+\s+(\w+\s+)?)*(\S*/)?((c89|c99|gcc|g\+\+|cc)\s.*-wrapper\s+\S*/?(ba|da|z)?sh|make\s.*--eval[= ].*|cpulimit\s.*\s\S*/(ba|da|z)?sh|puppet\s+apply\s+-e\s.*\b(sh|bash)\b|(find|fd)\s.*-exec\s+\S*/?(ba|da|z)?sh|(vi|vim|vimdiff|view)\s.*-c\s*.{0,3}[:!]+.*(sh|bash|shell)|awk\s.*system\(|(perl|ruby)\s+-e\s.*exec|python[\d.]*\s+-c\s.*(pty|os\.system|execl)|env\s+\S*/?(ba|da|z)?sh\b|tar\s.*--checkpoint-action|nmap\s+--interactive|gdb\s.*-ex\s.*sh\b|rsync\s.*-e\s.*sh\s+-c|composer\s.*run-script|php\s+-r\s.*(system|exec)|openvpn\s.*--up|busybox\s+(ba|da|a)?sh)
+  condition: selection
+falsepositives:
+- An administrator who has all rights in any case
+level: high

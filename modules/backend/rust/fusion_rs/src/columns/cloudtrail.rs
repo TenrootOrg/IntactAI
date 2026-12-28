@@ -484,7 +484,7 @@ fn read(rec: &Row, f: &mut Row) -> Result<(), Raised> {
     if matches!(name, "DeleteBucketPublicAccessBlock" | "DeletePublicAccessBlock") {
         yes(f, "bucket_public");
     }
-    if matches!(name, "PutBucketPublicAccessBlock" | "PutPublicAccessBlock") {
+    if matches!(name, "PutBucketPublicAccessBlock" | "PutPublicAccessBlock" | "PutAccountPublicAccessBlock") {
         let cfg = dict(either(rp.get("PublicAccessBlockConfiguration"), rp.get("publicAccessBlock"))).unwrap_or(&none);
         if cfg.iter().any(|(k, v)| &**k != "xmlns" && is(Some(v), "false")) {
             yes(f, "bucket_public");

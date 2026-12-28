@@ -95,12 +95,19 @@ class SignIns(unittest.TestCase):
         evs = [okta(BASE + i * 30, f"user{i}@corp.com", ATK, "FAILURE") for i in range(15)]
         self.assertIn(("Password spray", "high"), found(jl(evs)))
 
+    def test_the_columns_of_a_secure_firewall_event(self):
+        rows = [{"EventType": "ConnectionEvent", "FirstPacketSecond": BASE + i, "InitiatorIP": "10.0.0.7", "ResponderIP": "10.0.0.8", "InitiatorPort": 50000 + i, "ResponderPort": 20 + i * 7,
+                 "Protocol": "tcp", "AC_RuleAction": "Block", "InitiatorBytes": 60, "ResponderBytes": 0, "DeviceUUID": "a4", "ConnectionID": i} for i in range(120)]
+        self.assertIn("Port scan", " ".join(r for r, _ in found(jl(rows))))
+
     def test_a_spray_that_found_a_right_password(self):
         def e(i, code, ip=ATK):
             return {"createdDateTime": iso(BASE + i * 30), "userPrincipalName": f"user{i}@corp.com", "ipAddress": ip, "appDisplayName": "Exchange", "status": {"errorCode": code}}
         said = [r["n"]["message"] for r in behaviour_rows(jl([e(i, 50074 if i == 7 else 50126) for i in range(15)]))]
         self.assertEqual(1, len(said))
         self.assertIn("The password was right for user7@corp.com", said[0])
+        for code in (53002, 53004, 530032):   # asked, or refused, only after the password was right
+            self.assertIn("The password was right for user7@corp.com", behaviour_rows(jl([e(i, code if i == 7 else 50126) for i in range(15)]))[0]["n"]["message"], code)
         self.assertEqual([], found(jl([e(i, 50074, f"203.0.113.{i}") for i in range(9)])), "people without their telephone")
         self.assertNotIn("right for", behaviour_rows(jl([e(i, 50126) for i in range(15)]))[0]["n"]["message"])
 

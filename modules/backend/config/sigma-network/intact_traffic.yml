@@ -350,3 +350,213 @@ detection:
 falsepositives:
 - 'None known: ask the sender by telephone'
 level: medium
+---
+title: Firewall Saw Several Attacks of the Highest Priority Between Two Computers (counted event)
+name: intact_firewall_saw_several_attacks_of_the_highest_priority_between_two_compu
+id: e8a3aaca-ecc3-5624-bce1-2f0d3475a41f
+status: experimental
+description: 'Counted by: Firewall Saw Several Attacks of the Highest Priority Between Two Computers'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/network/cisco_secure_firewall___high_priority_intrusion_classification.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1190
+- attack.t1210
+logsource:
+  product: cisco
+  service: secure_firewall
+detection:
+  selection:
+    EventType: IntrusionEvent
+    PriorityID: 1
+  download:
+    IntrusionRuleMessage|startswith:
+    - FILE-
+    - POLICY-
+    - PUA-
+  condition: selection and not download
+level: informational
+---
+title: Firewall Saw Several Attacks of the Highest Priority Between Two Computers
+id: c58eecf9-3f02-51c9-9a2b-6272ca9ddd7e
+status: experimental
+description: The attack detection of the firewall gave three or more warnings of the highest priority for the same two computers within half an hour.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/network/cisco_secure_firewall___high_priority_intrusion_classification.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1190
+- attack.t1210
+correlation:
+  type: event_count
+  rules:
+  - intact_firewall_saw_several_attacks_of_the_highest_priority_between_two_compu
+  - intact_firewall_high_priority_syslog
+  group-by:
+  - from
+  - to
+  aliases:
+    from:
+      intact_firewall_saw_several_attacks_of_the_highest_priority_between_two_compu: InitiatorIP
+      intact_firewall_high_priority_syslog: SrcIP
+    to:
+      intact_firewall_saw_several_attacks_of_the_highest_priority_between_two_compu: ResponderIP
+      intact_firewall_high_priority_syslog: DstIP
+  timespan: 30m
+  condition:
+    gte: 3
+falsepositives:
+- A signature that is wrong for a program of the company
+level: medium
+---
+title: One Attack Signature for Many Computers (counted event)
+name: intact_one_attack_signature_for_many_computers
+id: 98285aa1-1d73-5f9a-8542-556e1e60f1f6
+status: experimental
+description: 'Counted by: One Attack Signature for Many Computers'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/network/cisco_secure_firewall___snort_rule_triggered_across_multiple_hosts.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.lateral-movement
+- attack.t1071
+- attack.t1210
+logsource:
+  product: cisco
+  service: secure_firewall
+detection:
+  selection:
+    EventType: IntrusionEvent
+    PriorityID:
+    - 1
+    - 2
+  download:
+    IntrusionRuleMessage|startswith:
+    - FILE-
+    - POLICY-
+    - PUA-
+  condition: selection and not download
+level: informational
+---
+title: One Attack Signature for Many Computers
+id: fa333bfd-adb6-55e9-9ab0-bfad1dc53694
+status: experimental
+description: The attack detection of the firewall saw the same signature from ten or more computers within an hour. Either malware goes from one to the next, or the signature is wrong for a program of the
+  company.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/network/cisco_secure_firewall___snort_rule_triggered_across_multiple_hosts.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.lateral-movement
+- attack.t1071
+- attack.t1210
+correlation:
+  type: value_count
+  rules:
+  - intact_one_attack_signature_for_many_computers
+  group-by:
+  - SignatureID
+  timespan: 1h
+  condition:
+    gte: 10
+    field: InitiatorIP
+falsepositives:
+- A signature that is wrong for a program of the company
+level: medium
+---
+title: One Computer Causes Many Attack Warnings of the Firewall (counted event)
+name: intact_one_computer_causes_many_attack_warnings_of_the_firewall
+id: 46eb18fd-ed07-591d-8953-97c51170fc0f
+status: experimental
+description: 'Counted by: One Computer Causes Many Attack Warnings of the Firewall'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/network/cisco_secure_firewall___high_volume_of_intrusion_events_per_host.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.discovery
+- attack.t1190
+- attack.t1595
+logsource:
+  product: cisco
+  service: secure_firewall
+detection:
+  selection:
+    EventType: IntrusionEvent
+  download:
+    IntrusionRuleMessage|startswith:
+    - FILE-
+    - POLICY-
+    - PUA-
+  condition: selection and not download
+level: informational
+---
+title: One Computer Causes Many Attack Warnings of the Firewall
+id: 8f4ad859-f2e3-5fc0-a6ea-a2e540dc7012
+status: experimental
+description: One computer caused fifteen or more warnings of the attack detection within half an hour.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/network/cisco_secure_firewall___high_volume_of_intrusion_events_per_host.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.discovery
+- attack.t1190
+- attack.t1595
+correlation:
+  type: event_count
+  rules:
+  - intact_one_computer_causes_many_attack_warnings_of_the_firewall
+  group-by:
+  - InitiatorIP
+  timespan: 30m
+  condition:
+    gte: 15
+falsepositives:
+- The search for weak points of the company itself
+level: medium
+---
+title: Firewall Saw Several Attacks of the Highest Priority, Syslog Form (counted event)
+name: intact_firewall_high_priority_syslog
+id: 8801a4c7-f2e1-5519-922d-6ae34eeef61a
+status: experimental
+description: 'Counted by: Firewall Saw Several Attacks of the Highest Priority Between Two Computers'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/network/cisco_secure_firewall___high_priority_intrusion_classification.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1190
+- attack.t1210
+logsource:
+  product: cisco
+  service: secure_firewall
+detection:
+  selection:
+    syslog_header|contains: '%FTD-'
+    GID|exists: true
+    SID|exists: true
+    Priority: '1'
+  n:
+    syslog_header|contains: '-430001'
+  download:
+    Message|startswith:
+    - FILE-
+    - POLICY-
+    - PUA-
+  condition: selection and n and not download
+level: informational

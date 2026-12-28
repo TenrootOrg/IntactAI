@@ -1068,8 +1068,14 @@ detection:
     intact.event:
     - user_update
     - user_create
+  log:
     saas.descriptionstatus|contains: bypass
-  condition: selection
+  # The activity log: the settings after and before the change
+  after:
+    saas.targetdetails|re: (?i)"status"\s*:\s*"bypass"
+  before:
+    saas.oldtargetdetails|re: (?i)"status"\s*:\s*"bypass"
+  condition: selection and (log or (after and not before))
 falsepositives:
 - A user who lost the telephone, for one day
 level: medium

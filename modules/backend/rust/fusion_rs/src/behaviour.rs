@@ -253,7 +253,7 @@ struct Auth {
     right: bool,
 }
 
-const ENTRA_RIGHT: &[&str] = &["50055", "50074", "50076", "50079", "50158", "53000", "53001", "53003", "500121"];
+const ENTRA_RIGHT: &[&str] = &["50055", "50074", "50076", "50079", "50158", "53000", "53001", "53002", "53003", "53004", "500121", "530032"];
 
 fn windows_event(raw: &Row) -> bool {
     !get(raw, "EventID").blank() && ["Channel", "Provider", "SourceName", "ProviderName"].iter().any(|k| get(raw, k).truthy())
@@ -857,10 +857,10 @@ fn outbound_flood(flows: &Flows, p: &P) -> Res<Vec<Item>> {
 }
 
 /// What the inside computer sent, as firewalls, flow logs and proxies name it
-const SENT: [&str; 18] = ["bytes_out", "BytesOut", "bytesout", "sentbyte", "sent_bytes", "SentBytes", "bytes_sent", "BytesSent", "Bytes Sent", "orig_bytes", "src_bytes", "source.bytes",
-    "cs-bytes", "bytes_toserver", "flow.bytes_toserver", "out_bytes", "upload_bytes", "client_bytes"];
-const RECEIVED: [&str; 18] = ["bytes_in", "BytesIn", "bytesin", "rcvdbyte", "received_bytes", "ReceivedBytes", "bytes_received", "BytesReceived", "Bytes Received", "resp_bytes", "dst_bytes",
-    "destination.bytes", "sc-bytes", "bytes_toclient", "flow.bytes_toclient", "in_bytes", "download_bytes", "server_bytes"];
+const SENT: [&str; 19] = ["bytes_out", "BytesOut", "bytesout", "sentbyte", "sent_bytes", "SentBytes", "bytes_sent", "BytesSent", "Bytes Sent", "orig_bytes", "src_bytes", "source.bytes",
+    "cs-bytes", "bytes_toserver", "flow.bytes_toserver", "out_bytes", "upload_bytes", "client_bytes", "InitiatorBytes"];
+const RECEIVED: [&str; 19] = ["bytes_in", "BytesIn", "bytesin", "rcvdbyte", "received_bytes", "ReceivedBytes", "bytes_received", "BytesReceived", "Bytes Received", "resp_bytes", "dst_bytes",
+    "destination.bytes", "sc-bytes", "bytes_toclient", "flow.bytes_toclient", "in_bytes", "download_bytes", "server_bytes", "ResponderBytes"];
 
 /// One computer inside sent very much to one place outside, and got little back. A backup in the cloud looks the same: it comes on
 /// many days, or from many computers, and is low then.

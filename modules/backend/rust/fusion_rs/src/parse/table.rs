@@ -29,7 +29,7 @@ const OTHER_NAMES: &str = "endpointhostname hostname host computername computerd
     deviceinternalip senderip fromip useripaddress originip ipaddr accessdeviceip threattargetipv4address localipaddress ip srchost \
     destinationip destip dstip dst dest destinationaddress serverip sip dstendpointip remoteip remoteaddress remoteipaddress \
     actionremoteip idresph dstaddr destinationipaddress targetip dsthost sourceport srcport spt clientport srcendpointport idorigp \
-    destinationport destport dstport dpt serverport dstendpointport idrespp port action eventaction act disposition outcome \
+    destinationport destport dstport dpt serverport dstendpointport idrespp initiatorip responderip initiatorport responderport port action eventaction act disposition outcome \
     eventoutcome result deviceaction securityaction wafaction activity decision verdict status processname imagefilename process image \
     processexecutable executable initiatingprocessfilename parentprocessname exe filename app commandline cmdline processcommandline \
     actorprocesscommandline initiatingprocesscommandline processcmdline command url urlfull requesturl clientrequesturi request uri \

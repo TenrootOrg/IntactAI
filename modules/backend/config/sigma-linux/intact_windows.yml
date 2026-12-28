@@ -2072,3 +2072,1222 @@ detection:
 falsepositives:
 - An administrator adds a new colleague
 level: medium
+---
+title: Service Started a Program Named Program.exe
+id: 870c221a-cd17-5d3e-aad7-009084f6f84d
+status: experimental
+description: The system started C:\Program.exe for a service. The path of the service has a space and no quotation marks, and an attacker put the own program at the place that Windows tries first.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/detect_path_interception_by_creation_of_program_exe.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1574.009
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    ParentImage|endswith: \services.exe
+    Image|re: (?i)^[a-z]:\\(program|program files|program files \(x86\)\\[^\\]*common)\.exe$
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Automatic Sign-in of Windows Turned On
+id: 362f253b-6aff-5e70-8cb9-7f378ef16311
+status: experimental
+description: Windows signs in by itself after a start from now on. The password for it is in the registry. Ransomware uses this to go on after a start in safe mode.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/auto_admin_logon_registry_entry.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1552.002
+- attack.t1547
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  selection:
+    TargetObject|endswith: \CurrentVersion\Winlogon\AutoAdminLogon
+    Details|re: (?i)^(1|DWORD \(0x0*1\))$
+  condition: selection
+falsepositives:
+- A screen in a hall or a machine in production that starts without a user
+level: medium
+---
+title: Service Changed in the Registry to Start a Command Shell
+id: 0d3b581c-8361-5065-87b0-903ae6564b09
+status: experimental
+description: The path of a service was written straight into the registry, and it names a command shell or a program that runs scripts. The service does not have to be created for this, so no event about
+  a new service is there.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_service_creation_using_registry_entry.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1543.003
+- attack.t1574.011
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  selection:
+    TargetObject|re: (?i)\\(CurrentControlSet|ControlSet00\d)\\Services\\[^\\]+\\ImagePath$
+    Details|re: (?i)(^|[\\"\s])(cmd|powershell|pwsh|mshta|wscript|cscript|regsvr32)(\.exe)?("|\s|$)
+  condition: selection
+falsepositives:
+- A program that starts its service with a script
+level: medium
+---
+title: AppLocker Rule That Blocks All Programs of One Maker
+id: e5e58abd-1558-5f88-bf8a-91a1e5eff102
+status: experimental
+description: A rule was written that blocks each program with the signature of one maker. Attackers block the security products of the company this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_impair_defense_deny_security_software_with_applocker.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  selection:
+    TargetObject|contains: \SrpV2\
+    Details|re: (?i)Action="Deny".*PublisherName="O=[^"*]
+  condition: selection
+falsepositives:
+- An administrator who does not permit a program
+level: medium
+---
+title: Users May No Longer Change the Picture on the Desktop
+id: 5efbf90a-e309-5de3-8ad7-bb7023958b1a
+status: experimental
+description: A program, not a policy of the company, locked the picture on the desktop. Ransomware does this after it put its demand there.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_modify_registry_nochangingwallpaper.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1491.001
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  selection:
+    TargetObject|endswith: \Policies\ActiveDesktop\NoChangingWallPaper
+    Details|re: (?i)^(1|DWORD \(0x0*1\))$
+  policy:
+    Image|endswith:
+    - \svchost.exe
+    - \gpupdate.exe
+    - \mmc.exe
+  condition: selection and not policy
+falsepositives:
+- A script of the company that sets up computers
+level: medium
+---
+title: Program Written to the Top of a Drive From a Folder of a User
+id: 4361b1e1-0674-5a31-b235-ceaf619c4380
+status: experimental
+description: A program that runs from a folder of a user wrote another program or a script to the top of a drive that is not C. Malware goes to other computers on USB sticks this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_replication_through_removable_media.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.initial-access
+- attack.t1091
+logsource:
+  product: windows
+  category: file_event
+detection:
+  selection:
+    TargetFilename|re: (?i)^[d-z]:\\[^\\]+\.(exe|scr|com|pif|vbs|vbe|js|jse|wsf|hta|bat|cmd|lnk)$
+    Image|re: (?i)\\(AppData\\(Roaming|Local\\Temp)|Users\\Public|ProgramData)\\[^\\]+\.exe$|\\Windows\\Temp\\
+  condition: selection
+falsepositives:
+- A portable program that a user keeps there
+level: medium
+---
+title: Control Pipe Made by a Program in a Shared Folder
+id: 13e7719e-28e8-5984-9f13-be173ad0b8db
+status: experimental
+description: A program in a folder that each user can write to made a named pipe. Tools of attackers get their commands through such a pipe.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_suspicious_named_pipe.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.command-and-control
+- attack.t1559
+- attack.t1071
+logsource:
+  product: windows
+  category: pipe_created
+detection:
+  selection:
+    Image|re: (?i)\\(Users\\Public|PerfLogs|\$Recycle\.Bin|Windows\\(Temp|Tasks|Fonts|Debug|Tracing))\\.*\.exe$
+  own:
+    PipeName|re: (?i)\\(mojo|crashpad|chrome|dotnet-diagnostic|PSHost|\d+\.)
+  condition: selection and not own
+falsepositives:
+- An installer that runs from there
+level: medium
+---
+title: Winlogon Opened by a Program Outside the Program Folders
+id: 52576785-fc8e-55b9-9847-d05590d65382
+status: experimental
+description: A program from an unusual folder opened winlogon.exe with the right to copy its handles or to read it. This is how a program takes the rights of the system.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_access_token_winlogon_duplicate_handle_in_uncommon_path.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1134.001
+logsource:
+  product: windows
+  category: process_access
+detection:
+  selection:
+    TargetImage|endswith: \winlogon.exe
+    GrantedAccess|re: (?i)^0x(1040|1f[0-9a-f]{4}|14[0-9a-f]{2}|40|1478|143a|1410)$
+  usual:
+    SourceImage|re: (?i)^([a-z]:\\(Windows|Program Files|Program Files \(x86\)|ProgramData\\Microsoft)\\|System$|<unknown)
+  condition: selection and not usual
+falsepositives:
+- A tool of an administrator that shows processes
+level: medium
+---
+title: Network Attack Tool Run With the Name of a Protocol and a Password
+id: 654c4c4a-df33-5d68-bbbf-04777b77e5e6
+status: experimental
+description: A program was started with a protocol (smb, ldap, winrm and others), a user and a password, or with an option that takes tickets and password stores. Tools that try stolen passwords on many
+  computers are called this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_process_with_netexec_command_line_parameters.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.credential-access
+- attack.t1021
+- attack.t1110
+- attack.t1003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)\s(smb|ldap|winrm|mssql|wmi|rdp|vnc|nfs|ftp|ssh)\s.*(\s-u\s+\S+\s+-(p|H)\s|\s--(kerberoast(ing)?|asreproast|ntds|sam|lsa|pass-pol|rid-brute|local-auth|continue-on-success|bloodhound|gmsa)\b)
+  other:
+    Image|endswith:
+    - \git.exe
+    - \code.exe
+  condition: selection and not other
+falsepositives:
+- A test by the security team
+level: high
+---
+title: Audit Policy of Windows Weakened for One User or Its Rights Changed
+id: 1aa43bc3-47d8-51b9-b404-26ebd659ca45
+status: experimental
+description: The command auditpol took a user out of the recording of events, or changed who may change the recording.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_audit_policy_excluded_category_via_auditpol.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_audit_policy_security_descriptor_tampering_via_auditpol.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)auditpol(\.exe)?\"?\s.*/set\b.*(/exclude\b|/sd:)
+  condition: selection
+falsepositives:
+- None is usual
+level: medium
+---
+title: Defender Rule Against Attack Methods Turned Off
+id: 16cbf70a-8892-5539-a367-6c9097ff01cc
+status: experimental
+description: A rule of Defender that stops usual methods of attack (for example Office that starts a program) was switched off.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_defender_asr_rule_disabled.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: windows
+  service: windefend
+detection:
+  selection:
+    EventID: 5007
+  new:
+    New Value|re: \\ASR\\Rules\\[0-9A-Fa-f-]+\s*=\s*0x0$
+  new2:
+    NewValue|re: \\ASR\\Rules\\[0-9A-Fa-f-]+\s*=\s*0x0$
+  condition: selection and (new or new2)
+falsepositives:
+- An administrator whose program was stopped by the rule
+level: medium
+---
+title: Group Policy Got a New Kind of Setting
+id: 5eda3a6a-8724-5cde-b42d-1723ffc0a113
+status: experimental
+description: A group policy has settings of a new kind for computers, for example a script, a task or a program that is installed. Look what the policy does now and for which computers.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_ad_gpo_new_cse_addition.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.execution
+- attack.t1484.001
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 5136
+    ObjectClass: groupPolicyContainer
+    AttributeLDAPDisplayName:
+    - gPCMachineExtensionNames
+    - gPCUserExtensionNames
+    OperationType: '%%14674'
+    AttributeValue|re: (?i)(C6DC5466-785A-11D2-84D0-00C04FB169F7|42B5FAAE-6536-11D2-AE5A-0000F87571E3|AADCED64-746C-4633-A97C-D61349046527|CAB54552-DEEA-4691-817E-ED4A4D1AFC72|728EE573-943C-4402-9827-6627679CB37D|40B6664F-4972-11D1-A7CA-0000F87571E3)
+  condition: selection
+falsepositives:
+- An administrator who works on the policy
+level: low
+---
+title: Hosts File of Windows Opened for Writing
+id: 4a760dcc-1ec9-5962-afc4-0e49d628df71
+status: experimental
+description: 'A program opened the hosts file to change it. This file decides which address a name leads to: attackers use it to cut off updates and security products.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_hosts_file_access.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1565.001
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4663
+    ObjectName|endswith: \drivers\etc\hosts
+    AccessMask|re: (?i)^0x(2|4|6|120116|10000|c0000|40000)$
+  system:
+    ProcessName|re: (?i)\\(MsMpEng|svchost|TiWorker|poqexec)\.exe$
+  condition: selection and not system
+falsepositives:
+- An administrator or a program for developers that adds a name
+level: medium
+---
+title: New Scheduled Task Opens a Web Address
+id: f4bdf802-594a-5ebe-a30c-8bea2a23b64e
+status: experimental
+description: A new task runs a program with a web address behind it. Malware gets its next part this way each time the task is due.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/schedule_task_with_http_command_arguments.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1053.005
+- attack.t1218.005
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4698
+  text:
+    TaskContent|re: (?is)<Arguments>[^<]*https?:[/\\]{2}
+  text2:
+    TaskContent|re: (?is)&lt;Arguments&gt;.*?https?:[/\\]{2}.*?&lt;/Arguments
+  usual:
+    TaskContent|re: (?i)<Command>\"?[a-z]:\\Program Files( \(x86\))?\\
+  condition: selection and (text or text2) and not usual
+falsepositives:
+- A task of the company that sends or gets data
+level: medium
+---
+title: Many Services of One Computer Disabled (counted event)
+name: intact_many_services_of_one_computer_disabled
+id: a52a4afa-02ac-5967-b77d-f46499d5a04b
+status: experimental
+description: 'Counted by: Many Services of One Computer Disabled'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_excessive_disabled_services_event.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1489
+- attack.t1562.001
+logsource:
+  product: windows
+  service: system
+detection:
+  selection:
+    EventID: 7040
+    param3|re: (?i)^(disabled|deaktiviert|désactivé|deshabilitado)
+  condition: selection
+level: informational
+---
+title: Many Services of One Computer Disabled
+id: e13a8f9f-f135-56f8-a35b-a149ec46ecb0
+status: experimental
+description: Ten or more services of one computer were set to disabled within five minutes. Ransomware stops backups, databases and security products this way before it starts.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_excessive_disabled_services_event.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1489
+- attack.t1562.001
+correlation:
+  type: event_count
+  rules:
+  - intact_many_services_of_one_computer_disabled
+  group-by:
+  - Computer
+  timespan: 5m
+  condition:
+    gte: 10
+falsepositives:
+- A script that sets up a new server
+level: medium
+---
+title: Wrong Passwords for Many Accounts From One Computer (NTLM) (counted event)
+name: intact_wrong_passwords_for_many_accounts_from_one_computer_ntlm
+id: 87c76158-9036-5053-8051-3cb347e71d3b
+status: experimental
+description: 'Counted by: Wrong Passwords for Many Accounts From One Computer (NTLM)'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_count_of_users_failed_to_authenticate_using_ntlm.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4776
+    Status|re: (?i)^0xc000006[4a]$
+    TargetUserName|re: '[^$]$'
+    Workstation|re: \w
+  condition: selection
+level: informational
+---
+title: Wrong Passwords for Many Accounts From One Computer (NTLM)
+id: 48363f40-94a7-590b-b51e-ea6b08365c17
+status: experimental
+description: One computer failed to sign in with fifteen or more different accounts within five minutes.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_count_of_users_failed_to_authenticate_using_ntlm.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+correlation:
+  type: value_count
+  rules:
+  - intact_wrong_passwords_for_many_accounts_from_one_computer_ntlm
+  group-by:
+  - Workstation
+  timespan: 5m
+  condition:
+    gte: 15
+    field: TargetUserName
+falsepositives:
+- A server where many people sign in after a change of its settings
+level: medium
+---
+title: Tickets Asked For Many Disabled Accounts From One Address (counted event)
+name: intact_tickets_asked_for_many_disabled_accounts_from_one_address
+id: 051f048c-a80a-5ff6-854c-417cb8606202
+status: experimental
+description: 'Counted by: Tickets Asked For Many Disabled Accounts From One Address'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_count_of_disabled_users_failed_auth_using_kerberos.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4768
+    Status: '0x12'
+    TargetUserName|re: '[^$]$'
+  condition: selection
+level: informational
+---
+title: Tickets Asked For Many Disabled Accounts From One Address
+id: 8aed8c83-5900-5bad-8eaa-50d671ed55bb
+status: experimental
+description: 'One address asked for Kerberos tickets for ten or more accounts that are disabled or locked, within five minutes. Nobody works with these accounts: a list of names is tried.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_count_of_disabled_users_failed_auth_using_kerberos.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+correlation:
+  type: value_count
+  rules:
+  - intact_tickets_asked_for_many_disabled_accounts_from_one_address
+  group-by:
+  - IpAddress
+  timespan: 5m
+  condition:
+    gte: 10
+    field: TargetUserName
+falsepositives:
+- A program that asks for all accounts of a list
+level: medium
+---
+title: Wrong Passwords for Many Accounts by One Program on the Computer (counted event)
+name: intact_wrong_passwords_for_many_accounts_by_one_program_on_the_computer
+id: 54548a34-68e5-5cf6-8c45-060d632ee88f
+status: experimental
+description: 'Counted by: Wrong Passwords for Many Accounts by One Program on the Computer'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_count_of_users_failed_to_authenticate_from_process.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4625
+    LogonType: 2
+    TargetUserName|re: '[^$]$'
+    ProcessName|re: \w
+  usual:
+    ProcessName|re: (?i)\\(lsass|winlogon|w3wp|svchost)\.exe$
+  condition: selection and not usual
+level: informational
+---
+title: Wrong Passwords for Many Accounts by One Program on the Computer
+id: 5c5431b2-6fd3-50b0-b387-f222b849a857
+status: experimental
+description: 'One program tried fifteen or more different accounts on the same computer within five minutes, and no address is in the event: the program runs on this computer.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_count_of_users_failed_to_authenticate_from_process.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+correlation:
+  type: value_count
+  rules:
+  - intact_wrong_passwords_for_many_accounts_by_one_program_on_the_computer
+  group-by:
+  - Computer
+  - ProcessName
+  timespan: 5m
+  condition:
+    gte: 15
+    field: TargetUserName
+falsepositives:
+- A web or mail server of the company that checks the passwords of its users
+level: medium
+---
+title: One Computer Signs In With Many Accounts Over NTLM (counted event)
+name: intact_one_computer_signs_in_with_many_accounts_over_ntlm
+id: 32657164-7100-5ec1-b972-7b44d77562da
+status: experimental
+description: 'Counted by: One Computer Signs In With Many Accounts Over NTLM'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_ntlm_authentication_users_by_source.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+logsource:
+  product: windows
+  service: ntlm
+detection:
+  selection:
+    EventID: 8004
+    UserName|re: '[^$]$'
+    WorkstationName|re: \w
+  condition: selection
+level: informational
+---
+title: One Computer Signs In With Many Accounts Over NTLM
+id: 22087b40-8e8f-5282-8ffc-c0d413a57eec
+status: experimental
+description: One computer used fifteen or more different accounts over NTLM within five minutes. The log of the domain controller shows it also when the attacked server records nothing.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_ntlm_authentication_users_by_source.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+correlation:
+  type: value_count
+  rules:
+  - intact_one_computer_signs_in_with_many_accounts_over_ntlm
+  group-by:
+  - WorkstationName
+  timespan: 5m
+  condition:
+    gte: 15
+    field: UserName
+falsepositives:
+- A server that signs in for its users, for example for mail or the web
+level: medium
+---
+title: One Account Signs In to Many Computers Over NTLM (counted event)
+name: intact_one_account_signs_in_to_many_computers_over_ntlm
+id: 89d91012-4619-5fa2-bdea-8ba70f06061e
+status: experimental
+description: 'Counted by: One Account Signs In to Many Computers Over NTLM'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_ntlm_authentication_destinations_by_user.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1021.002
+- attack.t1550.002
+logsource:
+  product: windows
+  service: ntlm
+detection:
+  selection:
+    EventID: 8004
+    UserName|re: '[^$]$'
+    WorkstationName|re: \w
+  condition: selection
+level: informational
+---
+title: One Account Signs In to Many Computers Over NTLM
+id: c3b38754-260d-552d-8c0b-89be3b55087b
+status: experimental
+description: One account from one computer reached fifteen or more computers over NTLM within five minutes. An attacker with a password or its hash tries where it works.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unusual_ntlm_authentication_destinations_by_user.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1021.002
+- attack.t1550.002
+correlation:
+  type: value_count
+  rules:
+  - intact_one_account_signs_in_to_many_computers_over_ntlm
+  group-by:
+  - UserName
+  - WorkstationName
+  timespan: 5m
+  condition:
+    gte: 15
+    field: SChannelName
+falsepositives:
+- A program for inventory, backup or a search for weak points
+level: medium
+---
+title: Same Note Written to Many Folders (counted event)
+name: intact_same_note_written_to_many_folders
+id: d8c32986-fcbe-5706-b052-ba112e15be1b
+status: experimental
+description: 'Counted by: Same Note Written to Many Folders'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/ransomware_notes_bulk_creation.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: windows
+  category: file_event
+detection:
+  selection:
+    TargetFilename|re: (?i)\\[^\\]*(read.?_?me|recover|restor|decrypt|unlock|how.?to|help.?_?(me|you|file|instr|decrypt)|ransom|your.?files)[^\\]*\.(txt|html?|hta|rtf|bmp|png|url)$
+  usual:
+    Image|re: (?i)\\(msiexec|TiWorker|TrustedInstaller|git|node|7z|7zFM|7zG|WinRAR|tar|explorer|robocopy|code|devenv|MsMpEng|setup|npm|pip|python)\.exe$
+  condition: selection and not usual
+level: informational
+---
+title: Same Note Written to Many Folders
+id: 6b40a977-a0b7-565f-a887-9764876a6055
+status: experimental
+description: One program wrote a text or web page with the same kind of name (read me, restore, decrypt) to eight or more folders within five minutes. This is how ransomware leaves its demand.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/ransomware_notes_bulk_creation.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+correlation:
+  type: value_count
+  rules:
+  - intact_same_note_written_to_many_folders
+  group-by:
+  - Computer
+  - Image
+  timespan: 5m
+  condition:
+    gte: 8
+    field: TargetFilename
+falsepositives:
+- A program that is unpacked with its guides
+level: high
+---
+title: Program in a User Folder Deletes Very Many Files (counted event)
+name: intact_program_in_a_user_folder_deletes_very_many_files
+id: a96358d8-9e3e-54c8-8bcf-86966d1b99cb
+status: experimental
+description: 'Counted by: Program in a User Folder Deletes Very Many Files'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_high_file_deletion_frequency.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_data_destruction_recursive_exec_files_deletion.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: windows
+  category: file_delete
+detection:
+  selection:
+    Image|re: (?i)\\(Users\\[^\\]+\\(Desktop|Downloads|Documents|Pictures|Music|AppData)|Users\\Public|PerfLogs|ProgramData|Windows\\Temp|Temp)\\.*\.exe$
+  own:
+    TargetFilename|re: (?i)\\(AppData\\Local\\(Temp|Packages|Microsoft|Google|Mozilla)|Cache[^\\]*|INetCache|node_modules|\.git)\\
+  known:
+    Image|re: (?i)\\(AppData\\Local\\(Programs|Microsoft|Google|slack|Discord)|ProgramData\\Microsoft)\\
+  condition: selection and not own and not known
+level: informational
+---
+title: Program in a User Folder Deletes Very Many Files
+id: b7ea47d9-f13c-5ffc-b45c-ece53be70e84
+status: experimental
+description: A program that runs from a folder of a user deleted a hundred or more files within five minutes. Wipers and ransomware do this.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_high_file_deletion_frequency.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_data_destruction_recursive_exec_files_deletion.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_program_in_a_user_folder_deletes_very_many_files
+  group-by:
+  - Computer
+  - Image
+  timespan: 5m
+  condition:
+    gte: 100
+    field: TargetFilename
+falsepositives:
+- A program that removes itself or tidies up
+level: medium
+---
+title: Java Opens a Connection to a Directory Port on the Internet
+id: b584bb69-dae5-5f8f-b675-20b8e2556be7
+status: experimental
+description: A Java program connected to an LDAP or RMI port on an address of the internet. A server with the Log4j weakness gets the attacker's program this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/outbound_network_connection_from_java_using_default_ports.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1203
+logsource:
+  product: windows
+  category: network_connection
+detection:
+  selection:
+    Image|re: (?i)(\\|/)javaw?(\.exe)?$
+    Initiated: 'true'
+    DestinationPort:
+    - 389
+    - 1389
+    - 1099
+    - 1098
+    - 1388
+    - 3268
+    - 9999
+  inside:
+    DestinationIp|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - fc00::/7
+    - fe80::/10
+    - ::1/128
+  condition: selection and not inside
+falsepositives:
+- A Java program whose directory service is in the cloud
+level: high
+---
+title: One Program Connects to Many Computers Inside (counted event)
+name: intact_one_program_connects_to_many_computers_inside
+id: 0fe9430a-ab29-541d-b072-81ae9f91eb1c
+status: experimental
+description: 'Counted by: One Program Connects to Many Computers Inside'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_detect_network_scanner_behavior.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.lateral-movement
+- attack.t1046
+- attack.t1018
+logsource:
+  product: windows
+  category: network_connection
+detection:
+  selection:
+    Initiated: 'true'
+    DestinationIp|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+  usual:
+    Image|re: (?i)^System$|\\(svchost|lsass|chrome|msedge|firefox|MsSense|MsMpEng|ccmexec|spoolsv|Teams|ms-teams|SenseNdr|outlook|dns|dfsrs|ntfrs|w3wp|sqlservr|java|javaw)\.exe$
+  condition: selection and not usual
+level: informational
+---
+title: One Program Connects to Many Computers Inside
+id: 1aae0bb0-1468-5a8a-9b47-5d30b7c1c3d8
+status: experimental
+description: One program connected to twenty-five or more computers of the network on the same port within five minutes. Attackers look for open doors or spread this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_detect_network_scanner_behavior.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.lateral-movement
+- attack.t1046
+- attack.t1018
+correlation:
+  type: value_count
+  rules:
+  - intact_one_program_connects_to_many_computers_inside
+  group-by:
+  - Computer
+  - Image
+  - DestinationPort
+  timespan: 5m
+  condition:
+    gte: 25
+    field: DestinationIp
+falsepositives:
+- A program for inventory, backup or a search for weak points
+level: medium
+---
+title: Script Program Started Code in Another Program
+id: 369b38a4-61a4-5768-bae4-b90386187348
+status: experimental
+description: PowerShell or another program for scripts made a thread in a different program. Code of an attacker runs under the name of the other program then.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/powershell_remote_thread_to_known_windows_process.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.privilege-escalation
+- attack.t1055
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  selection:
+    SourceImage|re: (?i)\\(powershell|pwsh|powershell_ise|wscript|cscript|mshta|rundll32|regsvr32|python|msbuild|installutil)\.exe$
+  own:
+    TargetImage|re: (?i)\\(powershell|pwsh|conhost|csc|WerFault|python|msbuild)\.exe$
+  start:
+    StartModule|re: (?i)\\(kernel32|kernelbase|ntdll)\.dll$
+    StartFunction:
+    - CtrlRoutine
+    - DbgUiRemoteBreakin
+  condition: selection and not own and not start
+falsepositives:
+- A tool for developers
+level: medium
+---
+title: Program Started Code Inside the Sign-in Process of Windows
+id: 8ad260b5-aef1-54e4-9a81-788f394771f4
+status: experimental
+description: A program made a thread in lsass.exe, the process that holds the passwords of the signed-in people. Only the system does this in ordinary work.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/create_remote_thread_into_lsass.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1003.001
+- attack.t1055
+logsource:
+  product: windows
+  category: create_remote_thread
+detection:
+  selection:
+    TargetImage|endswith: \lsass.exe
+    SourceImage|re: '(?i)^[a-z]:'
+  system:
+    SourceImage|re: (?i)^([a-z]:\\Windows\\System32\\(csrss|wininit|lsass|services|svchost|wbem\\WmiPrvSE)\.exe|[a-z]:\\Program Files( \(x86\))?\\|[a-z]:\\ProgramData\\Microsoft\\|System$)
+  condition: selection and not system
+falsepositives:
+- A security product with an unusual folder
+level: high
+---
+title: Program Can End the Sign-in Process of Windows
+id: fd57f85c-fd85-563b-a83d-262202f3c039
+status: experimental
+description: 'A program from a folder of a user opened lsass.exe with the right to end it. Without lsass.exe Windows restarts at once: wipers finish their work this way.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_terminating_lsass_process.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+logsource:
+  product: windows
+  category: process_access
+detection:
+  selection:
+    TargetImage|endswith: \lsass.exe
+    GrantedAccess|re: (?i)^0x0*1$
+    SourceImage|re: (?i)\\(Users\\[^\\]+\\(Desktop|Downloads|Documents|Pictures|Music|AppData\\(Local\\Temp|Roaming))|Users\\Public|PerfLogs|Windows\\(Temp|Tasks)|Temp)\\
+  condition: selection
+falsepositives:
+- None is usual
+level: medium
+---
+title: Command Uses a False Windows Folder
+id: 0bb5aab2-db21-597e-a8fa-6ecaa9b4d082
+status: experimental
+description: A command names a folder that is spelled as the folder of Windows with a space behind it. Programs in there look like programs of Windows, and Windows starts them without a question.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_msc_eviltwin_directory_path_manipulation.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.defense-evasion
+- attack.t1548.002
+- attack.t1036.005
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)[a-z]:\\Windows\s+\\
+  image:
+    Image|re: (?i)[a-z]:\\Windows\s+\\
+  condition: selection or image
+falsepositives:
+- A typing mistake
+level: high
+---
+title: Window That Asks for Administrator Rights Started a Program
+id: 812959d6-a155-51cd-8113-d96af1a0fd1c
+status: experimental
+description: 'consent.exe, the window that asks for administrator rights, started a command shell or another program. It never starts one in ordinary work: a weakness of Windows is used.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_suspicious_child_process_of_consent_exe.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1068
+- attack.t1548.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    ParentImage|endswith: \consent.exe
+  usual:
+    Image|re: (?i)\\(WerFault|WerFaultSecure|conhost|dllhost|consent|SystemSettingsBroker)\.exe$
+  condition: selection and not usual
+falsepositives:
+- None is known
+level: high
+---
+title: ssh Started a Program for Scripts
+id: fe002ca4-e7d2-5bb3-b14d-e3c533578c29
+status: experimental
+description: ssh.exe started PowerShell or another program for scripts. A shortcut or a document can hide a command in the options of ssh this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_ssh_proxy_command.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1202
+- attack.t1218
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    ParentImage|endswith:
+    - \ssh.exe
+    - \scp.exe
+    - \sftp.exe
+    Image|endswith:
+    - \powershell.exe
+    - \pwsh.exe
+    - \mshta.exe
+    - \wscript.exe
+    - \cscript.exe
+    - \rundll32.exe
+    - \regsvr32.exe
+    - \cmd.exe
+    - \bitsadmin.exe
+  proxy:
+    CommandLine|re: (?i)(cloudflared|connect|ncat|nc|plink|aws|gcloud|tsh|az)(\.exe)?\b.*(access ssh|-W|ssm|proxy|%h|ssh)
+  condition: selection and not proxy
+falsepositives:
+- A connection over another server that is set up with a script
+level: medium
+---
+title: Saved Passwords of a Browser Read by a Program From a User Folder
+id: 9e9b829e-a1db-595f-b6fc-fac15f88d853
+status: experimental
+description: A program that runs from a folder of a user opened the file in which a browser keeps passwords or cookies.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_credentials_from_password_stores_chrome_login_data_access.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/non_firefox_process_access_firefox_profile_dir.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.003
+- attack.t1539
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4663
+    ObjectName|re: (?i)\\((Google\\Chrome|Microsoft\\Edge|BraveSoftware\\Brave-Browser|Chromium|Vivaldi|Opera Software)[^\\]*\\.*\\(Login Data[^\\]*|Cookies|Web Data)|(Google\\Chrome|Microsoft\\Edge|BraveSoftware\\Brave-Browser)\\User
+      Data\\Local State|Mozilla\\Firefox\\Profiles\\.*\\(logins\.json|key[34]\.db|cookies\.sqlite))$
+    ProcessName|re: (?i)\\(Users\\[^\\]+\\(Desktop|Downloads|Documents|Pictures|Music|AppData\\(Local\\Temp|Roaming))|Users\\Public|PerfLogs|Windows\\(Temp|Tasks)|Temp)\\
+  own:
+    ProcessName|re: (?i)\\(chrome|msedge|firefox|brave|opera|vivaldi|chromium|setup|MicrosoftEdgeUpdate|GoogleUpdate|updater)\.exe$
+  condition: selection and not own
+falsepositives:
+- A portable browser, or a program that takes over the settings of the old browser
+level: high
+---
+title: Saved Password of Outlook Read by a Program From a User Folder
+id: fe727b1a-1398-50d5-9744-772086a8bf98
+status: experimental
+description: A program that runs from a folder of a user read the registry key in which Outlook keeps the passwords of its mail accounts.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_unsecured_outlook_credentials_access_in_registry.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.002
+- attack.t1555
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4663
+    ObjectName|contains: \9375CFF0413111d3B88A00104B2A6676
+    ProcessName|re: (?i)\\(Users\\[^\\]+\\(Desktop|Downloads|Documents|Pictures|Music|AppData\\(Local\\Temp|Roaming))|Users\\Public|PerfLogs|Windows\\(Temp|Tasks)|Temp)\\
+  condition: selection
+falsepositives:
+- A program that moves mail accounts to a new computer
+level: medium
+---
+title: Disk Read or Written Directly by a Program From a User Folder
+id: 2bd10f13-2ebd-5dd9-b304-485473a8f1bf
+status: experimental
+description: A program that runs from a folder of a user opened the disk itself, not a file on it. Wipers destroy the start of the disk this way, and thieves copy locked files.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_raw_access_to_master_boot_record_drive.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_raw_access_to_disk_volume_partition.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1561.002
+- attack.t1006
+logsource:
+  product: windows
+  category: raw_access_thread
+detection:
+  selection:
+    Image|re: (?i)\\(Users\\[^\\]+\\(Desktop|Downloads|Documents|Pictures|Music|AppData\\(Local\\Temp|Roaming))|Users\\Public|PerfLogs|Windows\\(Temp|Tasks)|Temp)\\
+    Device|re: (?i)\\Device\\(Harddisk|HarddiskVolume)
+  condition: selection
+falsepositives:
+- A portable tool that shows or copies disks
+level: high
+---
+title: Password of a Local Administrator Asked From the Directory
+id: edfae3f3-d60f-547a-8b12-39703743ed57
+status: experimental
+description: A command asked the directory for the passwords of local administrators that Windows LAPS keeps there.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_laps_password_gathering_via_powershell_script.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+- attack.t1552.006
+logsource:
+  product: windows
+  category: ps_script
+detection:
+  selection:
+    ScriptBlockText|re: (?i)(Get-ADComputer|Get-ADObject|DirectorySearcher|Get-DomainComputer|Get-DomainObject|adsisearcher).*(ms-?Mcs-AdmPwd\b|msLAPS-(Encrypted)?Password\b)
+  module:
+    ScriptBlockText|re: (?i)(function\s+\S*Get-(AdmPwdPassword|LapsADPassword)|AttributeSecurityGUID|ms-?Mcs-AdmPwdExpirationTime['\"]?\s*$)
+  condition: selection and not module
+falsepositives:
+- An administrator who repairs a computer
+level: medium
+---
+title: Folder of Windows Defender Deleted by a Script
+id: b418fdf7-a1bf-5333-96a3-241d82e2f1c4
+status: experimental
+description: A script deleted the folder in which Windows Defender keeps its signatures and its memory of found malware.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/powershell_remove_windows_defender_directory.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: windows
+  category: ps_script
+detection:
+  selection:
+    ScriptBlockText|re: (?i)\b(rmdir|rd|rm|del|erase|ri|Remove-Item)\b[^;|\r\n]*(ProgramData|Program Files)[^;|\r\n]*\\Windows Defender\b
+  scans:
+    ScriptBlockText|re: (?i)\\Windows Defender\\(Scans|Support|Quarantine\\Temp)\\?[^\s]*
+  condition: selection and not scans
+falsepositives:
+- None is usual
+level: high
+---
+title: Browser Started Where Nobody Can See It
+id: 02e41776-a276-595c-93de-2b4ad7a756ba
+status: experimental
+description: A browser was started outside the screen or in a window of one point. Malware works with the open web sessions of the user this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_chromium_browser_launched_with_small_window_size.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.credential-access
+- attack.t1564.003
+- attack.t1185
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    Image|re: (?i)\\(chrome|msedge|brave|opera|vivaldi|firefox)\.exe$
+    CommandLine|re: (?i)--window-position=-?\d{4,},|--window-size=[01],[01]\b
+  type:
+    CommandLine|contains: --type=
+  condition: selection and not type
+falsepositives:
+- A test of a web site that runs by itself
+level: medium
+---
+title: Name of a Command Put Together From Parts of Variables
+id: b37d1979-c065-5177-9483-7c4148c1d022
+status: experimental
+description: 'A command takes single letters out of variables such as %TMP% and puts the name of a program together from them. Nobody writes this by hand: it hides what is started.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_command_obfuscation_with_environment_variable_substrings.yml
+author: Splunk Security Content (Apache-2.0) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1027.010
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)(%[a-z()0-9_]{3,30}:\s*~\s*-?\d+\s*,\s*-?\d+\s*%[^%\s]{0,4}){3,}
+  clock:
+    CommandLine|re: (?i)%(date|time):\s*~
+  condition: selection and not clock
+falsepositives:
+- None is known
+level: high

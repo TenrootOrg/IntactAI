@@ -12,13 +12,13 @@ pub const FIELDS: [(&str, &str); 18] = [
         alerttime activitydatetime published recordedat eventtimestamp metadataeventtimestamp messagetime \
         edgestarttimestamp eventgeneratedtime alarmdate receivetime received messagetime systemtime \
         timecreated utctime datetime date eventcreated receipttime rt devicereceipttime devicetimestamp start starttime \
-        firstseen logtime generatedtime occurred occured idtime timelocal timeiso8601 msg"),
+        firstseen firstpacketsecond logtime generatedtime occurred occured idtime timelocal timeiso8601 msg"),
     ("src_ip", "trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress srcendpointip \
         srcaddr sourceipaddress clientipaddress requestip principalip idorigh actionlocalip localaddressip4 \
         devicelocalip deviceinternalip senderip fromip useripaddress originip ipaddr accessdeviceip \
-        threattargetipv4address localipaddress ip srchost"),
+        threattargetipv4address localipaddress ip srchost initiatorip"),
     ("dst_ip", "destinationip destip dstip dst dest destinationaddress serverip sip dstendpointip remoteip \
-        remoteaddress remoteipaddress actionremoteip idresph dstaddr destinationipaddress targetip dsthost"),
+        remoteaddress remoteipaddress actionremoteip idresph dstaddr destinationipaddress targetip dsthost responderip"),
     ("hash", "sha256 sha256hashdata processsha256 actionfilesha256 filesha256 filehashsha256 processhashsha256 \
         sha256hash hashsha256 hash sha1 md5 filehash imphash"),
     ("severity", "severityname severity eventseverity alertseverity threatseverity crlevel risklevelduringsignin \
@@ -47,9 +47,9 @@ pub const FIELDS: [(&str, &str); 18] = [
     ("http_method", "csmethod httpmethod requestmethod httprequestmethod clientrequestmethod method"),
     ("http_status", "scstatus httpstatus statuscode httpresponsestatuscode responsecode edgeresponsestatus"),
     ("action", "action eventaction act disposition outcome eventoutcome result deviceaction securityaction wafaction \
-        activity decision verdict status"),
-    ("src_port", "sourceport srcport spt clientport srcendpointport idorigp"),
-    ("dst_port", "destinationport destport dstport dpt serverport dstendpointport idrespp port"),
+        acruleaction accesscontrolruleaction activity decision verdict status"),
+    ("src_port", "sourceport srcport spt clientport srcendpointport idorigp initiatorport"),
+    ("dst_port", "destinationport destport dstport dpt serverport dstendpointport idrespp responderport port"),
     ("message", "message msg fulllog raw description details eventmessage summary notes line"),
 ];
 

@@ -167,6 +167,11 @@ class WhichRulesRun(unittest.TestCase):
         self.assertIn(("windows", "process_creation", "sysmon"),
                       P({"EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Image": "a"}))
         self.assertIn(("windows", "process_creation", "security"), P({"EventID": 4688, "Channel": "Security"}))
+        # The names as Windows writes them (SigmaHQ's own table): a wrong one leaves the rules of that log silent
+        for log, service in (("Microsoft-Windows-AppLocker/MSI and Script", "applocker"), ("Microsoft-Windows-AppLocker/EXE and DLL", "applocker"), ("PowerShellCore/Operational", "powershell"),
+                             ("Microsoft-Windows-Windows Firewall With Advanced Security/Firewall", "firewall-as"), ("Microsoft-Windows-DNS Client Events/Operational", "dns-client"),
+                             ("Microsoft-Windows-Security-Mitigations/Kernel Mode", "security-mitigations"), ("Microsoft-Windows-NTLM/Operational", "ntlm")):
+            self.assertIn(("windows", None, service), P({"EventID": 9, "Channel": log}), log)
         self.assertIn(("okta", None, "okta"), P({"eventType": "x", "actor.alternateId": "a@b.c"}))
         self.assertIn((None, "proxy", None), P({"url": "http://x.com/a", "useragent": "curl"}))
         self.assertNotIn((None, "proxy", None), P({"cs-uri-stem": "/a", "sc-status": "200", "cs-method": "GET",
