@@ -221,6 +221,10 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
                 attrs["mitre"] = mitre
             by = sorted({x for h in ep for x in (h[2].get("detected_by") or [])})
             attrs["detected_by"] = by or ["stated severity"]       # which rule made this a detection
+            # One row, two rules: the finding has the name of one. correlate.say_who tells the other one.
+            also = _counts([str(x)[7:] for h in ep for x in (h[2].get("detected_by") or []) if str(x).startswith("sigma: ") and str(x)[7:] != rule], 5)
+            if also:
+                attrs["also_matched"] = also
             ents.append(Entity(id=eid, type="event", label=title, attrs=attrs, sources=[MODULE],
                                evidence=[EvidenceRef(MODULE, run_id, h[1]) for h in ep[:_LOCS]],
                                severity=sev, anomaly=_RW[sev], flags=["detection"],

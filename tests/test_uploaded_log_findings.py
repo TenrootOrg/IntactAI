@@ -32,7 +32,20 @@ class Text(unittest.TestCase):
                 got = native.map_external(native.Saved(p, lambda: out), "r", "web", "x")
                 if got is not None:
                     self.assertEqual([e.attrs["message"] for e in got[0] if e.type == "event"], a)
+                    self.assertEqual([e.attrs.get("also_matched") for e in got[0] if e.type == "event"], [e.attrs.get("also_matched") for e in M.map_external(out, run_id="r", data_type="web", label="x")[0] if e.type == "event"])
         return a
+
+    def test_a_second_rule_on_the_same_row_is_named(self):
+        """485 requests that took saved passwords out of a web server had a rule of their own, and no text of the
+        case named it: the finding had the name of the other rule on these rows."""
+        rows = [row(i, "203.0.113.9", "Script in Uploads", "sigma: Script in Uploads", message="GET /f.ashx") for i in range(3)]
+        for r in rows[:2]:
+            r["n"]["detected_by"].append("sigma: Saved Passwords Sent")
+        self.messages(rows)
+        g = correlate.assemble("c", [M.map_external({"External.web": rows}, run_id="r", data_type="web", label="x")], ["r"])
+        for _ in range(2):
+            correlate.say_who(g)
+        self.assertEqual([f.summary.count("Other rules that match these rows: Saved Passwords Sent x2.") for f in g.findings if "Script in Uploads" in f.title], [1])
 
     def test_each_attacker_is_named(self):
         got = self.messages([row(i, f"203.0.113.{i}", message=f"203.0.113.{i} was refused {i} times") for i in range(1, 9)])

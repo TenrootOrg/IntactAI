@@ -923,6 +923,15 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
                 return Err(e);
             }
             a.set("detected_by", Val::List(if by.is_empty() { vec!["stated severity".into()] } else { by }));
+            // One row, two rules: the finding has the name of one. correlate.say_who tells the other one.
+            let mut others: Vec<String> = Vec::new();
+            for v in ep.iter().filter_map(|h| h.fields.get(F::DetectedBy)) {
+                others.extend(items(&v)?.iter().filter_map(|x| x.to_text().strip_prefix("sigma: ").filter(|x| **x != *rule).map(str::to_owned)));
+            }
+            let also = counts(others.into_iter(), 5);
+            if !also.is_empty() {
+                a.set("also_matched", also.into());
+            }
             let ts = span.and_then(|s| time(s.0));
             let mut seen = FxHashSet::default();
             // Python takes them in the order of a set, another one in each process.

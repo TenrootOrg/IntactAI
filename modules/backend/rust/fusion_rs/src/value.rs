@@ -232,7 +232,7 @@ pub fn float_repr(f: f64) -> String {
 
 /// float(text) as Python reads it: outer space, one underscore between digits, inf / nan.
 pub fn parse_float(s: &str) -> Option<f64> {
-    let t = strip(s);
+    let t = strip_number(s);
     if t.is_empty() || t.starts_with('_') || t.ends_with('_') || t.contains("__") {
         return None;
     }
@@ -258,7 +258,7 @@ pub fn parse_float(s: &str) -> Option<f64> {
 
 /// int(text): None where Python raises. A number past 64 bits is None too: no caller has one.
 pub fn parse_int(s: &str) -> Option<i64> {
-    let t = strip(s);
+    let t = strip_number(s);
     let (neg, digits) = match t.strip_prefix('-') {
         Some(r) => (true, r),
         None => (false, t.strip_prefix('+').unwrap_or(t)),
@@ -296,6 +296,11 @@ pub fn is_space(c: char) -> bool {
 }
 pub fn strip(s: &str) -> &str {
     s.trim_matches(is_space)
+}
+
+/// What float() and int() take off the ends: str.strip() also takes U+001C to U+001F, they raise.
+fn strip_number(s: &str) -> &str {
+    s.trim_matches(|c| is_space(c) && !('\x1c'..='\x1f').contains(&c))
 }
 
 /// s[:n], counted in characters as Python counts.

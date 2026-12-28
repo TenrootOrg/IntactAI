@@ -3707,6 +3707,11 @@ def say_who(g) -> None:
         text = " ".join(m.rstrip(".") + "." for m in list(told)[:4])
         if text and text not in f.summary:
             f.summary = f"{f.summary} {text}"
+        also = dict.fromkeys(str((e.attrs or {}).get("also_matched") or "") for e in map(g.entities.get, f.entity_ids[:50]) if e and "external" in e.sources)
+        also.pop("", None)
+        text = f"Other rules that match these rows: {'; '.join(list(also)[:4])}."
+        if also and text not in f.summary:                 # the title has room for one rule: the other one was in no text of the case
+            f.summary = f"{f.summary} {text}"
 
 
 _RELATED_SUFFIX = re.compile(r"\s*\((\+\d+ related|recurring(, | daily| weekly)[^)]*|\d+ files?\b.*)\)$")
