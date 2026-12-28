@@ -82,6 +82,9 @@ jobs:
           python3 -m pip install --quiet pytest requests pyyaml
           python3 -m pytest --version
 
+      - name: Build the Case Analysis engine
+        run: CPUS=$(nproc) MEMORY=6g bash modules/backend/rust/fusion_rs/build.sh
+
       # --- PARITY WITH test.yml -------------------------------------------
       # Byte-for-byte the same gates the current `test` job runs. They are here
       # so this workflow is a SUPERSET of the one it is meant to replace: until

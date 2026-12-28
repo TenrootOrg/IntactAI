@@ -52,5 +52,9 @@ jobs:
           shellcheck --severity=error install.sh lib/*.sh lib/upgrade/*.sh \
                      scripts/prepare_package.sh scripts/*.sh
 
+      # Case Analysis runs on this library, and the image build makes it too: git holds only its source.
+      - name: Build the Case Analysis engine
+        run: CPUS=$(nproc) MEMORY=6g bash modules/backend/rust/fusion_rs/build.sh
+
       - name: Run the test suite
         run: bash tests/run_tests.sh
