@@ -116,7 +116,7 @@ fn defaults() -> Row {
         "slow_users": 40, "slow_sources": 10, "slow_window_s": 86400, "slow_tries": 3, "slow_severity": "medium"},
     "mfa-fatigue": {"denials": 5, "window_s": 900, "severity": "medium", "severity_with_success": "high"},
     "reset-then-new-place": {"window_s": 14400, "before": 2, "severity": "medium", "severity_new_country": "high"},
-    "port-scan": {"ports": 25, "window_s": 300, "severity": "medium"},
+    "port-scan": {"ports": 25, "pairs": 100, "window_s": 300, "severity": "medium"},
     "host-sweep": {"hosts": 25, "window_s": 300, "severity": "medium"},
     "beaconing": {"connections": 20, "min_span_s": 1800, "max_jitter": 0.2, "min_interval_s": 10, "max_interval_s": 1800, "severity": "medium"},
     "inbound-remote-admin": {"ports": [3389, 5900, 5985, 5986, 445, 135, 139, 23], "severity": "medium"},
@@ -1044,9 +1044,11 @@ fn inbound_remote_admin(flows: &Flows, p: &P) -> Res<Vec<Item>> {
 }
 
 fn port_scan(flows: &Flows, p: &P) -> Res<Vec<Item>> {
+    // A high port is the client's end of a connection: a busy server that answers is no scanner.
+    let service = |f: &Flow| crate::value::parse_float(&f.port.to_text()).is_none_or(|p| p < 32768.0);
     let mut groups = Groups::new();
     for f in flows {
-        if f.dst.truthy() && f.port.truthy() {
+        if f.dst.truthy() && f.port.truthy() && service(f) {
             K::of(f.port)?;
             groups.push((K::of(f.src)?, K::of(f.dst)?), (f.t, f));
         }
@@ -1056,6 +1058,28 @@ fn port_scan(flows: &Flows, p: &P) -> Res<Vec<Item>> {
         if let Some((n, win)) = densest(&mut items, p.num("window_s")?, p.num("ports")?, |f| K(f.port)) {
             out.push(row("port-scan", "Port scan", p.val("severity"), &flow_members(&items[win]), vec![("src_ip", src.0.clone()), ("dst_ip", dst.0.clone())],
                 format!("{} reached {n} different ports on {}", src.0.to_text(), dst.0.to_text())));
+        }
+    }
+    // A few ports on each of a few machines: each pair is under the limit, all of them in a minute are a scan of the network.
+    let mut wide = Groups::new();
+    for f in flows.iter().filter(|f| f.dst.truthy() && f.port.truthy() && !f.dst_public() && dotted_quad(&f.dst.to_text())) {
+        if service(f) {
+            wide.push(K::of(f.src)?, (f.t, f));
+        }
+    }
+    for (src, mut items) in wide.1 {
+        if out.iter().any(|o: &Item| get(&o.n, "src_ip").equals(src.0)) {
+            continue;
+        }
+        let Some((n, win)) = densest(&mut items, 60.0, p.num("pairs")?, |f| (K(f.dst), K(f.port))) else { continue };
+        let win = &items[win];
+        let many = |of: fn(&Flow) -> String| win.iter().map(|(_, f)| of(f)).collect::<BTreeSet<_>>().len();
+        let (hosts, ports) = (many(|f| f.dst.to_text().into_owned()), many(|f| f.port.to_text().into_owned()));
+        // Monitoring visits the same services again and again, a scan goes through them once or twice.
+        let again = items.len() / items.iter().map(|(_, f)| (f.dst.to_text(), f.port.to_text())).collect::<BTreeSet<_>>().len().max(1);
+        if hosts >= 8 && ports >= 8 && again < 4 {
+            out.push(row("port-scan", "Port scan of a network", p.val("severity"), &flow_members(win), vec![("src_ip", src.0.clone())],
+                format!("{} reached {ports} different ports on {hosts} computers within a minute ({n} pairs)", src.0.to_text())));
         }
     }
     Ok(out)

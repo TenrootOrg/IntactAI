@@ -31,6 +31,9 @@ SN = {"src.process.image.path": WORD, "endpoint.os": "windows", "src.process.use
 CB = {"device_name": "CORP\\ws01", "device_os": "WINDOWS", "process_path": WORD, "process_username": "CORP\\alice"}
 CX = {"event_timestamp": 1777690556000, "agent_hostname": "ws01", "agent_os_type": "AGENT_OS_WINDOWS", "actor_process_image_path": WORD}
 TR = {"eventTime": 1777690556000, "endpointHostName": "ws01", "osName": "Windows", "processFilePath": WORD, "processUser": "SYSTEM"}
+OC = {"time": 1777690556000, "device": {"hostname": "ws01", "os": {"name": "Windows"}, "uid_alt": "717d9a433619281da400f35621c2848eb61e2655"},
+      "metadata": {"product": {"name": "Visibility", "version": "1.10.0.2"}, "version": "1.9.0"},
+      "actor": {"process": {"name": "WINWORD.EXE", "cmd_line": "WINWORD.EXE a.docx", "file": {"path": WORD, "version": "16.0.1.2"}, "user": {"name": "alice", "domain": "CORP"}}}}
 E = {"@timestamp": "2026-05-02T02:55:56Z", "host": {"os": {"type": "windows"}}, "process": {"executable": WORD}}
 START = {"Image": PS, "CommandLine": CMD, "ParentImage": WORD}
 SET = {"TargetObject": "HKLM\\" + KEY + "\\Start", "Details": "DWORD (0x00000004)", "Image": WORD}
@@ -70,6 +73,10 @@ ACTS = [
      {**SET, "Details": ["4", "DWORD (0x00000004)"]}),
     ("dns_query", {**TR, "eventId": "4", "eventSubId": "301", "hostName": "evil.example"}, {"QueryName": "evil.example", "EventID": "22"}),
     ("registry_set", {**E, "event": {"category": ["registry"], "type": ["change"]}, "registry": {"path": "HKLM\\" + KEY + "\\Start", "data": {"strings": ["4"], "type": "REG_DWORD"}}}, SET),
+    ("process_creation", {**OC, "class_uid": 1007, "activity_id": 1, "process": {"name": "powershell.exe", "cmd_line": CMD, "integrity_id": 5, "file": {"path": PS, "internal_name": "PowerShell.EXE"},
+     "user": {"name": "SYSTEM", "domain": "NT AUTHORITY"}}}, {**START, "User": "NT AUTHORITY\\SYSTEM", "OriginalFileName": "PowerShell.EXE", "IntegrityLevel": "System", "ParentCommandLine": "WINWORD.EXE a.docx"}),
+    ("registry_set", {**OC, "class_uid": 201002, "type_uid": 20100202, "activity_id": 2, "reg_value": {"path": "HKLM\\" + KEY, "name": "Start", "type_id": 2, "reg_integer_data": 4}}, SET),
+    ("file_event", {**OC, "class_uid": 1001, "activity_id": 1, "file": {"path": SVC, "name": "a.exe"}}, {"TargetFilename": SVC, "Image": WORD}),
     ("process_creation", {"_time": "2026-05-02T02:55:56Z", "dest": "ws01", "process": CMD, "process_name": "powershell.exe", "process_path": PS, "parent_process_path": WORD}, START),
 ]
 MAC = [
@@ -145,6 +152,15 @@ class WhatTheDirectorySaw(unittest.TestCase):
         for pipe in ("\\Device\\Mup\\dc1.corp.example\\PIPE\\samr", "\\Device\\NamedPipe\\samr"):
             e, _ = self.ids("NamedPipeEvent", {"PipeName": pipe}, InitiatingProcessFolderPath=PS, DeviceName="ws01")
             self.assertEqual(e.get("PipeName"), "\\samr")
+
+
+class Ocsf(unittest.TestCase):
+    def test_the_row_shows_the_program_that_was_started(self):
+        ev = {**OC, "class_uid": 1007, "activity_id": 1, "process": {"name": "powershell.exe", "cmd_line": CMD, "file": {"path": PS}, "user": {"name": "SYSTEM"}}}
+        n = X._read_piece("c", "r", "\n".join([json.dumps(ev)] * 2), lambda *a, **k: None, use_model=False)[0][0]["n"]
+        self.assertEqual((CMD, "ws01"), (n["cmdline"], n["host"]))
+        # the version of a product is no address, the number of the machine no hash of a file
+        self.assertFalse(n.get("src_ip") or n.get("ips") or n.get("hash") or n.get("hashes"), n)
 
 
 class NotAnEdr(unittest.TestCase):

@@ -767,5 +767,32 @@ class Fusion(unittest.TestCase):
         self.assertIn("account:domain:corp\\jdoe", g.entities)
 
 
+class WebLogsWithoutTheirHeader(unittest.TestCase):
+    """A piece of a log file, or a search export: the line that names the columns is not in it."""
+
+    def test_each_product_is_named_and_read(self):
+        ask = "/autodiscover/autodiscover.json"
+        for form, line, want in (
+            ("iis-all-fields", f"2026-10-03 17:58:25 W3SVC1 mail01 10.0.1.15 POST {ask} a=1 443 - 203.0.113.9 HTTP/1.1 python-requests/2.25.0 c=1 - mail.example.com 200 0 0 996 1788 270 - x/y on",
+             ("203.0.113.9", ask, "POST", "200")),
+            ("iis-default-fields", f"2026-10-03 17:58:25 10.0.1.15 GET {ask} - 443 - 203.0.113.9 Mozilla/5.0+(Windows+NT+10.0) - 404 0 0 12", ("203.0.113.9", ask, "GET", "404")),
+            ("cloudfront-standard", "\t".join(["2026-10-03", "17:58:25", "FRA50-P5", "921", "203.0.113.9", "GET", "d1.cloudfront.net", ask, "200", "-", "curl/8.0", "-", "-", "Miss",
+             "id==", "www.example.com", "https", "232", "0.276", "-", "TLSv1.3", "AES", "Miss", "HTTP/1.1", "-", "-", "57232", "0.276", "Miss", "text/html", "527", "-", "-"]),
+             ("203.0.113.9", ask, "GET", "200")),
+            ("envoy-access", f'[2026-10-03T17:58:25.541Z] "POST {ask} HTTP/1.1" 200 - 6 63 7 - "203.0.113.9" "curl/8.0" "id-1" "10.0.0.1:8443" "127.0.0.1:8080"', ("203.0.113.9", ask, "POST", "200")),
+        ):
+            with self.subTest(form):
+                rows, summary = X._read_piece("c", "r", "\n".join([line] * 4), lambda *a, **k: None, use_model=False)
+                n = rows[0]["n"]
+                self.assertEqual((form, want), (summary["format"], tuple(n.get(k) for k in ("src_ip", "url", "http_method", "http_status"))))
+                self.assertEqual("2026-10-03T17:58:25", n["ts"])
+
+    def test_a_firewall_export_of_cisco(self):
+        line = '"2026-10-03 17:58:25","[1,2]","Ann Smith (ann@example.com)","AD Users","C2S FTD","6","","10.0.0.5","51498","10.0.1.9","22","","1","ALLOW","","","2026-10-03 17:58:25","","1","1","60","40"'
+        rows, summary = X._read_piece("c", "r", "\n".join([line] * 4), lambda *a, **k: None, use_model=False)
+        n = rows[0]["n"]
+        self.assertEqual(("secure-access-firewall-csv", "10.0.0.5", "10.0.1.9", "22"), (summary["format"], n["src_ip"], n["dst_ip"], n["dst_port"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -290,7 +290,7 @@ static FORMATS: LazyLock<Vec<Fmt>> = LazyLock::new(|| {
 });
 
 lazy_re!(AUDIT, r"audit\((\d{9,11}(?:\.\d+)?):");
-lazy_re!(AUSEARCH, r"audit\((\d\d/\d\d/\d{4} \d\d:\d\d:\d\d)");
+lazy_re!(AUSEARCH, r"audit\((\d\d/\d\d/)(\d{4}|\d\d)( \d\d:\d\d:\d\d)");
 lazy_re!(EPOCH, r"\d{9,20}(\.\d+)?");
 lazy_re!(PS_DATE, r"/Date\((\d{9,14})");
 lazy_re!(ZONE_NAME, r"(?<!\s)\s*\b(GMT|UTC|Z)\s*$");
@@ -342,7 +342,7 @@ pub fn ts_text(v: &str) -> Option<String> {
     if let Some(t) = quick(s) {
         return Some(t);
     }
-    let named;
+    let (named, dated);
     if let Some(t) = s.strip_suffix("(UTC)") {      // a decoy machine: 2024-06-19 11:02:03 (UTC)
         named = format!("{t}UTC");
         s = &named;
@@ -358,7 +358,9 @@ pub fn ts_text(v: &str) -> Option<String> {
             s = c.get(1).unwrap();
         }
         if let Some(c) = AUSEARCH.search(s) {
-            s = c.get(1).unwrap();
+            let year = c.get(2)?;                      // ausearch -i writes it as the language of the machine does: 11/02/26
+            dated = format!("{}{}{year}{}", c.get(1)?, if year.len() == 2 { "20" } else { "" }, c.get(3)?);
+            s = &dated;
         }
     }
     if s.starts_with("/Date(") {                       // ConvertTo-Json of PowerShell 5: /Date(1588373756000)/

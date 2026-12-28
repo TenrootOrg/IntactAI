@@ -899,6 +899,52 @@ fn flow(ev: &Event) -> Option<View> {
         DestinationIp: own!(ev, "da"), DestinationPort: own!(ev, "dp"), DestinationHostname: own!(ev, "dh"), SourceIp: own!(ev, "sa"), Initiated: "true")
 }
 
+/// OCSF, the open form of many products (Cisco Secure Client's Endpoint Visibility Module, Amazon Security Lake, ...): the class of
+/// the event is a number, the program that acts is `actor.process`, and what it acts on has an object of its own.
+fn ocsf(ev: &Event) -> Option<View> {
+    let class = text(own!(ev, "class_uid"));
+    if class.is_empty() {
+        return None;
+    }
+    let act = match text(own!(ev, "activity_id")) {
+        a if !a.is_empty() => a.into_owned(),
+        _ => text(own!(ev, "type_uid")).strip_prefix(&*class).map(|a| a.trim_start_matches('0').to_owned())?,
+    };
+    let actor = first(path(own!(ev, "actor.process.file.path", "actor.process.path")), || named(ev, own!(ev, "actor.process.name", "actor.process.file.name")));
+    let by = who(ev, own!(ev, "actor.process.user.domain", "actor.user.domain"), own!(ev, "actor.process.user.name", "actor.user.name"));
+    let object = || first(path(own!(ev, "process.file.path", "process.path")), || named(ev, own!(ev, "process.name", "process.file.name")));
+    let (value, key) = (own!(ev, "reg_value.name"), own!(ev, "reg_value.path", "reg_key.path"));
+    match (&*class, &*act) {
+        ("1007", "1") => {
+            let image = object()?;
+            view!(ev, "process_creation", image.to_text(), Image: Some(image.clone()), CommandLine: own!(ev, "process.cmd_line"), OriginalFileName: own!(ev, "process.file.internal_name"),
+                User: first(who(ev, own!(ev, "process.user.domain"), own!(ev, "process.user.name")), || by), CurrentDirectory: own!(ev, "process.working_directory"),
+                ParentImage: first(path(own!(ev, "process.parent_process.file.path")), || actor), ParentCommandLine: own!(ev, "process.parent_process.cmd_line", "actor.process.cmd_line"),
+                IntegrityLevel: match &*text(own!(ev, "process.integrity_id")) { "2" => Some("Low"), "3" => Some("Medium"), "4" => Some("High"), "5" => Some("System"), _ => None }.map(Val::from))
+        }
+        ("1007", "3") => view!(ev, "process_access", or_win_v(&actor), SourceImage: actor.clone(), TargetImage: object()),
+        ("1007", "4") => view!(ev, "create_remote_thread", or_win_v(&actor), SourceImage: actor.clone(), TargetImage: object()),
+        ("1001", "1" | "3" | "4" | "5") => {
+            let old = path(own!(ev, "file.path"))?;
+            let new = if act == "5" { path(own!(ev, "file_result.path")) } else { None };
+            let v = view!(ev, if act == "4" { "file_delete" } else { "file_event" }, old.to_text(), TargetFilename: first(new.clone(), || Some(old.clone())), Image: actor, User: by);
+            renamed(v, new.and(Some(old.clone())))
+        }
+        ("1005", "1") => view!(ev, "image_load", os_text(&actor), ImageLoaded: path(own!(ev, "module.file.path")), Image: actor.clone(), User: by),
+        ("201001", "1" | "3" | "4") | ("201002", "2" | "3" | "4") => {
+            let kind = match &*text(own!(ev, "reg_value.type_id")) { "2" => "DWORD", "8" | "9" => "QWORD", "1" => "BINARY", _ => "SZ" };
+            view!(ev, match (&*class, &*act) { (_, "4") => "registry_delete", ("201001", "1") => "registry_add", _ => "registry_set" }, WIN,
+                TargetObject: reg_key(&text(key), value), Image: actor, User: by,
+                Details: reg_data(own!(ev, "reg_value.reg_string_data", "reg_value.reg_integer_data", "reg_value.data", "reg_value.reg_string_list_data"), Some(&kind.into())))
+        }
+        ("4001", "1") if actor.is_some() => view!(ev, "network_connection", os_text(&actor), DestinationIp: own!(ev, "dst_endpoint.ip"), DestinationPort: own!(ev, "dst_endpoint.port"),
+            DestinationHostname: own!(ev, "dst_endpoint.hostname", "dst_endpoint.domain"), SourceIp: own!(ev, "src_endpoint.ip"), Image: actor.clone(), CommandLine: own!(ev, "actor.process.cmd_line"),
+            User: by, Initiated: is(&*text(own!(ev, "connection_info.direction_id")) != "1")),
+        ("4003", _) if actor.is_some() => view!(ev, "dns_query", os_text(&actor), QueryName: own!(ev, "query.hostname"), Image: actor.clone(), User: by),
+        _ => None,
+    }
+}
+
 /// A path of WithSecure (F-Secure) Elements EDR: Windows' folders by a name in lower case
 fn rdr_path(p: Option<&Val>) -> Option<Val> {
     const FOLDERS: [(&str, &str); 7] = [("%systemroot%", "C:\\Windows"), ("%program files%", "C:\\Program Files"), ("%program files (x86)%", "C:\\Program Files (x86)"),
@@ -987,20 +1033,24 @@ pub fn name_rows(rows: &mut [Row]) {
         rows.par_iter_mut().with_min_len(64).for_each(|r| rdr_row(r).into_iter().for_each(|(k, v)| r.set_default(k, v)));
         return;
     }
-    if !rows.iter().take(50).any(|r| r.iter().any(|(k, _)| &**k == "fv" || starts(k, &["process_exec.", "process_connect."]))) {
+    let ocsf_rows = rows.iter().take(50).any(|r| r.has("class_uid") && r.iter().any(|(k, _)| k.starts_with("actor.process.")));
+    if !ocsf_rows && !rows.iter().take(50).any(|r| r.iter().any(|(k, _)| &**k == "fv" || starts(k, &["process_exec.", "process_connect."]))) {
         return;
     }
     rows.par_iter_mut().with_min_len(64).for_each(|r| {
+        if ocsf_rows {                                     // "1.10.0.2" of a product is no address, the machine's number no hash of a file
+            r.0.retain(|(k, _)| !(k.ends_with(".version") || &**k == "device.uid_alt" || &**k == "device.agent_list"));
+        }
         let mut more: Vec<(&str, Val)> = Vec::new();
         {
             let ev = Event::new(r);
-            let Some(v) = (if r.has("node_name") { tetragon(&ev) } else { flow(&ev) }) else { return };
+            let Some(v) = (if ocsf_rows { ocsf(&ev) } else if r.has("node_name") { tetragon(&ev) } else { flow(&ev) }) else { return };
             for (ours, theirs) in [("ProcessName", "Image"), ("CommandLine", "CommandLine"), ("UserName", "User")] {
                 if let Some((_, x)) = v.fields.iter().find(|(f, _)| &*f.raw == theirs).filter(|(_, x)| x.truthy()) {
                     more.push((ours, x.clone()));
                 }
             }
-            if let Some(host) = ["node_name", "liuida"].iter().find_map(|k| r.get(k).filter(|v| v.truthy())) {
+            if let Some(host) = ["node_name", "liuida", "device.hostname"].iter().find_map(|k| r.get(k).filter(|v| v.truthy())) {
                 more.push(("ComputerName", host.clone()));
             }
         }
@@ -1088,7 +1138,7 @@ fn plain(ev: &Event) -> Option<View> {
 
 /// The row's Sigma view if it is an EDR export's event
 pub fn view(ev: &Event) -> Option<View> {
-    let own: [fn(&Event) -> Option<View>; 10] = [defender, crowdstrike, carbon_black, sentinelone, cortex, trend, elastic, tetragon, flow, rdr];
+    let own: [fn(&Event) -> Option<View>; 11] = [defender, crowdstrike, carbon_black, sentinelone, cortex, trend, elastic, tetragon, flow, rdr, ocsf];
     let mut v = own.iter().find_map(|f| f(ev)).or_else(|| seen(ev).filter(|_| !not_a_process(ev))).or_else(|| plain(ev))?;
     if let Some(n) = sysmon_number(v.category) {
         // (Trend's eventId is its own.)

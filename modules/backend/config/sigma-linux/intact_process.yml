@@ -2944,3 +2944,56 @@ detection:
 falsepositives:
 - None is known
 level: high
+---
+title: Rules of the Audit Log Removed (counted event)
+name: intact_rules_of_the_audit_log_removed
+id: 294a186b-8b36-5d09-82a0-50094ac2c4bd
+status: experimental
+description: 'Counted by: Rules of the Audit Log Removed'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_auditd_auditd_daemon_abort.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.012
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    type: CONFIG_CHANGE
+    op:
+    - remove_rule
+    - '"remove_rule"'
+  system:
+    auid:
+    - '4294967295'
+    - unset
+    - '-1'
+  condition: selection and not system
+level: informational
+---
+title: Rules of the Audit Log Removed
+id: bff8ff17-6886-5a2f-8da3-de4dfc0b87bc
+status: experimental
+description: 5 or more rules of the Linux audit log were removed within a minute, by a signed-in person. What the rules watched is not recorded from then on.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_auditd_auditd_daemon_abort.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.012
+correlation:
+  type: event_count
+  rules:
+  - intact_rules_of_the_audit_log_removed
+  group-by:
+  - type
+  timespan: 1m
+  condition:
+    gte: 5
+falsepositives:
+- An administrator who loads new rules
+level: medium

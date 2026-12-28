@@ -635,5 +635,40 @@ class ResetThenNewPlace(unittest.TestCase):
         self.assertEqual([], self.told(country="Germany", more=office))          # another office of the company
 
 
+class GridScan(unittest.TestCase):
+    """A few ports on each of a few machines: no pair is over the limit of the port scan or of the host sweep."""
+
+    @staticmethod
+    def told(hosts, ports, step=0.1, src="10.0.0.5"):
+        pairs = [(h, p) for h in range(hosts) for p in range(ports)]
+        rows = [{"timestamp": iso(BASE + i * step), "src_ip": src, "src_port": 50000 + i, "dst_ip": f"10.0.1.{h + 1}", "dst_port": 20 + p, "protocol": "tcp", "action": "allow"} for i, (h, p) in enumerate(pairs)]
+        return [f for f in found(jl(rows)) if "Port scan of a network" in f[0]]
+
+    def test_the_scan(self):
+        self.assertEqual(["medium"], [s for _, s in self.told(15, 10)])
+
+    def test_daily_work(self):
+        self.assertEqual([], self.told(15, 3))             # a program that watches three services
+        self.assertEqual([], self.told(15, 10, step=5))    # an inventory that takes its time
+
+    def test_the_answers_of_a_busy_server_and_monitoring(self):
+        def row(src, sport, dst, port, t):
+            return {"timestamp": iso(t), "src_ip": src, "src_port": sport, "dst_ip": dst, "dst_port": port, "protocol": "tcp", "action": "allow"}
+        answers = [row("10.0.0.5", 443, f"10.0.1.{i % 40 + 1}", 49152 + i * 7 % 9000, BASE + i * .2) for i in range(400)]
+        watch = [row("10.0.0.9", 50000 + i, f"10.0.1.{i % 30 + 1}", (22, 80, 443, 161, 3389, 5985, 9100, 1433, 25)[i // 30], BASE + m * 60 + i * .2)
+                 for m in range(5) for i in range(270)]
+        one = [row("10.0.0.5", 443, "10.0.1.7", 49152 + i * 7, BASE + i * .2) for i in range(80)]
+        for rows in (answers, watch, one):
+            self.assertEqual([], [f for f in found(jl(rows)) if "Port scan" in f[0]])
+
+
+class AusearchTime(unittest.TestCase):
+    def test_a_year_with_two_digits(self):
+        line = "type=CONFIG_CHANGE msg=audit(11/02/{} 10:26:19.940:2082051) : auid=root ses=1066 op=remove_rule key=pam list=exit res=yes"
+        for year in ("26", "2026"):
+            rows = X._read_piece("c", "a.log", "\n".join([line.format(year)] * 3), lambda *a, **k: None, use_model=False)[0]
+            self.assertEqual("2026-11-02T10:26:19", str(rows[0]["n"]["ts"]))
+
+
 if __name__ == "__main__":
     unittest.main()

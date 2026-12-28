@@ -3291,3 +3291,88 @@ detection:
 falsepositives:
 - None is known
 level: high
+---
+title: Defender Library Loaded by a Program of a User
+id: 7baa67f9-f864-5f2d-b505-9be7d119a5ac
+status: experimental
+description: A program from the folder of a user loaded the library with which other programs talk to Microsoft Defender. Attackers use it to make Defender run a file for them with all rights.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_defender_mpclient_dll_loaded_by_non_defender_process.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.privilege-escalation
+- attack.t1068
+logsource:
+  product: windows
+  category: image_load
+detection:
+  selection:
+    ImageLoaded|endswith: \mpclient.dll
+    Image|re: (?i)^[a-z]:\\(users|perflogs|temp|windows\\(temp|tasks)|programdata)\\
+  own:
+    Image|contains:
+    - \Microsoft\Windows Defender
+    - \Windows Defender\
+    - \MpSigStub.exe
+    - \MpCmdRun.exe
+    - \MsMpEng.exe
+  condition: selection and not own
+falsepositives:
+- A program that asks Defender to examine each download
+level: medium
+---
+title: Error Report Made by a Program That Is Not Windows
+id: 8adbfaab-624a-55e7-b18a-5b217776235c
+status: experimental
+description: Only the error service of Windows writes files in the waiting folder of error reports. Another program does this to make that service, which has all rights, start something for it.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_error_report_created_in_reportqueue_manually.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1068
+logsource:
+  product: windows
+  category: file_event
+detection:
+  selection:
+    TargetFilename|contains: \ReportQueue\
+    TargetFilename|endswith: .wer
+    Image|re: '(?i)^[a-z]:'
+  own:
+    Image|endswith:
+    - \svchost.exe
+    - \werfault.exe
+    - \werfaultsecure.exe
+    - \wermgr.exe
+    - \wersvc.exe
+    - \msiexec.exe
+  condition: selection and not own
+falsepositives:
+- A program for backups that puts the folder back
+level: medium
+---
+title: File Name That Is Read Backwards
+id: 0da09850-66f0-53ac-93e6-5a3cd9208a37
+status: experimental
+description: The name of the file holds a hidden character that turns the reading direction. "invoice" and then "fdp.exe" backwards looks like a PDF, but it is a program.
+references:
+- https://attack.mitre.org/techniques/T1036/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1036.002
+logsource:
+  product: windows
+  category: file_event
+detection:
+  selection:
+    TargetFilename|contains: ‮
+  condition: selection
+falsepositives:
+- A file of an old program for Hebrew or Arabic text
+level: medium
