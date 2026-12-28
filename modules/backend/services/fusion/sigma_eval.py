@@ -1021,7 +1021,8 @@ _SYSMON = {1: "process_creation", 2: "file_change", 3: "network_connection", 4: 
            10: "process_access", 11: "file_event", 12: "registry_add", 13: "registry_set",
            14: "registry_rename", 15: "create_stream_hash", 17: "pipe_created", 18: "pipe_created",
            19: "wmi_event", 20: "wmi_event", 21: "wmi_event", 22: "dns_query", 23: "file_delete",
-           24: "clipboard_capture", 25: "process_tampering", 26: "file_delete_detected",
+           24: "clipboard_capture", 25: "process_tampering",
+           26: "file_delete",   # deleted, and no copy kept: the rules for 23 are about the same act
            27: "file_block_executable", 28: "file_block_shredding", 29: "file_executable_detected",
            16: "sysmon_status", 255: "sysmon_error"}
 _REGISTRY = {"registry_add", "registry_set", "registry_rename", "registry_delete"}

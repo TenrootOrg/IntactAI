@@ -29,7 +29,7 @@ with open(os.path.join(_HERE, "fixtures", "rule_examples.jsonl"), encoding="utf-
     EXAMPLES = [json.loads(line) for line in _h]
 FILES = sorted({e["file"] for e in EXAMPLES})
 # Files with older rules, whose examples are in the tests of their products.
-PARTLY = {"sigma-gcp/intact_workspace_audit.yml", "sigma-linux/intact_process.yml", "sigma-linux/intact_windows.yml", "sigma-saas/intact_m365_audit.yml"}
+PARTLY = {"sigma-gcp/intact_workspace_audit.yml", "sigma-linux/intact_process.yml", "sigma-linux/intact_web.yml", "sigma-linux/intact_windows.yml", "sigma-saas/intact_m365_audit.yml"}
 
 
 def rows_of(e) -> list:

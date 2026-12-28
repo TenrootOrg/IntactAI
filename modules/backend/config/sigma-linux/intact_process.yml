@@ -1648,3 +1648,221 @@ detection:
 falsepositives:
 - A program of a developer with an option -p
 level: high
+---
+title: Accounts and Groups of the Domain Searched From Linux
+id: efb2c56b-9b12-58bd-abd4-c9e94ceaef8e
+status: experimental
+description: 'A command on a Linux machine searched the Windows domain: its groups, computers, trusts or accounts with rights. An attacker does this to plan the way to an administrator.'
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/builtin/ldap/win_ldap_recon.yml
+- https://attack.mitre.org/techniques/T1087/002/
+author: Adeem Mawani, SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1069.002
+- attack.t1087.002
+- attack.t1482
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  filter:
+    CommandLine|re: (?i)\(\s*(objectClass|objectCategory)\s*=\s*(trustedDomain|computer|server|group|groupPolicyContainer|organizationalUnit|nTDSDSA|domain|pKICertificateTemplate|msDS-\w+)\s*\)|\bsAMAccountType\s*=\s*\d{9}|\b(userAccountControl|groupType|memberOf):1\.2\.840\.113556|\badminCount\s*=\s*1\b|\bprimaryGroupID\s*=\s*5\d\d\b|\bservicePrincipalName\s*=\s*\*|\(\s*(cn|name|sAMAccountName)\s*=\s*(Domain|Enterprise|Schema) Admins\s*\)
+  own:
+    Image|endswith:
+    - /grep
+    - /sssd_be
+    - /adcli
+  condition: filter and not own
+falsepositives:
+- A script that copies the accounts of the domain to another system
+level: medium
+---
+title: Local Administrator Password in the Domain Asked For From Linux
+id: c397869e-5ae2-54bb-92c4-15c56f0418d7
+status: experimental
+description: A command on a Linux machine asked the domain for the stored password of a local administrator (LAPS) or of a service account. With it, a person signs in to that computer as administrator.
+references:
+- https://learn.microsoft.com/en-us/windows-server/identity/laps/laps-technical-reference
+- https://attack.mitre.org/techniques/T1555/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  field:
+    CommandLine|re: (?i)\b(ms-Mcs-AdmPwd|ms-?LAPS-(Encrypted)?(DSRM)?Password(History)?|msDS-ManagedPassword)([^\w-]|$)
+  own:
+    Image|endswith: /grep
+  condition: field and not own
+falsepositives:
+- A tool of the administrators that reads these passwords from Linux
+level: high
+---
+title: Certificate Requested in the Name of Another Account
+id: 984777cc-e769-5dd4-8ea9-e958b383b8c7
+status: experimental
+description: 'A command asked the certificate server for a certificate that carries the name of another account. Its owner can sign in as that account, without the password. A new password does not stop it: the certificate must be revoked.'
+references:
+- https://posts.specterops.io/certified-pre-owned-d95910965cd2
+- https://github.com/ly4k/Certipy
+- https://attack.mitre.org/techniques/T1649/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.privilege-escalation
+- attack.t1649
+logsource:
+  category: process_creation
+detection:
+  tool:
+    CommandLine|re: (?i)\b(certify|certipy(-ad)?)(\.exe|\.py)?\b.*\b(request|req)\b
+  form:
+    CommandLine|re: (?i)\s(--?ca|/ca:)\S*\s.*\s(--?template|/template:)
+  name:
+    CommandLine|re: (?i)\s(--?(upn|altname|sid|on-behalf-of)[\s=]|/(altname|upn|sid|onbehalfof):)\s*\S+
+  condition: (tool or form) and name
+falsepositives:
+- A security test with permission
+level: critical
+---
+title: Tables of a Database Listed With Many Different Commands (counted event)
+name: intact_tables_of_a_database_listed_with_many
+id: 0fa242e3-f713-5b54-823f-72b6e42ffdcb
+status: experimental
+description: 'Counted by: Tables of a Database Listed With Many Different Commands'
+references:
+- https://attack.mitre.org/detectionstrategies/DET0242
+- https://attack.mitre.org/techniques/T1213/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1213.006
+logsource:
+  category: process_creation
+detection:
+  tool:
+    Image|re: (?i)(^|[\\/])(psql|mysql|mariadb|sqlcmd|osql|sqlplus|mongosh?|clickhouse-client)(\.exe)?$
+  list:
+    CommandLine|re: (?i)\binformation_schema\s*\.\s*(tables|columns|schemata)\b|\bpg_(tables|class|namespace|database)\b|\bsys\s*\.\s*(tables|databases|columns)\b|\ball_(tables|tab_columns)\b|\bshow\s+(full\s+)?(tables|databases|columns)\b|\\d[tn]?\+?['\"\s]
+  condition: tool and list
+falsepositives:
+- An administrator who looks for a fault in the database
+level: low
+---
+title: Tables of a Database Listed With Many Different Commands
+id: e584dd7a-cf71-5933-b0c8-303ee176913f
+status: experimental
+description: Somebody typed several different commands that list the tables and columns of a database. A program or a backup knows them and asks the same each time; a person who searches for data does this.
+references:
+- https://attack.mitre.org/detectionstrategies/DET0242
+- https://attack.mitre.org/techniques/T1213/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1213.006
+correlation:
+  type: value_count
+  rules:
+  - intact_tables_of_a_database_listed_with_many
+  group-by:
+  - Computer
+  timespan: 15m
+  condition:
+    gte: 6
+    field: CommandLine
+falsepositives:
+- An administrator who looks for a fault in the database
+level: medium
+---
+title: Password Column of an Application Read by Command
+id: e5061036-4b68-5f99-97a7-3aeb82b5cb31
+status: experimental
+description: A command read the passwords or the password hashes of an application's users out of its database.
+references:
+- https://attack.mitre.org/techniques/T1213/006/
+- https://attack.mitre.org/techniques/T1555/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+- attack.t1213.006
+logsource:
+  category: process_creation
+detection:
+  tool:
+    CommandLine|re: (?i)\b(psql|mysql|mariadb|sqlcmd|osql|sqlplus|mongosh?|clickhouse-client)\b
+  read:
+    CommandLine|re: (?i)\bselect\b[^;]*\b(\w+_)?(pass(word)?(_?(hash|digest))?|passwd|pwd(_?hash)?|encrypted_password|user_pass|totp_secret|mfa_secret)\b[^;]*\bfrom\b
+  other:
+    CommandLine|re: (?i)\bfrom\s+(information_schema|pg_catalog)\b
+  condition: tool and read and not other
+falsepositives:
+- An administrator who moves the users to a new system
+level: medium
+---
+title: Private Files of Users Put in the Folder of a Web Site
+id: e90dc3d2-4341-579b-9ffa-a1ab109c5373
+status: experimental
+description: Saved passwords, keys or the registry of a user were written into the folder of a web site. An attacker collects stolen files there and downloads them with a browser.
+references:
+- https://attack.mitre.org/techniques/T1074/002/
+- https://attack.mitre.org/detectionstrategies/DET0071
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1074.002
+- attack.t1048
+logsource:
+  category: file_event
+detection:
+  place:
+    TargetFilename|re: (?i)([\\/](inetpub|wwwroot|htdocs|webapps)[\\/]|^/var/www/|^/usr/share/nginx/|^/srv/(www|http)/)
+  what:
+    TargetFilename|re: (?i)(NTUSER\.DAT|UsrClass\.dat|Login[ _+]?Data\b|Local[ _+]State\b|User[ _+]?Data[\\/_].{0,40}Cookies\b|Microsoft[\\/_]+(Credentials|Protect|Vault)[\\/_]|ntds\.dit|[\w.$@-]*\.(kirbi|ccache|kdbx)\b|lsass[^\\/]*\.(dmp|zip)|\bid_(rsa|ed25519|ecdsa)\b|OneDrive[\\/_]+settings[\\/_])
+  own:
+    TargetFilename|re: (?i)[\\/](inetpub[\\/](history|logs|temp)|node_modules|\.git)[\\/]
+  condition: place and what and not own
+falsepositives:
+- A backup of a user profile that somebody put in this folder
+level: high
+---
+title: Private Files of Users Deleted From the Folder of a Web Site
+id: df06a02d-773f-5fec-baf1-97a627c7a694
+status: experimental
+description: Saved passwords, keys or the registry of a user lay in the folder of a web site and were deleted. An attacker collects stolen files there, downloads them, and then removes them.
+references:
+- https://attack.mitre.org/techniques/T1074/002/
+- https://attack.mitre.org/detectionstrategies/DET0071
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.004
+- attack.t1074.002
+logsource:
+  category: file_delete
+detection:
+  place:
+    TargetFilename|re: (?i)([\\/](inetpub|wwwroot|htdocs|webapps)[\\/]|^/var/www/|^/usr/share/nginx/|^/srv/(www|http)/)
+  what:
+    TargetFilename|re: (?i)(NTUSER\.DAT|UsrClass\.dat|Login[ _+]?Data\b|Local[ _+]State\b|User[ _+]?Data[\\/_].{0,40}Cookies\b|Microsoft[\\/_]+(Credentials|Protect|Vault)[\\/_]|ntds\.dit|[\w.$@-]*\.(kirbi|ccache|kdbx)\b|lsass[^\\/]*\.(dmp|zip)|\bid_(rsa|ed25519|ecdsa)\b|OneDrive[\\/_]+settings[\\/_])
+  own:
+    TargetFilename|re: (?i)[\\/](inetpub[\\/](history|logs|temp)|node_modules|\.git)[\\/]
+  condition: place and what and not own
+falsepositives:
+- A backup of a user profile that somebody put in this folder
+level: high

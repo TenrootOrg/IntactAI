@@ -618,3 +618,29 @@ detection:
 falsepositives:
 - The own users of the application
 level: medium
+---
+title: Private Files of Users Sent Through the Web Server
+id: 773f937e-25cb-5844-812d-20bfeb8588d7
+status: experimental
+description: 'The web server answered a request that names saved passwords, keys or the registry of a user. These files do not belong on a web site: somebody puts them there or takes them out.'
+references:
+- https://attack.mitre.org/techniques/T1074/002/
+- https://attack.mitre.org/techniques/T1048/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1074.002
+- attack.t1048
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: (?i)[/_=\\](NTUSER\.DAT|UsrClass\.dat|Login[ _+]?Data\b|Local[ _+]State\b|User[ _+]?Data[\\/_].{0,40}Cookies\b|Microsoft[\\/_]+(Credentials|Protect|Vault)[\\/_]|ntds\.dit|[\w.$@-]*\.(kirbi|ccache|kdbx)\b|lsass[^\\/]*\.(dmp|zip)|\bid_(rsa|ed25519|ecdsa)\b|OneDrive[\\/_]+settings[\\/_])
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A file of the application with the same name
+level: high
