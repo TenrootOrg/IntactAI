@@ -1877,3 +1877,129 @@ detection:
 falsepositives:
 - A copy for a test or a move
 level: medium
+---
+title: Google Cloud Security Perimeter Deleted
+id: 17467baf-eb09-5f73-b714-b9a10cf6bc55
+status: experimental
+description: The border was deleted that keeps data of the company's projects inside (VPC Service Controls).
+references:
+- https://attack.mitre.org/techniques/T1562/007/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.exfiltration
+- attack.t1562.007
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: AccessContextManager\.(DeleteServicePerimeter|DeleteAccessPolicy)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Google Cloud Protective Setting Changed
+id: 58104f9f-e90a-55a1-ae47-c0f7c44c8492
+status: experimental
+description: A person changed a rule of the organisation, the border around the data, the place of the logs or an alarm, or switched a service off.
+references:
+- https://attack.mitre.org/techniques/T1562/008/
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+- attack.t1562.001
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: (OrgPolicy\.(Update|Create)Policy|SetOrgPolicy|UpdateServicePerimeter|UpdateAccessLevel|ConfigServiceV2\.Update(Bucket|Sink)|AlertPolicyService\.(Delete|Update)AlertPolicy|ServiceUsage\.DisableService)$
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: Google Cloud Secret Read by a Person
+id: 26dad49d-e208-5c8f-befe-a6aac6e9e353
+status: experimental
+description: A person, not a program, read a stored secret.
+references:
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: SecretManagerService\.AccessSecretVersion$
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- A developer needs the secret
+level: low
+---
+title: Google Cloud Own Role Made or Changed
+id: 81382fed-b1a3-5e14-9cc5-9693d0265f87
+status: experimental
+description: A person made a role with a free choice of rights, or changed one.
+references:
+- https://attack.mitre.org/techniques/T1098/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: iam\.admin\.v1\.(Create|Update|Undelete)Role$
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: Google Cloud Console of a Machine Read or Route Made
+id: d334da55-edb2-5214-830f-9ee738af3a46
+status: experimental
+description: A person read the text console of a machine, which can show passwords, or made a route for the network traffic.
+references:
+- https://attack.mitre.org/techniques/T1580/
+- https://attack.mitre.org/techniques/T1557/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.credential-access
+- attack.t1580
+- attack.t1557
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: compute\.(instances\.getSerialPortOutput|routes\.insert)$
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- An administrator repairs a machine
+level: low

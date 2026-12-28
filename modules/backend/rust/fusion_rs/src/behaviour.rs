@@ -138,6 +138,7 @@ fn defaults() -> Row {
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
     "suspicious-burst": {"distinct": 3, "window_s": 3600, "severity": "medium"},
     "mail-look-alike": {"known_mails": 20, "times_more": 5, "severity": "medium"},
+    "new-network": {"days": 3, "travel_share": 0.5, "others": 2, "severity": "medium"},
     "ad-acl-change": {"severity": "medium"},
     "kerberos-ticket-burst": {"services": 10, "window_s": 600, "severity": "medium"},
     "kerberos-user-enum": {"names": 10, "window_s": 600, "severity": "medium"},
@@ -247,7 +248,11 @@ struct Auth {
     ok: bool,
     mfa: bool,
     row: usize,
+    /// It failed, but the password was right: Entra asks for the second factor, or a policy says no, only after that.
+    right: bool,
 }
+
+const ENTRA_RIGHT: &[&str] = &["50055", "50074", "50076", "50079", "50158", "53000", "53001", "53003", "500121"];
 
 fn windows_event(raw: &Row) -> bool {
     !get(raw, "EventID").blank() && ["Channel", "Provider", "SourceName", "ProviderName"].iter().any(|k| get(raw, k).truthy())
@@ -622,8 +627,16 @@ fn opened<'a>(auth: &'a [Auth], srcs: &BTreeSet<Cow<str>>, from: f64, end: f64) 
     if users.len() > 3 { vec![] } else { users.into_iter().collect() }
 }
 
-fn then_in(users: &[&str]) -> String {
-    if users.is_empty() { String::new() } else { format!(". {} signed in from there", users.join(", ")) }
+/// ... and whose password the guesser knows now. People are stopped like that each day: the address must have tried
+/// other accounts too.
+fn then_in(users: &[&str], tries: &[(f64, &Auth)]) -> String {
+    let mut text = if users.is_empty() { String::new() } else { format!(". {} signed in from there", users.join(", ")) };
+    let right: BTreeSet<&str> = tries.iter().map(|w| w.1).filter(|a| a.right && !users.contains(&&*a.user) && tries.iter().any(|o| o.1.user != a.user && o.1.src.equals(&a.src)))
+        .map(|a| &*a.user).collect();
+    if (1..=10).contains(&right.len()) {
+        text += &format!(". The password was right for {}: only the second factor or a policy stopped the sign-in", right.into_iter().collect::<Vec<_>>().join(", "));
+    }
+    text
 }
 
 fn password_spray(auth: &[Auth], p: &P) -> Res<Vec<Item>> {
@@ -645,7 +658,7 @@ fn password_spray(auth: &[Auth], p: &P) -> Res<Vec<Item>> {
             let got = opened(auth, &BTreeSet::from([src.0.to_text()]), win[0].0, win[win.len() - 1].0);
             out.push(row("password-spray", if got.is_empty() { "Password spray" } else { "Password spray then success" }, p.val("severity"), &members(win),
                 vec![("src_ip", src.0.clone()), ("users", list(got.iter().copied().chain(users).collect::<Vec<_>>(), 50))],
-                format!("{} failed against {n} different accounts{}", src.0.to_text(), then_in(&got))));
+                format!("{} failed against {n} different accounts{}", src.0.to_text(), then_in(&got, win))));
             if fast {
                 out.last_mut().expect("just pushed").raw.set("fast", Val::Bool(true));
             }
@@ -679,7 +692,7 @@ fn distributed_spray(auth: &[Auth], p: &P, spray: &[Val]) -> Res<Vec<Item>> {
         let users: BTreeSet<&str> = win.iter().map(|w| &*w.1.user).collect();
         let srcs: BTreeSet<Cow<str>> = win.iter().filter(|w| w.1.src.truthy()).map(|w| w.1.src.to_text()).collect();
         if users.len() as f64 >= p.num("users")? && srcs.len() as f64 >= p.num("sources")? {
-            let why = format!("{} accounts failed without a later success, from {} addresses", users.len(), srcs.len());
+            let why = format!("{} accounts failed without a later success, from {} addresses{}", users.len(), srcs.len(), then_in(&[], win));
             out.push(row("distributed-spray", "Distributed password spray", p.val("severity"), &members(win), vec![("users", list(users, 50)),
                 ("ips", list(srcs.iter().filter(|s| shared_address(s) != Some(Shared::Cdn)), 50))], why));
         }
@@ -710,7 +723,7 @@ fn distributed_spray(auth: &[Auth], p: &P, spray: &[Val]) -> Res<Vec<Item>> {
             out.push(row("distributed-spray", if got.is_empty() { "Slow password spray" } else { "Slow password spray then success" },
                 p.val(if got.is_empty() { "slow_severity" } else { "severity" }), &members(win),
                 vec![("users", list(got.iter().copied().chain(users).collect::<Vec<_>>(), 50)), ("ips", list(srcs.iter().filter(|s| shared_address(s) != Some(Shared::Cdn)), 50))],
-                format!("{n} accounts failed once or a few times each within a day, from {} new addresses{}", srcs.len(), then_in(&got))));
+                format!("{n} accounts failed once or a few times each within a day, from {} new addresses{}", srcs.len(), then_in(&got, win))));
         }
     }
     Ok(out)
@@ -1461,6 +1474,89 @@ fn suspicious_burst(rows: &Rows, p: &P) -> Res<Vec<Item>> {
     Ok(out)
 }
 
+/// The network of a public address: its /24, or the /64 of an IPv6 address.
+fn network(ip: &Val) -> Option<String> {
+    let ip = ip.as_str()?;
+    if no_peer(&ip.into()) || shared_address(ip) == Some(Shared::Cdn) {
+        return None;
+    }
+    match ip.parse::<IpAddr>().ok()? {
+        IpAddr::V4(a) if a.is_private() || a.is_loopback() || a.is_link_local() || a.is_unspecified() || (a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64) => None,
+        IpAddr::V4(a) => Some(format!("{}.{}.{}.0/24", a.octets()[0], a.octets()[1], a.octets()[2])),
+        IpAddr::V6(a) if a.is_loopback() || a.is_unspecified() || matches!(a.segments()[0] & 0xffc0, 0xfe80 | 0xfc00 | 0xfd00) || a.segments()[0] >> 9 == 0x7e => None,
+        IpAddr::V6(a) => Some(format!("{:x}:{:x}:{:x}:{:x}::/64", a.segments()[0], a.segments()[1], a.segments()[2], a.segments()[3])),
+    }
+}
+
+/// Exchange: a program took a copy of a whole folder. The telephone app of each user does that too, through REST.
+fn mailbox_copied(raw: &Row) -> bool {
+    get(raw, "Operation").as_str() == Some("MailItemsAccessed") && {
+        let how = format!("{}{}{}", text_or(get(raw, "OperationProperties")), text_or(get(raw, "Parameters")), text_or(get(raw, "ClientInfoString")));
+        how.contains("Sync") && !how.contains("REST") && !how.contains("ActiveSync")
+    }
+}
+
+/// A sensitive act of an account from a network that is new for it: a stolen account does ordinary things from another place.
+/// One of our rules must name the act, else each journey is a finding. Not told: an account with a short history, an account
+/// that changes its network often (more than an office, a home and one for each second day), and a network that other
+/// accounts used before (an office, a VPN).
+fn new_network(rows: &Rows, p: &P) -> Res<Vec<Item>> {
+    const DAY: f64 = 86400.0;
+    let (days, travel, others) = (p.num("days")?, p.num("travel_share")?, p.num("others")? as usize);
+    let mut accounts = Groups::new();
+    let mut users: FxHashMap<String, FxHashMap<String, f64>> = FxHashMap::default();     // network -> account -> its first time there
+    for (i, (r, t)) in rows.iter().enumerate() {
+        let (Some(t), Some(user)) = (t, get(&r.n, "user").as_str()) else { continue };
+        let user = lower(strip(user)).to_string();
+        if user.is_empty() || user.ends_with('$') {
+            continue;
+        }
+        let Some(net) = network(get(&r.n, "src_ip")) else { continue };
+        let first = users.entry(net.clone()).or_default().entry(user.clone()).or_insert(*t);
+        *first = first.min(*t);
+        accounts.push(user, (*t, (net, i)));
+    }
+    let mut out = Vec::new();
+    for (user, mut acts) in accounts.1 {
+        by_time(&mut acts);
+        let mut firsts: FxHashMap<&str, f64> = FxHashMap::default();
+        for (t, (net, _)) in &acts {
+            firsts.entry(net).or_insert(*t);
+        }
+        let mut found: Groups<&str, usize> = Groups::new();
+        let mut new: FxHashMap<&str, bool> = FxHashMap::default();
+        for (at, (t, (net, i))) in acts.iter().enumerate() {
+            let n = &rows[*i].0.n;
+            // "medium" and more has a finding of its own
+            let named = get(n, "severity").as_str() == Some("low") && matches!(get(n, "detected_by"), Val::List(l) if l.iter().any(|d| d.to_text().starts_with("sigma:")));
+            if !(named || mailbox_copied(&rows[*i].0.raw)) || t - firsts[&**net] > DAY {
+                continue;
+            }
+            let is_new = *new.entry(net).or_insert_with(|| {
+                let start = firsts[&**net];
+                let known = acts.iter().filter(|x| x.0 < start).map(|x| (x.0 / DAY) as i64).collect::<BTreeSet<_>>().len() as f64;
+                let moves = firsts.values().filter(|f| **f < start).count() as f64;
+                known >= days && moves <= 2.0 + travel * known && users[net].iter().filter(|(u, f)| **u != user && **f < start).count() < others
+            });
+            if is_new {
+                found.push(net, at);
+            }
+        }
+        for (net, hits) in found.1 {
+            let members: Vec<Member> = hits.iter().map(|at| (get(&rows[acts[*at].1.1].0.n, "ts"), acts[*at].1.1)).collect();
+            let what: BTreeSet<String> = members.iter().map(|m| &rows[m.1].0).map(|r| if mailbox_copied(&r.raw) { "copied mail folders".into() } else { text_or(or(get(&r.n, "title"), get(&r.n, "rule"))).into_owned() })
+                .filter(|x| !x.is_empty()).collect();
+            let n = &rows[members[0].1].0.n;
+            let known = acts.iter().filter(|x| x.0 < firsts[net]).map(|x| (x.0 / DAY) as i64).collect::<BTreeSet<_>>().len();
+            out.push(row("new-network", "Sensitive act from a network that is new for the account", p.val("severity"), &members,
+                vec![("user", get(n, "user").clone()), ("src_ip", get(n, "src_ip").clone())],
+                format!("{} worked from other networks on {known} earlier days, then from {net}: {}", get(n, "user").to_text(),
+                    what.iter().take(8).map(String::as_str).collect::<Vec<_>>().join("; "))));
+        }
+    }
+    Ok(out)
+}
+
 /// `run`: every rule over the normalized rows -> (detection rows to append, [(message, level)]).
 /// `fields` is `rule_fields`: the fields inside a value.
 pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> Res<Row> + Sync)) -> (Vec<Item>, Vec<(String, &'static str)>) {
@@ -1483,7 +1579,8 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
     let is_auth = ABOUT_AUTH.is_match(about);
     let auth: Vec<Auth> = timed.par_iter().enumerate().filter_map(|(i, (r, t))| {
         let (user, src, ok, mfa) = auth_event(r, is_auth)?;
-        Some(Auth { ts: get(&r.n, "ts").clone(), t: *t, user, src, ok, mfa, row: i })
+        let right = !ok && r.raw.iter().any(|(k, v)| column(k).1 && ENTRA_RIGHT.contains(&strip(&v.to_text())));
+        Some(Auth { ts: get(&r.n, "ts").clone(), t: *t, user, src, ok, mfa, row: i, right })
     }).collect();
     // Behind a CDN the address is not the visitor's: the account counts, not the address. (The spray over many
     // addresses reads them as they are: the edges of a CDN are many too.)
@@ -1503,7 +1600,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
     let alone: Vec<Val> = found.iter().filter(|f| !f.raw.has("fast")).map(|f| get(&f.n, "src_ip").clone()).collect();
     const RULES: &[&str] = &["brute-force", "distributed-spray", "mfa-fatigue", "port-scan", "host-sweep", "beaconing", "outbound-flood", "inbound-remote-admin",
         "c2-retry", "cloud-launch-storm", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
-        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike"];
+        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike", "new-network"];
     let flood = || outbound_flood(&flows, &settings["outbound-flood"]);
     let got: Vec<Option<Res<Vec<Item>>>> = RULES.par_iter().map(|name| {
         let p = &settings[*name];
@@ -1526,6 +1623,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
             "dns-ptr-sweep" => dns_ptr_sweep(&timed, p),
             "mail-look-alike" => mail_look_alike(&timed, p),
             "suspicious-burst" => suspicious_burst(&timed, p),
+            "new-network" => new_network(&timed, p),
             "ad-acl-change" => ad_acl_change(&timed, p),
             "ad-account-abuse" => ad_account_abuse(&timed, p),
             "m365-persistence" => m365_persistence(&timed, fields),

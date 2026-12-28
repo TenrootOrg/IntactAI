@@ -1075,3 +1075,296 @@ detection:
 falsepositives:
 - An administrator who adds an address for alarms by command
 level: medium
+---
+title: AWS Domain Name Given to Another Account
+id: 0108c08a-8f0b-582c-ad15-27f51fbe2709
+status: experimental
+description: A domain name of the company goes to another AWS account, or the lock against this was opened. Its new owner controls the web sites and the mail of the name.
+references:
+- https://attack.mitre.org/techniques/T1583/001/
+- https://attack.mitre.org/techniques/T1531/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.resource-development
+- attack.t1583.001
+- attack.t1531
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - TransferDomainToAnotherAwsAccount
+    - DisableDomainTransferLock
+    - RetrieveDomainAuthCode
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- The company moves its names
+level: medium
+---
+title: AWS Rights in a Kubernetes Cluster Given
+id: 2a7b263c-b2ba-51a9-905e-cebd60522de9
+status: experimental
+description: An AWS account or role got rights inside a Kubernetes cluster.
+references:
+- https://attack.mitre.org/techniques/T1098/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.006
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - AssociateAccessPolicy
+    intact.person: 'true'
+    eventSource: eks.amazonaws.com
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- An administrator sets up a cluster
+level: medium
+---
+title: AWS Command Document Shared With Another Account
+id: 6a6c9afa-b2e5-5214-81c8-e6f883ca1522
+status: experimental
+description: A document with commands for machines can now be read by another account or by everyone. It often holds passwords and names of machines.
+references:
+- https://attack.mitre.org/techniques/T1537/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1537
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: ModifyDocumentPermission
+    requestParameters.accountIdsToAdd|re: (?i)\ball\b|\d{12}
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A company with several AWS accounts
+level: medium
+---
+title: AWS Machine Accepts the Old Metadata Service
+id: 55917982-8e39-50d0-b29e-bd954b02856e
+status: experimental
+description: A machine gives the keys of its role again to each program that can make it open a web address.
+references:
+- https://attack.mitre.org/techniques/T1552/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.005
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - ModifyInstanceMetadataOptions
+    intact.person: 'true'
+    requestParameters.httpTokens: optional
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- An old program needs it
+level: low
+---
+title: AWS Rights of the Central Sign-in Changed
+id: e286f934-44ce-52f0-8a1f-d884497bc013
+status: experimental
+description: A person changed what an account of the central sign-in (IAM Identity Center) may do, or gave an account to somebody.
+references:
+- https://attack.mitre.org/techniques/T1098/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - CreatePermissionSet
+    - AttachManagedPolicyToPermissionSet
+    - PutInlinePolicyToPermissionSet
+    - AttachCustomerManagedPolicyReferenceToPermissionSet
+    - CreateAccountAssignment
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: AWS Password of an Application User Set by an Administrator
+id: cced8607-a339-5261-b454-75c91f33ae19
+status: experimental
+description: A person set the password of a user of an application (Cognito), or put the user into a group.
+references:
+- https://attack.mitre.org/techniques/T1098/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - AdminSetUserPassword
+    - AdminAddUserToGroup
+    - AdminUpdateUserAttributes
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- The help desk of the application
+level: low
+---
+title: AWS Notebook or Screen of a Machine Opened
+id: 327d6c79-5e15-5ff6-9a54-893dfcaaf4f3
+status: experimental
+description: A person made a link that opens a notebook with the rights of its role, or took a picture of the screen of a machine.
+references:
+- https://attack.mitre.org/techniques/T1021/007/
+- https://attack.mitre.org/techniques/T1580/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.discovery
+- attack.t1021.007
+- attack.t1580
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - CreatePresignedNotebookInstanceUrl
+    - CreatePresignedDomainUrl
+    - GetConsoleScreenshot
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- Daily work of a data scientist
+level: low
+---
+title: AWS Build Project or Stack for Many Accounts Changed
+id: cd01c6c6-7fca-524c-bf6a-e427b6640691
+status: experimental
+description: A person changed what a build does, or a stack that goes to several accounts.
+references:
+- https://attack.mitre.org/techniques/T1072/
+- https://attack.mitre.org/techniques/T1648/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1072
+- attack.t1648
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - UpdateProject
+    - CreateStackSet
+    - UpdateStackSet
+    - CreateStackInstances
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- Daily work of a developer
+level: low
+---
+title: AWS Alarm Deleted or Muted
+id: 13ffa727-127f-5161-b5e6-ec32a9da259e
+status: experimental
+description: A person deleted or muted alarms, or changed a filter that hides warnings of GuardDuty.
+references:
+- https://attack.mitre.org/techniques/T1562/008/
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+- attack.t1562.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - DeleteAlarms
+    - DisableAlarmActions
+    - UpdateFilter
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: AWS Network Joined to Another Network
+id: 84efcd2d-3a58-5c5a-8d3c-35bf84c85698
+status: experimental
+description: A person joined a private network to another one, which can belong to another account.
+references:
+- https://attack.mitre.org/techniques/T1133/
+- https://attack.mitre.org/techniques/T1599/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.persistence
+- attack.t1133
+- attack.t1599
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - CreateVpcPeeringConnection
+    - AcceptVpcPeeringConnection
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low

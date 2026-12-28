@@ -95,6 +95,15 @@ class SignIns(unittest.TestCase):
         evs = [okta(BASE + i * 30, f"user{i}@corp.com", ATK, "FAILURE") for i in range(15)]
         self.assertIn(("Password spray", "high"), found(jl(evs)))
 
+    def test_a_spray_that_found_a_right_password(self):
+        def e(i, code, ip=ATK):
+            return {"createdDateTime": iso(BASE + i * 30), "userPrincipalName": f"user{i}@corp.com", "ipAddress": ip, "appDisplayName": "Exchange", "status": {"errorCode": code}}
+        said = [r["n"]["message"] for r in behaviour_rows(jl([e(i, 50074 if i == 7 else 50126) for i in range(15)]))]
+        self.assertEqual(1, len(said))
+        self.assertIn("The password was right for user7@corp.com", said[0])
+        self.assertEqual([], found(jl([e(i, 50074, f"203.0.113.{i}") for i in range(9)])), "people without their telephone")
+        self.assertNotIn("right for", behaviour_rows(jl([e(i, 50126) for i in range(15)]))[0]["n"]["message"])
+
     def test_distributed_spray(self):
         evs = [okta(BASE + i * 50, f"user{i}@corp.com", f"203.0.113.{i}", "FAILURE") for i in range(25)]
         self.assertIn(("Distributed password spray", "high"), found(jl(evs)))
@@ -471,6 +480,54 @@ class LookAlikeMail(unittest.TestCase):
     def test_clean(self):
         # the supplier's own other country, its mail server, another machine's number, another company
         self.assertEqual(self.hits("post@harbour-steel-supply.co.uk", "post@mail.harbour-steel-supply.com", "news@web2services.net", "post@harbour-steel-group.com"), [])
+
+
+class NewNetwork(unittest.TestCase):
+    """A stolen account does ordinary things from another place: only its own history shows it."""
+    DAY = 86400
+
+    @staticmethod
+    def act(t, user, ip, rule=None):
+        n = {"ts": iso(BASE + t), "user": user, "src_ip": ip}
+        return {"n": {**n, "severity": "low", "rule": rule, "title": rule, "detected_by": [f"sigma: {rule}"]} if rule else n, "raw": {}}
+
+    def hits(self, *rows, **p):
+        return [(r["n"]["user"], r["n"]["src_ip"]) for r in B.run(list(rows), p or None) if "behaviour: new-network" in r["n"]["detected_by"]]
+
+    def week(self, user="ann", ip="203.0.113.7", days=5):
+        return [self.act(d * self.DAY, user, ip) for d in range(days)]
+
+    def test_attack(self):
+        steal = self.act(5 * self.DAY, "Ann", "198.51.100.9", "Access Key Created")
+        self.assertEqual([("Ann", "198.51.100.9")], self.hits(*self.week(), steal))
+        self.assertEqual(1, len(self.hits(*self.week(), steal, self.act(5 * self.DAY + 60, "ann", "198.51.100.77", "Secret Read"))), "one finding for one network")
+
+    def test_a_mailbox_copied_from_another_place(self):
+        def mail(ip, client):
+            r = self.act(3 * self.DAY, "ann", ip)
+            r["raw"] = {"Operation": "MailItemsAccessed", "Parameters": [{"Name": "MailAccessType", "Value": "Sync"}, {"Name": "ClientInfoString", "Value": client}]}
+            return r
+        used = self.week(days=3) + self.week(ip="192.0.2.8", days=3)
+        self.assertEqual([("ann", "198.51.100.9")], self.hits(*used, mail("198.51.100.9", "Client=IMAP4")))
+        self.assertEqual([], self.hits(*used, mail("198.51.100.9", "Client=REST;Client=RESTSystem")), "the telephone")
+        self.assertEqual([], self.hits(*used, mail("192.0.2.8", "Client=IMAP4")), "at home")
+
+    def test_ordinary(self):
+        key = self.act(5 * self.DAY, "ann", "198.51.100.9", "Access Key Created")
+        for why, rows in {
+            "her own network": self.week() + [self.act(5 * self.DAY, "ann", "203.0.113.99", "Access Key Created")],
+            "no rule names the act": self.week() + [self.act(5 * self.DAY, "ann", "198.51.100.9")],
+            "a history of two days": self.week(days=2) + [key],
+            "an inside address": self.week() + [self.act(5 * self.DAY, "ann", "10.0.0.9", "Access Key Created")],
+            "the network of the office": self.week() + self.week("bob", "198.51.100.3") + self.week("eve", "198.51.100.4") + [key],
+            "another network each day": [self.act(d * self.DAY, "ann", f"203.0.{d}.7") for d in range(5)] + [key],
+            "a network in use for days": self.week() + [self.act(3 * self.DAY, "ann", "198.51.100.9"), key],
+        }.items():
+            self.assertEqual([], self.hits(*rows), why)
+        sure = self.act(5 * self.DAY, "ann", "198.51.100.9", "Access Key Created")
+        sure["n"]["severity"] = "medium"
+        self.assertEqual([], self.hits(*self.week(), sure), "it has a finding of its own")
+        self.assertEqual([], self.hits(*self.week(), key, **{"new-network": {"enabled": False}}))
 
 
 if __name__ == "__main__":

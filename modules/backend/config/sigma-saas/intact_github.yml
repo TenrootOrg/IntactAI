@@ -604,3 +604,141 @@ detection:
 falsepositives:
 - A key of a test
 level: medium
+---
+title: GitHub Key, Token or App That Opens Repositories Added
+id: c3162c45-9823-5f6e-9f68-1f24afe41959
+status: experimental
+description: A new key, token or app can now read repositories. A person adds one for daily work, and an attacker adds one to come back.
+references:
+- https://attack.mitre.org/techniques/T1098/001/
+- https://attack.mitre.org/techniques/T1098/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.001
+- attack.t1098.004
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - deploy_key.create
+    - public_key.create
+    - personal_access_token.access_granted
+    - personal_access_token.create
+    - org_credential_authorization.grant
+    - oauth_application.create
+    - org.oauth_app_access_approved
+    - integration_installation.create
+  condition: selection
+falsepositives:
+- Daily work of a developer
+level: low
+---
+title: GitHub Person From Outside Got Into a Repository
+id: f16792f8-42dc-5d6e-9502-d6c9d31405ab
+status: experimental
+description: A person who is not a member of the organisation can now read or change a repository.
+references:
+- https://attack.mitre.org/techniques/T1098/
+- https://attack.mitre.org/techniques/T1199/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1098
+- attack.t1199
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - org.add_outside_collaborator
+    - repo.add_member
+  condition: selection
+falsepositives:
+- A supplier works on the project
+level: low
+---
+title: GitHub Approval Before a Deployment Removed
+id: 62db5c10-f194-5f35-bb3a-00c22ca99a83
+status: experimental
+description: A deployment no longer waits for a person who agrees. A changed workflow then reaches the production systems at once.
+references:
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - environment.remove_protection_rule
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: GitHub Secret or Workflow of a Repository Changed
+id: a8a9eff4-1e33-5094-a222-f50d9ff3c4d9
+status: experimental
+description: A secret for workflows was written, a workflow was stopped, or an own computer was added that runs workflows.
+references:
+- https://attack.mitre.org/techniques/T1552/001/
+- https://attack.mitre.org/techniques/T1195/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1552.001
+- attack.t1195.002
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - repo.create_actions_secret
+    - repo.update_actions_secret
+    - environment.create_actions_secret
+    - environment.update_actions_secret
+    - org.update_actions_secret
+    - workflows.disable_workflow
+  condition: selection
+falsepositives:
+- Daily work of a developer
+level: low
+---
+title: GitHub Repository Downloaded as a File
+id: db3b79d6-0f1f-54f9-99cf-d5624921db12
+status: experimental
+description: A person downloaded all files of a repository in one file.
+references:
+- https://attack.mitre.org/techniques/T1213/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.003
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - repo.download_zip
+  condition: selection
+falsepositives:
+- A person takes a copy for the work
+level: low

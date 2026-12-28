@@ -708,3 +708,120 @@ correlation:
 falsepositives:
 - A user who taps the wrong button
 level: medium
+---
+title: Okta Protection for Everyone Switched Off or Changed
+id: a2439154-4f6d-558d-b5fd-3cf057d109e9
+status: experimental
+description: A way to sign in, a check for strange behaviour or the list of dangerous addresses was changed for all people.
+references:
+- https://attack.mitre.org/techniques/T1556/006/
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.006
+- attack.t1562.001
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - security.authenticator.lifecycle.deactivate
+    - security.behavior.settings.delete
+    - security.threat.configuration.update
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Okta Rule or Trusted Network Changed
+id: 6b1446fa-ef83-56e8-8e3b-d8ba6620795e
+status: experimental
+description: A rule for the sign-in was switched off, or a trusted network changed.
+references:
+- https://attack.mitre.org/techniques/T1556/009/
+- https://attack.mitre.org/techniques/T1562/007/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.009
+- attack.t1562.007
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - policy.rule.deactivate
+    - policy.lifecycle.deactivate
+    - zone.update
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: Okta Application, Hook or Role Added
+id: 1748eefa-e60f-5dce-aa4b-f442fe5d7171
+status: experimental
+description: A person added an application, a role, or an address that Okta calls. The secret of a hook was shown.
+references:
+- https://attack.mitre.org/techniques/T1098/001/
+- https://attack.mitre.org/techniques/T1098/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+- attack.t1098.003
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - app.oauth2.client.lifecycle.create
+    - app.oauth2.client.lifecycle.secret.create
+    - application.lifecycle.create
+    - inline_hook.created
+    - event_hook.created
+    - iam.role.create
+    - system.hook.key.reveal
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: Okta Password or Lock of a User Reset
+id: 77d0b9f3-c8bd-5f3b-924b-84ac4f865feb
+status: experimental
+description: A person reset the password of an account or opened a locked account.
+references:
+- https://attack.mitre.org/techniques/T1098/
+- https://attack.mitre.org/techniques/T1531/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098
+- attack.t1531
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.account.reset_password
+    - user.account.unlock
+    - user.lifecycle.reactivate
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The help desk
+level: low

@@ -510,6 +510,7 @@ behaviour:
   web-much-taken:   {bytes: 50000000, window_s: 3600, severity: medium}   # only an address that attacked the site
   dns-ptr-sweep:    {lookups: 100, window_s: 600, severity: medium}
   mail-look-alike:  {known_mails: 20, times_more: 5, severity: medium}   # a sender's domain that reads like a well known one
+  new-network:      {days: 3, travel_share: 0.5, others: 2, severity: medium}   # an act that a rule names, from a network the account never used on `days` earlier days
   dns-tunnel:       {subdomains: 100, window_s: 3600, long_label: 40, long_queries: 20, severity: medium}
 
 # layouts: header-less exports whose column ORDER the vendor documents. A line

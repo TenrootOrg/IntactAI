@@ -868,3 +868,475 @@ detection:
 falsepositives:
 - A planned change
 level: medium
+---
+title: Entra Sign-in Method of a User Changed
+id: 4712beac-e707-54b0-87a2-56b3c0bf0a64
+status: experimental
+description: A telephone, an app or another way to sign in was added to an account or removed from it.
+references:
+- https://attack.mitre.org/techniques/T1556/006/
+- https://attack.mitre.org/techniques/T1098/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+- attack.t1098.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(admin|user) (registered|updated|deleted|changed) (all )?(required )?(default )?security info
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A person has a new telephone
+level: low
+---
+title: Entra Device Added to the Directory
+id: 0b19ce4b-94e6-534a-95b5-0935b0aa076c
+status: experimental
+description: An account added a computer or a telephone. A sign-in from it can pass rules that ask for a known device.
+references:
+- https://attack.mitre.org/techniques/T1098/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(add device|register device|add registered (owner|users) to device)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A person has a new computer
+level: low
+---
+title: Entra Rules for Sign-in Methods or Places Changed
+id: 647cc865-efe9-5bda-bf71-4d8aa12bef51
+status: experimental
+description: The permitted ways to sign in, the trusted places or the rules for passwords changed.
+references:
+- https://attack.mitre.org/techniques/T1556/
+- https://attack.mitre.org/techniques/T1556/009/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556
+- attack.t1556.009
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(update authentication methods policy|authentication methods policy (update|reset)|(update|delete) named location|set password policy)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: Entra Trusts Another Organisation
+id: c2dd9c38-6c90-512a-bfb5-1ea5b31eba91
+status: experimental
+description: 'The directory now trusts another organisation: its people, its administrators or its copy of accounts can come in.'
+references:
+- https://attack.mitre.org/techniques/T1484/002/
+- https://attack.mitre.org/techniques/T1199/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1484.002
+- attack.t1199
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(add a partner to cross-tenant access setting|create a partner cross-tenant identity sync setting|update a partner cross-tenant identity sync setting|add partner to company)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A new partner or a company that was bought
+level: medium
+---
+title: Entra Sign-in Through the Local Network Changed
+id: 7ac75abb-6e4d-5926-90f7-26a3a51ca92c
+status: experimental
+description: The way in which the local network proves who a person is was switched on or off. Who holds its key can sign in as each person.
+references:
+- https://attack.mitre.org/techniques/T1556/007/
+- https://attack.mitre.org/techniques/T1484/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.007
+- attack.t1484.002
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^((enable|disable) (desktop sso|passthrough authentication)( for a specific domain)?|set dirsyncenabled flag)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A planned change of the directory sync
+level: medium
+---
+title: Entra Local Administrator Password of a Computer Read
+id: 4a16cf26-ef5d-5ef9-85bf-1e8ec670aca7
+status: experimental
+description: A person read the password of the local administrator of a computer.
+references:
+- https://attack.mitre.org/techniques/T1555/
+- https://attack.mitre.org/techniques/T1552/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+- attack.t1552
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^recover device local administrator password$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The help desk repairs a computer
+level: low
+---
+title: Entra Warning About a User Closed
+id: 7e1bb05c-db04-51ec-846e-6feb4f0826aa
+status: experimental
+description: A person told Entra that a risky account is safe. The sign-in rules for risky accounts no longer stop it.
+references:
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(dismiss user risk|dismissuser|confirmaccountsafe|confirmsafe)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The help desk looked at the warning
+level: low
+---
+title: Entra List of All Users or Groups Downloaded
+id: 0a3910a9-3a5a-5619-8200-0c75fa478914
+status: experimental
+description: A person downloaded a list of the users, groups or devices of the directory.
+references:
+- https://attack.mitre.org/techniques/T1087/004/
+- https://attack.mitre.org/techniques/T1069/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1087.004
+- attack.t1069.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^bulk download .*(finished|complete)
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A yearly review of the accounts
+level: low
+---
+title: Azure Protection of the Network or the Alarms Deleted
+id: f529387e-8424-5a11-bb9a-4470bdfe407a
+status: experimental
+description: The protection of a web site against attacks, the protection against floods, or the forwarding of security alarms was deleted.
+references:
+- https://attack.mitre.org/techniques/T1562/001/
+- https://attack.mitre.org/techniques/T1562/007/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1562.007
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.network/applicationgatewaywebapplicationfirewallpolicies/delete
+    - microsoft.network/frontdoorwebapplicationfirewallpolicies/delete
+    - microsoft.network/ddosprotectionplans/delete
+    - microsoft.security/automations/delete
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Azure Subscription Cancelled or Moved
+id: 345f3a6f-91f1-53ca-9bd7-1836a1360f31
+status: experimental
+description: A subscription was cancelled or given to another owner. All its services can stop, or work for somebody else.
+references:
+- https://attack.mitre.org/techniques/T1531/
+- https://attack.mitre.org/techniques/T1496/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+- attack.t1496
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.subscription/cancel/action
+    - microsoft.subscription/subscriptions/cancel/action
+    - microsoft.billing/billingaccounts/billingsubscriptions/move/action
+    - microsoft.subscription/subscriptions/acceptownership/action
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A project ended
+level: medium
+---
+title: Azure Managed Identity Trusts an Outside Sign-in
+id: bec4b6b5-9ae8-5e5a-b45a-18dc07c237d7
+status: experimental
+description: An outside identity provider can now sign in as a managed identity, with no secret.
+references:
+- https://attack.mitre.org/techniques/T1098/001/
+- https://attack.mitre.org/techniques/T1550/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+- attack.t1550.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.managedidentity/userassignedidentities/federatedidentitycredentials/write
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A Kubernetes cluster or a build pipeline that is set up in this way
+level: low
+---
+title: Azure Way Into a Machine Without the Network Opened
+id: dd677370-2ec4-5a02-a139-ba115cac6b87
+status: experimental
+description: A person opened the serial console of a machine, or made a link that lets everybody with the link reach it.
+references:
+- https://attack.mitre.org/techniques/T1021/008/
+- https://attack.mitre.org/techniques/T1133/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.persistence
+- attack.t1021.008
+- attack.t1133
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.serialconsole/serialports/connect/action
+    - microsoft.network/bastionhosts/createshareablelinks/action
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- An administrator repairs a machine
+level: medium
+---
+title: Azure Key or Password of a Service Read
+id: b0c0d006-8856-5699-ae2d-8300de13c2c0
+status: experimental
+description: An account read the keys of a service. Who has them needs no sign-in.
+references:
+- https://attack.mitre.org/techniques/T1552/007/
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.007
+- attack.t1555.006
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.storage/storageaccounts/listaccountsas/action
+    - microsoft.storage/storageaccounts/blobservices/generateuserdelegationkey/action
+    - microsoft.web/sites/config/list/action
+    - microsoft.web/sites/host/listkeys/action
+    - microsoft.containerregistry/registries/listcredentials/action
+    - microsoft.operationalinsights/workspaces/sharedkeys/action
+    - microsoft.eventhub/namespaces/authorizationrules/listkeys/action
+    - microsoft.servicebus/namespaces/authorizationrules/listkeys/action
+    - microsoft.cache/redis/listkeys/action
+    - microsoft.search/searchservices/listadminkeys/action
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The portal and build pipelines do this each day
+level: low
+---
+title: Azure Program Put on a Machine or a Copy of It Made
+id: 10f096ef-ebc7-5599-b73d-058c6a10d580
+status: experimental
+description: An extension was put on a machine, which runs with all rights there, or a picture of a machine was made.
+references:
+- https://attack.mitre.org/techniques/T1651/
+- https://attack.mitre.org/techniques/T1578/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1651
+- attack.t1578.002
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.compute/virtualmachines/extensions/write
+    - microsoft.hybridcompute/machines/extensions/write
+    - microsoft.compute/virtualmachines/capture/action
+    - microsoft.compute/virtualmachines/retrievebootdiagnosticsdata/action
+    - microsoft.compute/sshpublickeys/generatekeypair/action
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Rules of the company put extensions on each machine
+level: low
+---
+title: Azure Rule or Protection Setting Changed
+id: e6348c2c-3bcb-594c-8b93-89e1b8ca68c3
+status: experimental
+description: A rule of the company was removed or got an exception, or the settings of the protection, of the copies or of a database's address list changed.
+references:
+- https://attack.mitre.org/techniques/T1562/001/
+- https://attack.mitre.org/techniques/T1562/007/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1562.007
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.authorization/policyassignments/delete
+    - microsoft.authorization/policyexemptions/write
+    - microsoft.security/pricings/write
+    - microsoft.securityinsights/automationrules/write
+    - microsoft.recoveryservices/vaults/backupconfig/write
+    - microsoft.sql/servers/firewallrules/write
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: Azure Database Written to a File
+id: b3df5c0c-e719-5ef1-922c-70a425c0ed49
+status: experimental
+description: A whole database was written to a file, which can be downloaded.
+references:
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.collection
+- attack.t1530
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.sql/servers/databases/export/action
+    - microsoft.sql/servers/importexportoperationresults/action
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A planned move of the database
+level: medium
+---
+title: Azure Own Role, Managed Identity or Database Administrator Changed
+id: a212dab8-e30d-5f9c-bace-372ab5a7d401
+status: experimental
+description: A role with a free choice of rights was made or changed, a machine got a managed identity, or a database server got another administrator.
+references:
+- https://attack.mitre.org/techniques/T1098/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.authorization/roledefinitions/write
+    - microsoft.managedidentity/userassignedidentities/assign/action
+    - microsoft.sql/servers/administrators/write
+    - microsoft.dbforpostgresql/flexibleservers/administrators/write
+    - microsoft.dbformysql/flexibleservers/administrators/write
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low

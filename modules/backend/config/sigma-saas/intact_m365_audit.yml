@@ -1728,3 +1728,116 @@ correlation:
 falsepositives:
 - A user whose telephone does not work
 level: medium
+---
+title: M365 Automatic Mail Forwarding Out of the Company Allowed
+id: 58cb5216-f829-58a9-b95d-c24c58b5265f
+status: experimental
+description: Mails of each person may now be forwarded to addresses outside the company without a stop.
+references:
+- https://attack.mitre.org/techniques/T1114/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1114.003
+logsource:
+  product: m365
+  service: audit
+detection:
+  domain:
+    Operation:
+    - Set-RemoteDomain
+    - New-RemoteDomain
+    Parameters.AutoForwardEnabled: 'True'
+    intact.ok: 'true'
+  spam:
+    Operation:
+    - Set-HostedOutboundSpamFilterPolicy
+    - New-HostedOutboundSpamFilterPolicy
+    Parameters.AutoForwardingMode: 'On'
+    intact.ok: 'true'
+  condition: domain or spam
+falsepositives:
+- 'A partner needs the mails: confirm for which domain'
+level: medium
+---
+title: M365 Old Sign-in Without a Second Factor Allowed
+id: 7768ba6d-0501-56bf-b969-22db54258555
+status: experimental
+description: Old mail programs may sign in with only a password again. The second factor does not protect these sign-ins.
+references:
+- https://attack.mitre.org/techniques/T1556/
+- https://attack.mitre.org/techniques/T1078/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556
+- attack.t1078.004
+logsource:
+  product: m365
+  service: audit
+detection:
+  smtp:
+    Operation: Set-TransportConfig
+    Parameters.SmtpClientAuthenticationDisabled: 'False'
+    intact.ok: 'true'
+  imap:
+    Operation:
+    - Set-AuthenticationPolicy
+    - New-AuthenticationPolicy
+    Parameters.AllowBasicAuthImap: 'True'
+    intact.ok: 'true'
+  pop:
+    Operation:
+    - Set-AuthenticationPolicy
+    - New-AuthenticationPolicy
+    Parameters.AllowBasicAuthPop: 'True'
+    intact.ok: 'true'
+  send:
+    Operation:
+    - Set-AuthenticationPolicy
+    - New-AuthenticationPolicy
+    Parameters.AllowBasicAuthSmtp: 'True'
+    intact.ok: 'true'
+  shell:
+    Operation:
+    - Set-AuthenticationPolicy
+    - New-AuthenticationPolicy
+    Parameters.AllowBasicAuthPowershell: 'True'
+    intact.ok: 'true'
+  condition: 1 of them
+falsepositives:
+- An old printer or program that sends mail
+level: medium
+---
+title: M365 Files May Be Shared With People Without an Account
+id: c05ebef7-8fba-58c2-a412-b36d2e164caf
+status: experimental
+description: Files of SharePoint and OneDrive can now go to each person who has the link.
+references:
+- https://attack.mitre.org/techniques/T1567/002/
+- https://attack.mitre.org/techniques/T1562/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.defense-evasion
+- attack.t1567.002
+- attack.t1562
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - Set-SPOTenant
+    - Set-SPOSite
+    Parameters.SharingCapability: ExternalUserAndGuestSharing
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
