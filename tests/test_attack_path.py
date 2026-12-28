@@ -107,6 +107,11 @@ class AttackPath(unittest.TestCase):
             self.assertNotIn("ann", left)
             self.assertTrue(got.endswith("\n\n## Phases\nx dc1"), got)
             self.assertIn(app, A.used_md(self.g))
+            for i in range(1, 4):
+                self.g.upsert(schema.Entity(id=f"asset:w{i}", type="asset", label=f"ws0{i}"))
+                self.step("Cloud audit log: Command Run", f"asset:w{i}", "2026-01-01T12:11:00", "medium", .3, foe=[FOE], mitre=["T1651"], ev_user=app)
+            self.assertIn("ws01–03 (3)", A.act_on(self.g)["machines"], "a machine that the attacker's command opened")
+            self.assertNotIn("ws01", A.with_open_actions(self.g, md.replace("`web1`", "`web1`, `ws01–03`")).split("no action above")[1])
             self.assertEqual(A.with_open_actions(self.g, "no such part"), "no such part")
             self.assertTrue(any("must cover each of them" in x and app in x for x in render.settled_facts(self.g)))
             with render.calm_wording(True):

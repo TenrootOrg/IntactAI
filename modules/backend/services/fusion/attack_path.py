@@ -235,6 +235,9 @@ def _used(graph) -> tuple:
             for a in {str((getattr(graph.entities.get(i), "attrs", None) or {}).get("ev_user") or "") for f in fs for i in f.entity_ids or []} if foe else ():
                 if _APP_ID.fullmatch(a):
                     note(apps, a.lower(), s, machines, "acted in the cloud from an attacking address")
+            if foe and any(str(t).upper() == CLOUD_COMMAND for f in fs for t in f.mitre or []):
+                for m in machines:                           # opened by the attacker's own command, whatever the rule is worth
+                    note(hit, m, s, {m}, "")
             if not render.sev.at_least(s.get("severity") or "medium", "high"):
                 continue
             if (s.get("belief") or 0) >= ACT_BELIEF:
@@ -271,7 +274,7 @@ def with_open_actions(graph, text) -> str:
     if not m:
         return text
     said = m[1].lower()
-    left = {k: [x for x in l if not re.search(r"(?<![\w-])" + re.escape(x.rsplit("\\", 1)[-1].lower()) + r"(?![\w-])", said)] for k, l in act_on(graph).items()}
+    left = {k: [x for x in l if not re.search(r"(?<![\w-])" + re.escape(re.sub(r" \(\d+\)$", "", x).rsplit("\\", 1)[-1].lower()) + r"(?![\w-])", said)] for k, l in act_on(graph).items()}
     if not any(left.values()):
         return text
     line = "- **Also part of the attack, and in no action above** — contain or examine each: " + "; ".join(
