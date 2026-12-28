@@ -12,7 +12,7 @@ pub const HIDDEN: &str = "<password hidden>";
 lazy_re!(GET_BYTES, r#"(?i)(\bGetBytes\(\s*['"])([^'"\s]{12,})(?=['"])"#);
 lazy_re!(SWITCH, concat!(r#"(?i)((?:^|[\s"'])(?:--?|/)(?:p|pw|rp|pass|passwd|password|securepassword)\s+)"#,
     r#"(?!\d+(?:[\s"']|$))(?![-/·¦|])("[^"]+"|'[^']+'|[^\s"']+)"#));
-lazy_re!(COLON, r#"(?i)((?:^|[\s"'])/(?:p|pass|passwd|password|pw):)("[^"]+"|[^\s"']+)"#);
+lazy_re!(COLON, r#"(?i)((?:^|[\s"'])/(?:p|pass|pw|\w{0,20}passw(?:or)?d):)("[^"]+"|[^\s"']+)"#);
 lazy_re!(KEY, r"(?i)(/(?:rc4|ntlm|aes128|aes256|des|hash|krbkey):)([0-9a-f]{16,})");
 lazy_re!(NET_USER, r#"(?i)(\bnet1?(?:\.exe)?["']?\s+user\s+(?:/\w+\s+)*(?:"[^"]+"|[^\s/"']+)\s+)(?!/)("[^"]+"|[^\s/"']+)"#);
 lazy_re!(NET_USE, r#"(?i)(\bnet1?(?:\.exe)?["']?\s+use\s+\S+\s+)(?!/)("[^"]+"|[^\s/"']+)(?=\s+/user:)"#);
@@ -54,7 +54,7 @@ const DIGEST: usize = 18;
 
 /// A word that each pattern needs, with the pattern's place. What is hidden brings no new one: none has a "<" or a ">".
 const WORDS: &[(&str, &[usize])] = &[("getbytes(", &[0]), ("-p", &[1]), ("/p", &[1]), ("-rp", &[1]), ("/rp", &[1]), ("-securep", &[1]), ("/securep", &[1]),
-    ("/p:", &[2]), ("/pass:", &[2]), ("/passwd:", &[2]), ("/password:", &[2]), ("/pw:", &[2]), ("/rc4:", &[3]), ("/ntlm:", &[3]), ("/aes128:", &[3]),
+    ("/p:", &[2]), ("/pass:", &[2]), ("passwd:", &[2]), ("password:", &[2]), ("/pw:", &[2]), ("/rc4:", &[3]), ("/ntlm:", &[3]), ("/aes128:", &[3]),
     ("/aes256:", &[3]), ("/des:", &[3]), ("/hash:", &[3]), ("/krbkey:", &[3]), ("user", &[4]), ("/user:", &[5, 6]), ("lm", &[7]), ("_hmac", &[7]),
     ("des_cbc_md5", &[7]), ("convertto-securestring", &[8]), ("7z", &[ARCH]), ("rar", &[ARCH]), ("wdigest", &[DIGEST]), ("random value", &[DIGEST]),
     ("\\", &[9]), ("@", &[9, 11]), ("://", &[10]), ("-u", &[12]), ("curl", &[13]), ("password", &[14]), ("passwd", &[14]), ("passphrase", &[14]), ("secret", &[14]), ("accountkey", &[14]), ("accesskey", &[14]), ("pwd", &[15]), ("$pass", &[15]), ("$pw", &[15]), ("$cred", &[15]), ("mysql", &[16]), ("mariadb", &[16])];

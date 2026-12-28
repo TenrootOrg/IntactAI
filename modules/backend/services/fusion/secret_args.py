@@ -23,8 +23,8 @@ _PATTERNS = (
                # Not a separator or the next switch: "svchost -k DcomLaunch -p · SHA256" lost its "·"
                # and read as a hidden password (round-4 review).
                r'(?!\d+(?:[\s"\']|$))(?![-/·¦|])("[^"]+"|\'[^\']+\'|[^\s"\']+)'),
-    # /p:<pw> /password:<pw> /pass:<pw> (schtasks, net use, runas-style tools)
-    re.compile(r'(?i)((?:^|[\s"\'])/(?:p|pass|passwd|password|pw):)("[^"]+"|[^\s"\']+)'),
+    # /p:<pw> /password:<pw> /pass:<pw> /authpassword:<pw> (schtasks, net use, runas-style tools)
+    re.compile(r'(?i)((?:^|[\s"\'])/(?:p|pass|pw|\w{0,20}passw(?:or)?d):)("[^"]+"|[^\s"\']+)'),
     # Kerberos / NTLM key material: /rc4:<hex> /aes256:<hex> /ntlm:<hex> (Mimikatz-style)
     re.compile(r'(?i)(/(?:rc4|ntlm|aes128|aes256|des|hash|krbkey):)([0-9a-f]{16,})'),
     # net user [/add] <name> <pw> -- the word after the name, when it is not a switch

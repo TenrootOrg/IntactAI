@@ -45,7 +45,7 @@ class Hide(unittest.TestCase):
         pw = "Made-Up-Pass1!"
         for cmd in (r"python3 /tmp/a.py 10.0.0.1:636 'DC=x' 'CORP\ann' '%s' | tr -d x", r'a.py "CORP\\ann" "%s"', r"tool.exe CORP\ann %s", "tool.py ann@corp.example.org '%s'",
                     "psexec.py corp/ann:%s@10.0.0.1", "smbclient //srv/c -U ann%%%s", "curl -k -u ann:%s https://x/", "PGPASSWORD=%s psql -h db", "export PGPASSWORD='%s'; psql",
-                    "mysql -u root -p%s db", "psql postgresql://app:%s@db:5432/x", "tool --password=%s x", "tool --password %s x", "$pass = '%s'",
+                    "mysql -u root -p%s db", "psql postgresql://app:%s@db:5432/x", "tool --password=%s x", "tool --password %s x", "$pass = '%s'", "tool.exe \"mod::act /user:k /authuser:ann /authpassword:%s\" exit", "tool.exe /NewPasswd:%s /x",
                     "Server=db;User Id=sa;Password=%s;Encrypt=yes", "Server=db;Uid=sa;Pwd=%s;", "client_secret=%s&grant_type=x", "$env:DB_PASSWORD='%s'"):
             out, n = sa.hide(cmd % pw)
             self.assertEqual((pw in out, n), (False, 1), cmd)
