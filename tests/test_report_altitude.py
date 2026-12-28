@@ -303,6 +303,7 @@ class ScopeReportsCaseNotPayload(unittest.TestCase):
         g = self._graph()
         d = self._scope(g, 15)
         self.assertEqual(d["scope"]["hosts"], 300)
+        self.assertEqual(d["scope"]["external_log_files"], 0)
         self.assertEqual(d["scope"]["findings"], 300)
 
 

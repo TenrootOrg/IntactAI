@@ -2308,7 +2308,9 @@ def _distilled_at(graph, *, window, min_severity, max_entities, detail="summary"
         # Scope shape the model reads to know its ALTITUDE (macro triage map vs one
         # focused theory). Span is EVIDENCE-based (finding ts), not the window.
         "scope": {
-            "hosts": len(assets),
+            # A log file is no host: "34 hosts" was told of 15 machines (2026-12-28).
+            "hosts": sum(not str(a.id).startswith("asset:log_source:") for a in assets),
+            "external_log_files": sum(str(a.id).startswith("asset:log_source:") for a in assets),
             "findings": total_findings,
             # What actually fits in this payload. When findings_shown < findings the
             # model is reading a SAMPLE and must not state the sample as the total.
