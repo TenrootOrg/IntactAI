@@ -150,16 +150,19 @@ def _uname(u) -> str:
     return u[5:].split("|", 1)[0]
 
 
+LATE_HOURS = 0.5                 # an attacking address that comes later than this into a finding sets the step's time
+
+
 def _sources(graph) -> dict:
-    """event -> the internet addresses in it, without the edges of content networks: those stand for
-    everybody. x.y.0.0 is the version of a program."""
+    """event -> {internet address in it: its first time there}, without the edges of content networks:
+    those stand for everybody. x.y.0.0 is the version of a program."""
     from .server_log import shared_address
-    out = defaultdict(set)
+    out = defaultdict(dict)
     for r in (graph.relationships.values() if isinstance(graph.relationships, dict) else graph.relationships) or []:
         if r.kind == "event_about" and r.dst.startswith("ioc:ip:"):
             ip = r.dst[len("ioc:ip:"):]
             if keys._public_ip(ip) and not shared_address(ip) and not ip.endswith(".0"):
-                out[r.src].add(r.dst)
+                out[r.src][r.dst] = r.ts
     return out
 
 
@@ -569,7 +572,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                       "tactic": render._phase(worst), "users": sorted(users - {""}),
                       "links": set(rare_here) | (on_comp if comp_hit else set()), "people": users & people,
                       "comp_links": on_comp if comp_hit else set(),
-                      "from": {a for e in ents for a in sources.get(e, ())},
+                      "from": {a for e in ents for a in sources.get(e, ())}, "came": [x for e in ents for x in sources.get(e, {}).items()],
                       "mitre": {t for f in fs for t in f.mitre or []},
                       "odd": sorted(odd),
                       "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or comp_hit,
@@ -579,6 +582,13 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
     foes = _foes(steps)
     for s in steps:
         s["foe"] = s.pop("from") & foes
+        came = min((t for a, t in s.pop("came") if a in s["foe"] and _hour(t)[2]), key=lambda t: _hour(t)[2], default=None)
+        if came and s["t"] and not s["confirmed"] and _hour(came)[2] - s["t"] > _td(LATE_HOURS):
+            # A rule's hits of one day are one finding: the owner's work of the morning is not the step of the
+            # intruder who came in the evening, and it moved the start of the attack (2026-12-28).
+            s["start"], s["t"], s["hours"] = came, _hour(came)[2], {_hour(came)[0]}
+            if s["t_end"] and s["t_end"] < s["t"]:
+                s["end"], s["t_end"] = s["start"], s["t"]
         s["exploit"] = any(str(t).upper().startswith("T1190") for t in s["mitre"])
     steps = _fold_pushes(_fold_copies(steps))
     _alike(steps)

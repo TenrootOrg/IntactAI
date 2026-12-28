@@ -648,6 +648,20 @@ class UploadedLogs(unittest.TestCase):
         cloud = self._hit("Cloud audit log: Vault Secrets Read", self.log, 300, FOE, ["T1555.006"])
         self.assertTrue(self._linked(*web, cloud))
 
+    def test_a_step_starts_when_the_attacker_comes(self):
+        """A rule's hits of one day are one finding. The owner's commands of the morning set the start of the attack."""
+        for came, want in ((None, -480), (-470, -480), (30, 30)):
+            with self.subTest(came=came):
+                self._case()
+                web = self._web(FOE)
+                cmd = self._hit("Cloud audit log: Command Run", "asset:h2", -480, FOE, ["T1651"])
+                if came is not None:
+                    self.c.g.relationships[-1].ts = (T0 + timedelta(minutes=came)).isoformat()
+                res = story.stories(self.c.g, mode="ir")
+                st = next(s for s in res["stories"] if set(web) <= {i for x in s["steps"] for i in x["ids"]})
+                got = [x["start"] for x in st["steps"] if cmd in x["ids"]]
+                self.assertEqual([story._hour(t)[2] for t in got], [story._hour((T0 + timedelta(minutes=want)).isoformat())[2]])
+
     def test_the_address_of_an_office_does_not(self):
         self._case()
         test = self._hit("Proxy / DNS: SQL Injection", "asset:h1", 0, OFFICE, ["T1190"])

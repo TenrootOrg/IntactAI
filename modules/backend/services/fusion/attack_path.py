@@ -15,9 +15,14 @@ ACT_BELIEF = 0.45                 # a machine of a weaker step alone needs no ac
 _APP_ID = re.compile(r"(?i)[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}")
 SAME_ACT_SECONDS = 10             # rules that fire this close on one machine name one act
 ACCOUNTS_MAX, FILES_MAX = 12, 20
+FOE_QUIET_HOURS = 1
 QUIET_HOURS, EARLIER_SHARE = 4, 1 / 3     # a longer silence divides a chain; more than this share before it is part of the attack
 # Where Windows, installed programs and the cloud agent keep their own files. Temp folders are nobody's.
 _OWN_FILES = re.compile(r"(?i)^[a-z]:\\(?:windows\\(?!temp\\|tasks\\)|program files|programdata\\microsoft\\|packages\\plugins\\)")
+# A program, script, page or archive with its folder, in a command or in the pages of a web finding.
+_PATH = re.compile(r"(?i)(?<![\w/.:\\-])(?:[a-z]:\\[^\n\"'|<>*?;:,=&%$]{1,140}?|/(?:tmp|var/tmp|dev/shm)/[^\s\"'|<>;,)&=$*]{1,140}?)"
+                   r"\.(?:exe|dll|ps1|bat|cmd|vbs|hta|js|sh|py|elf|zip|7z|rar|as[hpm]x|jspx?|php)\b")
+_PAGE = re.compile(r"(?i)/[^\s\"'|<>;,?#]{1,140}\.(?:as[hpm]x|jspx?|php\d?|phtml|cfm)(?= x\d|, | and |$)")
 _OWN_COLUMN = ("User:", "SHA256:", "Parent:", "Recorded as:")
 
 
@@ -99,16 +104,23 @@ def _acts(graph, st) -> list:
 def main_start(st):
     """The start of the main run of a chain, when a few steps lie apart before it; else None. Tests of a web site
     and the owner's own work of the day before were told as the start of an attack (2026-12-28)."""
-    runs = []
-    for t, b in sorted((story._hour(s["start"])[2], s.get("belief") or 0) for s in st.get("steps") or [] if story._hour(s.get("start"))[2]):
-        if not runs or (t - runs[-1][1]).total_seconds() > QUIET_HOURS * 3600:
-            runs.append([t, t, 0])
-        runs[-1][1], runs[-1][2] = t, runs[-1][2] + b
+    steps = sorted((story._hour(s["start"])[2], s.get("belief") or 0, bool(s.get("foe"))) for s in st.get("steps") or [] if story._hour(s.get("start"))[2])
+    runs = []                                                # lists of steps, a long silence between them
+    for x in steps:
+        if not runs or (x[0] - runs[-1][-1][0]).total_seconds() > QUIET_HOURS * 3600:
+            runs.append([])
+        runs[-1].append(x)
     if not runs:
         return None
-    main = max(range(len(runs)), key=lambda i: runs[i][2])
-    before = sum(r[2] for r in runs[:main])
-    return runs[main][0] if 0 < before <= EARLIER_SHARE * sum(r[2] for r in runs) else None
+    main = max(runs, key=lambda r: sum(b for _, b, _ in r))
+    # The attacker's address comes after an hour of silence: what was before it that day is not the start either.
+    came = next((k for k, x in enumerate(main) if x[2]), 0)
+    first = came if came and (main[came][0] - main[came - 1][0]).total_seconds() > FOE_QUIET_HOURS * 3600 else 0
+    for start in dict.fromkeys((main[first][0], main[0][0])):
+        before = sum(b for t, b, _ in steps if t < start)
+        if 0 < before <= EARLIER_SHARE * sum(b for _, b, _ in steps):
+            return start
+    return None
 
 
 def facts(graph, st) -> list:
@@ -130,7 +142,11 @@ def facts(graph, st) -> list:
         if not s.get("foe") or not any(str(t).upper() == CLOUD_COMMAND for f in fs for t in f.mitre or []):
             continue
         for f in fs:
-            who = next((a["ev_user"] for i in f.entity_ids or [] if (a := getattr(graph.entities.get(i), "attrs", None) or {}).get("ev_user")), "")
+            # The cloud's own row, not the row of the machine that ran it: that one names SYSTEM.
+            rows = [getattr(graph.entities.get(i), "attrs", None) or {} for i in f.entity_ids or []]
+            who = next((a["ev_user"] for a in [a for a in rows if CLOUD_COMMAND in (a.get("mitre") or [])] or rows if a.get("ev_user")), "")
+            if who.lower() == "system" or who.endswith("$"):
+                continue
             hosts, times = ways[(who, ", ".join(s["foe"]))]
             hosts |= {_host_label(graph, a) for a in f.asset_ids or [] if not story._is_log(a)}
             times.append(s["start"])
@@ -182,10 +198,24 @@ def _files(graph, f):
             yield digest.lower(), name
 
 
+def _paths(graph, f):
+    """The programs, scripts and archives that a finding's commands name, outside the folders of the system, and the
+    pages that a web shell or a script in an upload folder was called by."""
+    shell = any(str(t).upper().startswith("T1505.003") for t in f.mitre or [])
+    for i in f.entity_ids or []:
+        a = getattr(graph.entities.get(i), "attrs", None) or {}
+        text = str(a.get("message") or "")
+        for x in _PATH.findall(str(a.get("ev_cmdline") or "") + "\n" + text):
+            if not _OWN_FILES.match(x):
+                yield x
+        if shell and "Pages: " in text:
+            yield from _PAGE.findall(text.rsplit("Pages: ", 1)[1])
+
+
 def _used(graph) -> tuple:
-    """(addresses, accounts, cloud identities, files, machines) of the linked attack"""
+    """(addresses, accounts, cloud identities, files, machines, paths) of the linked attack"""
     by_id = {f.id: f for f in graph.findings}
-    ips, people, apps, files, hit = {}, {}, {}, {}, {}
+    ips, people, apps, files, hit, paths = {}, {}, {}, {}, {}, {}
 
     def note(d, key, s, machines, why):
         r = d.setdefault(key, {"start": s["start"], "machines": set(), "why": why, "n": 0})
@@ -219,15 +249,17 @@ def _used(graph) -> tuple:
                 for digest, name in set(_files(graph, f)):
                     note(files, digest, s, machines, story._bare(str(s.get("rule") or f.title)))
                     files[digest]["name"] = name
+                for x in set(_paths(graph, f)) if (s.get("belief") or 0) >= ACT_BELIEF else ():
+                    note(paths, x.lower(), s, machines, story._bare(str(s.get("rule") or f.title)))
     people = {a: r for a, r in people.items() if r["why"] or r["n"] > 1}
-    return ips, people, apps, files, hit
+    return ips, people, apps, files, hit, paths
 
 
 def act_on(graph) -> dict:
     """What a responder must do something about: the machines, identities and addresses of the attack."""
     if render._CALM.get():
         return {}
-    ips, people, apps, _files_, hit = _used(graph)
+    ips, people, apps, _files_, hit, _paths_ = _used(graph)
     return {k: v for k, v in (("machines", render.compact_hosts(sorted(hit))[:30]), ("accounts", list(people)[:ACCOUNTS_MAX]),
                               ("cloud identities", list(apps)[:ACCOUNTS_MAX]), ("addresses", list(ips)[:ACCOUNTS_MAX])) if v}
 
@@ -252,8 +284,8 @@ def used_md(graph) -> str:
     this table reads as guilty."""
     if render._CALM.get():
         return ""
-    ips, people, apps, files, _hit = _used(graph)
-    if not ips and not files:
+    ips, people, apps, files, _hit, paths = _used(graph)
+    if not ips and not files and not paths:
         return ""                                            # accounts alone are no indicators
     rows = [(f"`{a}`", "IP address", r["why"], r) for a, r in ips.items()]
     rows += [(f"`{a}`", "account", r["why"] or f"in {r['n']} strong steps of the attack", r)
@@ -261,6 +293,9 @@ def used_md(graph) -> str:
     rows += [(f"`{a}`", "cloud identity", r["why"], r) for a, r in list(apps.items())[:ACCOUNTS_MAX]]
     rows += [(f"`{d}` ({r['name']})", "file (SHA256)", r["why"], r)
              for d, r in sorted(files.items(), key=lambda x: x[1]["start"])[:FILES_MAX]]
+    known = {r["name"].lower() for r in files.values()}
+    rows += [(f"`{x}`", "file (path)", r["why"], r) for x, r in sorted(paths.items(), key=lambda x: x[1]["start"])
+             if re.split(r"[\\/]", x)[-1] not in known][:FILES_MAX]
     out = ["_What the linked attack steps used. An account here can belong to a victim, and a file can be a system tool under a new "
            "name: examine it before you block it._\n",
            "| Indicator | Type | Why | Machines | First seen (UTC) |", "|---|---|---|---|---|"]

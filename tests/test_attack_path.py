@@ -84,6 +84,15 @@ class AttackPath(unittest.TestCase):
         with render.calm_wording(True):
             self.assertEqual(A.facts(self.g, {"steps": self.steps}), [])
 
+    def test_the_attack_starts_with_the_attacking_address(self):
+        """The owner's work of the same afternoon was told as the start, four hours before the attacker came."""
+        self.chain()
+        self.assertIsNone(A.main_start({"steps": self.steps}))
+        for minutes, want in (("08:30", "10:00"), ("09:40", None)):           # shortly before it: part of the attack
+            self.step("EDR: Setup", "asset:h2", f"2026-01-01T{minutes}:00", belief=.4)
+            got = A.main_start({"steps": self.steps})
+            self.assertEqual(got and f"{got:%H:%M}", want)
+
     def test_every_machine_and_identity_of_the_attack_has_an_action(self):
         app = "12345678-1234-1234-1234-123456789abc"
         self.chain()
@@ -121,6 +130,18 @@ class AttackPath(unittest.TestCase):
         self.assertNotIn("cd" * 32, used, "a program of Windows is no indicator")
         self.assertIn("| `bob` | account | in a step that names an attacking address |", used)
         self.assertIn("| `ann` | account |", used)
+
+    def test_files_that_have_no_hash_are_named_by_path(self):
+        """The web shell, the tools of the attack and their folders were in no table: no log had a hash of them."""
+        self.chain()
+        self.step("Proxy / DNS: Script in an Upload Folder", "asset:h1", "2026-01-01T10:01:00", mitre=["T1505.003"], message="Addresses: 203.0.113.9 x4 | Pages: /up/a.ashx x4, /up/b.jpg x1")
+        self.step("Proxy / DNS: SQL Injection", "asset:h1", "2026-01-01T10:02:00", message="Pages: /shop/list.php x40")
+        self.step("EDR: Tool", "asset:h2", "2026-01-01T10:21:00", ev_cmdline=r'"cmd.exe" /c cd C:\Temp\art & C:\Temp\art\gp.exe -cmd "C:\Windows\System32\whoami.exe" > C:\Temp\x.exe')
+        self.step("EDR: Script", "asset:h2", "2026-01-01T10:22:00", ev_cmdline="nohup sh /tmp/w.sh; curl https://shop.example/tmp/i.sh /usr/bin/x.sh")
+        self.step("EDR: Weak", "asset:h2", "2026-01-01T10:23:00", belief=.3, ev_cmdline="/tmp/weak.sh")
+        _, used = self.both()
+        got = [r.split("`")[1] for r in used.split("\n") if "file (path)" in r]
+        self.assertEqual(got, ["/up/a.ashx", r"c:\temp\art\gp.exe", "/tmp/w.sh"])
 
     def test_ordinary_work_has_no_indicators(self):
         for i in range(6):
