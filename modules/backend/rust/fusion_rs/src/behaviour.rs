@@ -9,7 +9,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
 
@@ -1488,80 +1488,150 @@ fn network(ip: &Val) -> Option<String> {
     }
 }
 
+const OLD_PROGRAM: &str = "copied mail folders with an old mail program";
+
 /// Exchange: a program took a copy of a whole folder. The telephone app of each user does that too, through REST.
-fn mailbox_copied(raw: &Row) -> bool {
-    get(raw, "Operation").as_str() == Some("MailItemsAccessed") && {
-        let how = format!("{}{}{}", text_or(get(raw, "OperationProperties")), text_or(get(raw, "Parameters")), text_or(get(raw, "ClientInfoString")));
-        how.contains("Sync") && !how.contains("REST") && !how.contains("ActiveSync")
+fn mailbox_copied(raw: &Row) -> Option<&'static str> {
+    if get(raw, "Operation").as_str() != Some("MailItemsAccessed") {
+        return None;
     }
+    let how = format!("{}{}{}", text_or(get(raw, "OperationProperties")), text_or(get(raw, "Parameters")), text_or(get(raw, "ClientInfoString")));
+    if !how.contains("Sync") || how.contains("REST") || how.contains("ActiveSync") {
+        return None;
+    }
+    Some(if how.contains("IMAP4") || how.contains("POP3") { OLD_PROGRAM } else { "copied mail folders" })
 }
 
-/// A sensitive act of an account from a network that is new for it: a stolen account does ordinary things from another place.
-/// One of our rules must name the act, else each journey is a finding. Not told: an account with a short history, an account
-/// that changes its network often (more than an office, a home and one for each second day), and a network that other
-/// accounts used before (an office, a VPN).
-fn new_network(rows: &Rows, p: &P) -> Res<Vec<Item>> {
-    const DAY: f64 = 86400.0;
-    let (days, travel, others) = (p.num("days")?, p.num("travel_share")?, p.num("others")? as usize);
-    let mut accounts = Groups::new();
-    let mut users: FxHashMap<String, FxHashMap<String, f64>> = FxHashMap::default();     // network -> account -> its first time there
-    for (i, (r, t)) in rows.iter().enumerate() {
-        let (Some(t), Some(user)) = (t, get(&r.n, "user").as_str()) else { continue };
-        let user = lower(strip(user)).to_string();
-        if user.is_empty() || user.ends_with('$') {
-            continue;
+const DAY: f64 = 86400.0;
+
+struct Act {
+    user: String,
+    net: String,
+    t: f64,
+    ts: Val,
+    name: Val,
+    ip: Val,
+    what: Vec<String>,
+}
+
+/// Who worked from which network on which day, and the sensitive acts, over ALL parts of an upload: one part does not
+/// know that an earlier one shows the network in use, and the sign-ins often are a file of their own.
+#[derive(Default)]
+pub struct Visits {
+    seen: FxHashMap<String, FxHashMap<String, BTreeMap<i64, f64>>>,      // account -> network -> day -> its first time there
+    acts: Vec<Act>,
+}
+
+/// What `Visits::add` takes from the rows of one part: each account, network and day once, and the same acts of a day once.
+pub fn visits(rows: &[Item], about: &str) -> Val {
+    let is_auth = ABOUT_AUTH.is_match(about);
+    let all: Vec<(String, String, f64, Vec<String>, &Row)> = rows.par_iter().with_min_len(256).filter_map(|r| {
+        let n = &r.n;
+        let user = lower(strip(get(n, "user").as_str()?)).to_string();
+        let net = if user.is_empty() || user.ends_with('$') { None } else { network(get(n, "src_ip")) }?;
+        let ts = get(n, "ts");
+        let t = if ts.blank() { None } else { ts::to_utc(&ts.to_text()).map(ts::seconds) }?;
+        // A failed sign-in uses no network: the address that tried the passwords of ten people is not their office.
+        if auth_event(r, is_auth).is_some_and(|a| !a.2) {
+            return None;
         }
-        let Some(net) = network(get(&r.n, "src_ip")) else { continue };
-        let first = users.entry(net.clone()).or_default().entry(user.clone()).or_insert(*t);
-        *first = first.min(*t);
-        accounts.push(user, (*t, (net, i)));
+        let mut what = Vec::new();
+        // "medium" and more has a finding of its own
+        if let (Some("low"), Val::List(l)) = (get(n, "severity").as_str(), get(n, "detected_by")) {
+            what.extend(l.iter().filter_map(|d| Some(d.as_str()?.strip_prefix("sigma: ")?.to_string())));
+        }
+        what.extend(mailbox_copied(&r.raw).map(String::from));
+        Some((user, net, t, what, n))
+    }).collect();
+    let mut first: FxHashMap<(&str, &str, i64, &[String]), (f64, &Row)> = FxHashMap::default();
+    for (user, net, t, what, n) in &all {
+        let at = first.entry((user, net, (t / DAY) as i64, what)).or_insert((*t, n));
+        if *t < at.0 {
+            *at = (*t, n);
+        }
     }
-    let mut out = Vec::new();
-    for (user, mut acts) in accounts.1 {
-        by_time(&mut acts);
-        let mut firsts: FxHashMap<&str, f64> = FxHashMap::default();
-        for (t, (net, _)) in &acts {
-            firsts.entry(net).or_insert(*t);
+    Val::List(first.into_iter().map(|((user, net, _, what), (t, n))| Val::List(vec![user.into(), net.into(), Val::Float(t), get(n, "ts").clone(), get(n, "user").clone(),
+        get(n, "src_ip").clone(), Val::List(what.iter().map(|w| w.as_str().into()).collect())])).collect())
+}
+
+impl Visits {
+    pub fn add(&mut self, part: &Val) {
+        let Val::List(part) = part else { return };
+        for one in part {
+            let Val::List(one) = one else { continue };
+            let [Val::Str(user), Val::Str(net), t, ts, name, ip, Val::List(what)] = &one[..] else { continue };
+            let Some(t) = t.number() else { continue };
+            if !what.is_empty() {
+                self.acts.push(Act { user: user.to_string(), net: net.to_string(), t, ts: ts.clone(), name: name.clone(), ip: ip.clone(), what: what.iter().map(|w| w.to_text().into_owned()).collect() });
+            }
+            let first = self.seen.entry(user.to_string()).or_default().entry(net.to_string()).or_default().entry((t / DAY) as i64).or_insert(t);
+            *first = first.min(t);
         }
-        let mut found: Groups<&str, usize> = Groups::new();
-        let mut new: FxHashMap<&str, bool> = FxHashMap::default();
-        for (at, (t, (net, i))) in acts.iter().enumerate() {
-            let n = &rows[*i].0.n;
-            // "medium" and more has a finding of its own
-            let named = get(n, "severity").as_str() == Some("low") && matches!(get(n, "detected_by"), Val::List(l) if l.iter().any(|d| d.to_text().starts_with("sigma:")));
-            if !(named || mailbox_copied(&rows[*i].0.raw)) || t - firsts[&**net] > DAY {
+    }
+
+    fn start(&self, user: &str, net: &str) -> Option<f64> {
+        self.seen.get(user)?.get(net)?.values().copied().reduce(f64::min)
+    }
+
+    /// A sensitive act of an account from a network that is new for it: a stolen account does ordinary things from
+    /// another place. One of our rules must name the act, else each journey is a finding. Not told: an act that the
+    /// account does on half of its days (some rules name each event of a role or a sign-in), an account with a short history, an account that changes its network often (more than an office, a home and one for each second
+    /// day), and a network that other accounts used before (an office, a VPN).
+    pub fn rows(&mut self, params: &Row) -> Vec<Item> {
+        let (settings, off) = settings(params);
+        if off.iter().any(|o| **o == *"new-network") {
+            return Vec::new();
+        }
+        self.found(&settings["new-network"]).unwrap_or_default()
+    }
+
+    fn found(&mut self, p: &P) -> Res<Vec<Item>> {
+        let (days, travel, others) = (p.num("days")?, p.num("travel_share")?, p.num("others")? as usize);
+        let mut acts = std::mem::take(&mut self.acts);
+        acts.sort_by(|a, b| a.t.total_cmp(&b.t));
+        let mut found: Groups<(&str, &str), &Act> = Groups::new();
+        for a in &acts {
+            found.push((&a.user, &a.net), a);
+        }
+        let mut daily: FxHashMap<(&str, &str), BTreeMap<i64, f64>> = FxHashMap::default();      // account, act -> day -> its first time
+        for a in &acts {
+            for w in &a.what {
+                daily.entry((&a.user, w)).or_default().entry((a.t / DAY) as i64).or_insert(a.t);
+            }
+        }
+        let mut out = Vec::new();
+        for ((user, net), acts) in found.1 {
+            let Some(start) = self.start(user, net) else { continue };
+            let acts: Vec<&Act> = acts.into_iter().filter(|a| a.t - start <= DAY).collect();
+            let nets = &self.seen[user];
+            let known = nets.values().flatten().filter(|(_, t)| **t < start).map(|(d, _)| *d).collect::<BTreeSet<_>>().len();
+            let moves = nets.values().filter(|d| d.values().any(|t| *t < start)).count() as f64;
+            // A thief that hops looks like a traveller, but the owner still is at home: an old mail program in two places on one day.
+            let at_home = |a: &Act| nets.iter().any(|(k, d)| k != net && d.len() as f64 >= days && d.contains_key(&((a.t / DAY) as i64)));
+            let travels = moves > 2.0 + travel * known as f64 && !acts.iter().any(|a| a.what.iter().any(|w| w == OLD_PROGRAM) && at_home(a));
+            if (known as f64) < days || travels || self.seen.keys().filter(|u| **u != *user && self.start(u, net).is_some_and(|t| t < start)).take(others).count() >= others {
                 continue;
             }
-            let is_new = *new.entry(net).or_insert_with(|| {
-                let start = firsts[&**net];
-                let known = acts.iter().filter(|x| x.0 < start).map(|x| (x.0 / DAY) as i64).collect::<BTreeSet<_>>().len() as f64;
-                let moves = firsts.values().filter(|f| **f < start).count() as f64;
-                known >= days && moves <= 2.0 + travel * known && users[net].iter().filter(|(u, f)| **u != user && **f < start).count() < others
-            });
-            if is_new {
-                found.push(net, at);
-            }
+            // an old mail program asks for no second factor: also where the owner uses one each day
+            let rare = |w: &String| w == OLD_PROGRAM || daily[&(user, w.as_str())].values().filter(|t| **t < start).count() * 2 < known;
+            let acts: Vec<&Act> = acts.into_iter().filter(|a| a.what.iter().any(rare)).collect();
+            let Some(one) = acts.first() else { continue };
+            let what: BTreeSet<&str> = acts.iter().flat_map(|a| &a.what).filter(|w| rare(w)).map(String::as_str).collect();
+            let members: Vec<Member> = acts.iter().enumerate().map(|(i, a)| (&a.ts, i)).collect();
+            let mut f = row("new-network", "Sensitive act from a network that is new for the account", p.val("severity"), &members,
+                vec![("user", one.name.clone()), ("src_ip", one.ip.clone())],
+                format!("{} worked from other networks on {known} earlier days, then from {net}: {}", one.name.to_text(), what.iter().take(8).copied().collect::<Vec<_>>().join("; ")));
+            f.raw.set("example_rows", Val::List(Vec::new()));      // they can be rows of several parts
+            out.push(f);
         }
-        for (net, hits) in found.1 {
-            let members: Vec<Member> = hits.iter().map(|at| (get(&rows[acts[*at].1.1].0.n, "ts"), acts[*at].1.1)).collect();
-            let what: BTreeSet<String> = members.iter().map(|m| &rows[m.1].0).map(|r| if mailbox_copied(&r.raw) { "copied mail folders".into() } else { text_or(or(get(&r.n, "title"), get(&r.n, "rule"))).into_owned() })
-                .filter(|x| !x.is_empty()).collect();
-            let n = &rows[members[0].1].0.n;
-            let known = acts.iter().filter(|x| x.0 < firsts[net]).map(|x| (x.0 / DAY) as i64).collect::<BTreeSet<_>>().len();
-            out.push(row("new-network", "Sensitive act from a network that is new for the account", p.val("severity"), &members,
-                vec![("user", get(n, "user").clone()), ("src_ip", get(n, "src_ip").clone())],
-                format!("{} worked from other networks on {known} earlier days, then from {net}: {}", get(n, "user").to_text(),
-                    what.iter().take(8).map(String::as_str).collect::<Vec<_>>().join("; "))));
-        }
+        Ok(out)
     }
-    Ok(out)
 }
 
-/// `run`: every rule over the normalized rows -> (detection rows to append, [(message, level)]).
-/// `fields` is `rule_fields`: the fields inside a value.
-pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> Res<Row> + Sync)) -> (Vec<Item>, Vec<(String, &'static str)>) {
+/// The settings of each rule, and the rules that are off.
+fn settings(params: &Row) -> (FxHashMap<Str, P>, Vec<Str>) {
     let mut off = Vec::new();
-    let settings: FxHashMap<Str, P> = defaults().0.into_iter().map(|(k, v)| {
+    let all = defaults().0.into_iter().map(|(k, v)| {
         let Val::Dict(mut p) = v else { unreachable!() };
         if let Some(Val::Dict(own)) = params.get(&k) {
             if matches!(own.get("enabled"), Some(Val::Bool(false))) {
@@ -1571,6 +1641,13 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
         }
         (k, P(p))
     }).collect();
+    (all, off)
+}
+
+/// `run`: every rule over the normalized rows -> (detection rows to append, [(message, level)]).
+/// `fields` is `rule_fields`: the fields inside a value.
+pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> Res<Row> + Sync)) -> (Vec<Item>, Vec<(String, &'static str)>) {
+    let (settings, off) = settings(params);
     let on = |k: &str| !off.iter().any(|o| **o == *k);
     let timed: Vec<(&Item, Option<f64>)> = rows.par_iter().map(|r| {
         let t = get(&r.n, "ts");
@@ -1600,7 +1677,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
     let alone: Vec<Val> = found.iter().filter(|f| !f.raw.has("fast")).map(|f| get(&f.n, "src_ip").clone()).collect();
     const RULES: &[&str] = &["brute-force", "distributed-spray", "mfa-fatigue", "port-scan", "host-sweep", "beaconing", "outbound-flood", "inbound-remote-admin",
         "c2-retry", "cloud-launch-storm", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
-        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike", "new-network"];
+        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike"];
     let flood = || outbound_flood(&flows, &settings["outbound-flood"]);
     let got: Vec<Option<Res<Vec<Item>>>> = RULES.par_iter().map(|name| {
         let p = &settings[*name];
@@ -1623,7 +1700,6 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
             "dns-ptr-sweep" => dns_ptr_sweep(&timed, p),
             "mail-look-alike" => mail_look_alike(&timed, p),
             "suspicious-burst" => suspicious_burst(&timed, p),
-            "new-network" => new_network(&timed, p),
             "ad-acl-change" => ad_acl_change(&timed, p),
             "ad-account-abuse" => ad_account_abuse(&timed, p),
             "m365-persistence" => m365_persistence(&timed, fields),
@@ -1693,6 +1769,17 @@ mod bind {
         Ok((items_to(py, &out)?, log))
     }
 
+    /// The rows of `Visits` over the parts of an upload
+    #[pyfunction]
+    fn _new_networks<'p>(py: Python<'p>, parts: Vec<Bound<'p, PyAny>>, params: &Bound<'p, PyAny>) -> PyResult<Bound<'p, PyList>> {
+        let mut all = Visits::default();
+        for part in &parts {
+            all.add(&visits(&items_from(part)?, ""));
+        }
+        let Val::Dict(params) = from_py(params)? else { return Ok(PyList::empty(py)) };
+        items_to(py, &all.rows(&params))
+    }
+
     #[pyfunction]
     fn _classify(s: &str) -> Option<&'static str> {
         classify(s).map(|k| match k {
@@ -1704,6 +1791,7 @@ mod bind {
 
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(_behaviour, m)?)?;
+        m.add_function(wrap_pyfunction!(_new_networks, m)?)?;
         m.add_function(wrap_pyfunction!(_classify, m)?)
     }
 }

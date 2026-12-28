@@ -5,7 +5,7 @@ It used to be a separate, simplified matcher (services/azure/sigma_runner) that 
 parsed -- and ran SigmaHQ's 57 AWS rules alone. On 53 real attack recordings it detected
 24 (2026-10-26). Now, per scan:
 
-  1. every CloudTrail event, enriched (cloudtrail_enrich: port open to the internet, policy
+  1. every CloudTrail event, enriched (cloudtrail.rs: port open to the internet, policy
      granting "*", role trusting another account ...), against SigmaHQ's AWS rules, our
      Splunk-derived AWS rules and our own AWS pack (config/sigma-aws), in the main engine;
   2. the count rules (a burst of denied calls, a discovery sweep, mass log or secret reads,

@@ -825,3 +825,28 @@ detection:
 falsepositives:
 - The help desk
 level: low
+---
+title: Okta Second Factor of a User Suspended
+id: a2dd83b2-d935-5bd4-bbdd-19f59bde7266
+status: experimental
+description: A person stopped a second factor of an account. The account then can sign in with less.
+references:
+- https://attack.mitre.org/techniques/T1556/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.mfa.factor.suspend
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'The help desk: a telephone is lost'
+level: low

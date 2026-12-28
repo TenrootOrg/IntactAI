@@ -16,16 +16,21 @@ pub struct Counts {
     of: Dict<u32, Vec<(f64, Seen, Row)>>,
     done: FxHashSet<(u32, Group)>,
     found: Vec<Item>,
+    visits: crate::behaviour::Visits,
 }
 
 impl Counts {
     pub fn new(rules: Arc<Rules>) -> Counts {
-        Counts { rules, of: Dict::default(), done: FxHashSet::default(), found: Vec::new() }
+        Counts { rules, of: Dict::default(), done: FxHashSet::default(), found: Vec::new(), visits: Default::default() }
     }
 
     pub fn add(&mut self, left: &Val) {
         let Val::List(left) = left else { return };
         for one in left {
+            if let Val::Dict(of) = one {
+                self.visits.add(of.get("visits").unwrap_or(&Val::Null));
+                continue;
+            }
             let Val::List(one) = one else { continue };
             let [Val::Str(id), t, Val::List(group), value, Val::List(about)] = &one[..] else { continue };
             let Some(rule) = self.rules.correlations.iter().position(|c| *c.id == **id).map(|i| i as u32) else { continue };
@@ -62,6 +67,8 @@ impl Counts {
 
     pub fn rows(&mut self) -> Vec<Item> {
         (0..self.of.len()).for_each(|i| self.count(i));
-        std::mem::take(&mut self.found)
+        let mut found = std::mem::take(&mut self.found);
+        found.append(&mut self.visits.rows(&crate::columns::rules::get().behaviour));
+        found
     }
 }

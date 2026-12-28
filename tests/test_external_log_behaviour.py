@@ -17,7 +17,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from _engine import B  # noqa: E402
+from _engine import B, lib  # noqa: E402
 from services.fusion import external_logs as X  # noqa: E402
 
 ATK = "185.220.101.4"
@@ -492,7 +492,11 @@ class NewNetwork(unittest.TestCase):
         return {"n": {**n, "severity": "low", "rule": rule, "title": rule, "detected_by": [f"sigma: {rule}"]} if rule else n, "raw": {}}
 
     def hits(self, *rows, **p):
-        return [(r["n"]["user"], r["n"]["src_ip"]) for r in B.run(list(rows), p or None) if "behaviour: new-network" in r["n"]["detected_by"]]
+        return self.parts([list(rows)], **p)
+
+    @staticmethod
+    def parts(parts, **p):
+        return [(r["n"]["user"], r["n"]["src_ip"]) for r in lib._new_networks(parts, p)]
 
     def week(self, user="ann", ip="203.0.113.7", days=5):
         return [self.act(d * self.DAY, user, ip) for d in range(days)]
@@ -501,6 +505,13 @@ class NewNetwork(unittest.TestCase):
         steal = self.act(5 * self.DAY, "Ann", "198.51.100.9", "Access Key Created")
         self.assertEqual([("Ann", "198.51.100.9")], self.hits(*self.week(), steal))
         self.assertEqual(1, len(self.hits(*self.week(), steal, self.act(5 * self.DAY + 60, "ann", "198.51.100.77", "Secret Read"))), "one finding for one network")
+
+    def test_the_history_of_all_files_counts(self):
+        steal = self.act(5 * self.DAY, "ann", "198.51.100.9", "Access Key Created")
+        self.assertEqual([("ann", "198.51.100.9")], self.parts([[steal], self.week()]), "the sign-ins are a file of their own")
+        tried = [{"n": {"ts": iso(BASE + self.DAY), "user": u, "src_ip": "198.51.100.9", "action": "failed", "message": "sign-in failed: wrong password"}, "raw": {"event": "login"}} for u in ("ann", "bob", "eve")]
+        self.assertEqual([("ann", "198.51.100.9")], self.parts([tried, self.week() + [steal]]), "the thief tried the passwords of others there")
+        self.assertEqual([], self.parts([self.week(ip="198.51.100.9", days=1), self.week()[1:] + [steal]]), "an earlier part shows it in use")
 
     def test_a_mailbox_copied_from_another_place(self):
         def mail(ip, client):
@@ -511,6 +522,13 @@ class NewNetwork(unittest.TestCase):
         self.assertEqual([("ann", "198.51.100.9")], self.hits(*used, mail("198.51.100.9", "Client=IMAP4")))
         self.assertEqual([], self.hits(*used, mail("198.51.100.9", "Client=REST;Client=RESTSystem")), "the telephone")
         self.assertEqual([], self.hits(*used, mail("192.0.2.8", "Client=IMAP4")), "at home")
+        for client, told in (("Client=IMAP4", 1), ("Client=MSExchangeRPC", 0)):      # her own program does it each day
+            # a thief that hops: many networks, while she still works at home; a traveller is in one place on a day
+            hops = [self.act(d * self.DAY, "ann", f"203.0.{d}{i}.7") for d in range(1, 4) for i in range(3)]
+            self.assertEqual(told, len(self.hits(*self.week(days=4), *hops, mail("198.51.100.9", client))), "hops, " + client)
+            self.assertEqual(0, len(self.hits(*self.week(days=3), *[h for h in hops if h["n"]["ts"] < iso(BASE + 3 * self.DAY)], mail("198.51.100.9", client))), "travels, " + client)
+            own = [dict(mail("203.0.113.7", client), n=r["n"]) for r in self.week(days=3)]
+            self.assertEqual(told, len(self.hits(*own, mail("198.51.100.9", client))), client)
 
     def test_ordinary(self):
         key = self.act(5 * self.DAY, "ann", "198.51.100.9", "Access Key Created")
@@ -522,6 +540,7 @@ class NewNetwork(unittest.TestCase):
             "the network of the office": self.week() + self.week("bob", "198.51.100.3") + self.week("eve", "198.51.100.4") + [key],
             "another network each day": [self.act(d * self.DAY, "ann", f"203.0.{d}.7") for d in range(5)] + [key],
             "a network in use for days": self.week() + [self.act(3 * self.DAY, "ann", "198.51.100.9"), key],
+            "what she does each day": [self.act(d * self.DAY, "ann", "203.0.113.7", "Access Key Created") for d in range(5)] + [key],
         }.items():
             self.assertEqual([], self.hits(*rows), why)
         sure = self.act(5 * self.DAY, "ann", "198.51.100.9", "Access Key Created")

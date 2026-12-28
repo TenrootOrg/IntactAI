@@ -132,6 +132,11 @@ fn ports(rp: &Row) -> Vec<(Val, Val, Vec<String>)> {
         let (from, to) = if or_none(p.get("ipProtocol")) == "-1" { all() } else { (own(p.get("fromPort")), own(p.get("toPort"))) };
         out.push((from, to, cidrs));
     }
+    // The short form of the same request: one range, without a list
+    if let Some(cidr) = either(rp.get("cidrIp"), rp.get("cidrIpv6")).filter(|v| v.truthy()) {
+        let (from, to) = if or_none(rp.get("ipProtocol")) == "-1" { all() } else { (own(rp.get("fromPort")), own(rp.get("toPort"))) };
+        out.push((from, to, vec![text(cidr)]));
+    }
     if let Some(cidr) = either(rp.get("cidrBlock"), rp.get("ipv6CidrBlock")).filter(|v| v.truthy()) {
         let allow = rp.get("ruleAction").is_none_or(|v| is(Some(v), "allow"));
         if allow && !rp.get("egress").is_some_and(Val::truthy) {

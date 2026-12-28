@@ -16,7 +16,7 @@ SIGMAHQ = next((d for d in (os.getenv("SIGMA_RULES_DIR"), "/opt/sigma-rules")
                 if d and os.path.isdir(os.path.join(d, "rules"))), "/opt/sigma-rules")
 # Our own AWS CloudTrail rules (exposure, privilege escalation, persistence, exfiltration,
 # tampering + count rules), scored on real attack recordings; their intact.* fields come
-# from services/aws/cloudtrail_enrich.py (2026-10-26).
+# from rust/fusion_rs/src/columns/cloudtrail.rs (2026-10-26).
 AWS_BUNDLED = os.path.join(_APP, "config", "sigma-aws")
 # Azure / Entra / Microsoft 365: one rule per act, read from rust/fusion_rs/src/columns/cloud_audit.rs's facts.
 AZURE_BUNDLED = os.path.join(_APP, "config", "sigma-azure")

@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import boto_client
 from .boto_client import FATAL_KINDS, AwsFatal, classify
-from .cloudtrail_enrich import ADMIN_PORTS
+from .netdetect import ADMIN_PORTS
 
 WEB_PORTS = {80, 443}
 _ANYONE = {"0.0.0.0/0", "::/0"}

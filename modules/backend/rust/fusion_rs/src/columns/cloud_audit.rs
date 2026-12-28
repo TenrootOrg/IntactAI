@@ -530,7 +530,7 @@ fn azure<'a>(r: &Fields, op: &str, cells: impl Iterator<Item = (&'a Str, &'a Val
 }
 
 // A protection of a storage account that the request switches off.
-lazy_re!(ANONYMOUS, r#""allowblobpublicaccess":"?true"#);
+lazy_re!(ANONYMOUS, r#""allowblobpublicaccess":"?true|"publicaccess":"(?:blob|container)""#);
 lazy_re!(PLAIN_HTTP, r#""supportshttpstrafficonly":"?false"#);
 lazy_re!(NO_COPIES, r#"deleteretentionpolicy":\{"enabled":"?false"#);
 lazy_re!(NO_VERSIONS, r#""isversioningenabled":"?false"#);

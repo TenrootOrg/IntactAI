@@ -742,3 +742,50 @@ detection:
 falsepositives:
 - A person takes a copy for the work
 level: low
+---
+title: GitHub Repository Created for Everybody to Read
+id: 1ab1fd73-fa06-5786-a12c-1e9a298256d3
+status: experimental
+description: A new repository is public from the start. A thief puts copied code there, and a mistake shows it to everybody.
+references:
+- https://attack.mitre.org/techniques/T1567/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.001
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - repo.create
+    saas.visibility: public
+  condition: selection
+falsepositives:
+- An open source project
+level: low
+---
+title: GitHub Warning About a Weak Library Dismissed
+id: acd4a3eb-48b1-54dc-a73b-088c4e06b478
+status: experimental
+description: A person closed a warning about a library with a known hole, without a repair.
+references:
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - repository_vulnerability_alert.dismiss
+  condition: selection
+falsepositives:
+- The hole does not touch the program
+level: low

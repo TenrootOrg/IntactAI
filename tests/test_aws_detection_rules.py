@@ -62,6 +62,8 @@ CASES = [  # (rule, firing event, near miss)
                                                                                "ipRanges": {"items": [{"cidrIp": "0.0.0.0/0"}]}}]}}),
      ev("AuthorizeSecurityGroupIngress", "ec2", errorCode="Client.UnauthorizedOperation",
         rp={"ipPermissions": {"items": [{"ipProtocol": "tcp", "fromPort": 3389, "toPort": 3389, "ipRanges": {"items": [{"cidrIp": "0.0.0.0/0"}]}}]}})),
+    ("AWS Admin Port Opened To The Internet", ev("AuthorizeSecurityGroupIngress", "ec2", rp={"groupId": "sg-1", "cidrIp": "0.0.0.0/0", "fromPort": 22, "toPort": 22}),
+     ev("AuthorizeSecurityGroupIngress", "ec2", rp={"groupId": "sg-1", "cidrIp": "10.0.0.0/8", "fromPort": 22, "toPort": 22})),    # the short form
     ("AWS Port Opened To The Internet", ev("PutInstancePublicPorts", "lightsail", rp=ports("0.0.0.0/0", 443, 443)),
      ev("PutInstancePublicPorts", "lightsail", rp=ports("0.0.0.0/0", 22, 22))),     # that one is the admin-port rule
     ("AWS IAM Policy Grants Full Admin Rights", ev("PutUserPolicy", rp={"userName": "bob", "policyDocument": doc("*")}),

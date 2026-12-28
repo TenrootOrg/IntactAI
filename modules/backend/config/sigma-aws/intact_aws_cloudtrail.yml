@@ -1,6 +1,6 @@
 # Intact.AI AWS CloudTrail rules (2026-10-26). Generic (no account, vendor or resource names),
 # built and scored on real attack recordings (Splunk attack_data, Stratus Red Team) and kept
-# quiet on a real account. intact.* fields come from services/aws/cloudtrail_enrich.py.
+# quiet on a real account. intact.* fields come from rust/fusion_rs/src/columns/cloudtrail.rs.
 title: AWS Admin Port Opened To The Internet
 id: 837ed0a3-968e-5f37-a904-55160470ab39
 status: experimental

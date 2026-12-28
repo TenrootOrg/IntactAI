@@ -52,3 +52,40 @@ detection:
 falsepositives:
 - The set-up of a cluster
 level: high
+---
+title: Kubernetes Role That Permits Each Act on Some Things Created by a Person
+id: add81e5a-c7e2-58ec-9418-8af6d4672033
+status: experimental
+description: A person made a role with every act (*) on some kinds of things, for example on all secrets.
+references:
+- https://attack.mitre.org/techniques/T1098/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.006
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource:
+    - roles
+    - clusterroles
+    verb:
+    - create
+    - update
+    - patch
+    intact.actor_kind: person
+    intact.ok: 'true'
+  star:
+    requestObject.rules|contains: '''\*'''
+  star2:
+    requestObject.rules|contains: '"\*"'
+  all:
+    intact.role_gives|contains: everything
+  condition: selection and (star or star2) and not all
+falsepositives:
+- The set-up of an application
+level: low

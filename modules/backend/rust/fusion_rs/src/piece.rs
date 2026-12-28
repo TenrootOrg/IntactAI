@@ -288,7 +288,7 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
     let log = |m: &str, l: &str| more.borrow_mut().push((m.to_string(), if l == "warning" { "warning" } else { "info" }));
     let mut counted = Vec::new();
     let s = pass::sigma_pass(&mut out, sigma, &Columns(&own), &log, Some(&mut counted));
-    let (mut found, left) = pass::correlation_pass(&out, sigma, &counted, &log).unwrap_or_else(|e| {
+    let (mut found, mut left) = pass::correlation_pass(&out, sigma, &counted, &log).unwrap_or_else(|e| {
         log(&format!("Sigma correlations failed: {e}"), "warning");
         (Vec::new(), Val::List(Vec::new()))
     });
@@ -297,6 +297,11 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
     part.set("rules", count(s.rules));
     part.set("rows_hit", count(s.rows_hit));
     part.set("correlations", count(found.len()));
+    if let Val::List(l) = &mut left {
+        let mut part = Row::new();
+        part.set("visits", crate::behaviour::visits(&out, &o.about));
+        l.push(Val::Dict(part));
+    }
     sum.set("counted", left);
     sum.set("sigma", Val::Dict(part));
     out.append(&mut found);

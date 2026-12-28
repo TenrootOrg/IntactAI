@@ -17,8 +17,9 @@ import re
 from collections import defaultdict
 from typing import Any, Dict, List
 
-from .cloudtrail_enrich import ADMIN_PORTS
-
+# also in cloudtrail.rs
+ADMIN_PORTS = {22, 23, 135, 139, 445, 1433, 2375, 2376, 3306, 3389, 5432, 5900, 5985, 5986, 6379,
+               9200, 11211, 27017}
 ADMIN_SOURCES_MIN = 20                 # distinct internet sources accepted on one admin port
 SCAN_TARGETS_MIN = 100                 # distinct (host, port) one source tried
 BIG_OUT_BYTES = 5 * 1024 ** 3          # 5 GiB to one outside address

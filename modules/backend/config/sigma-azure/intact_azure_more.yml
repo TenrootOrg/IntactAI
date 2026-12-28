@@ -1340,3 +1340,53 @@ detection:
 falsepositives:
 - 'An administrator does this on purpose: confirm who and why'
 level: low
+---
+title: Entra Administrator Role Given Without an End
+id: f3c09bd2-0d8d-51a2-ba74-fb68d9444608
+status: experimental
+description: An account got a role through Privileged Identity Management with no end date. This function is there to give roles for some hours only.
+references:
+- https://attack.mitre.org/techniques/T1098/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^add (eligible )?member to role in pim completed \(permanent\)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Azure Storage Account or Group of Services Deleted
+id: 14ecc683-79fe-58f9-a689-a584513ccc13
+status: experimental
+description: A storage account, or a resource group with all its services and data, was deleted.
+references:
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.storage/storageaccounts/delete
+    - microsoft.resources/subscriptions/resourcegroups/delete
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A test system is no longer necessary
+level: low
