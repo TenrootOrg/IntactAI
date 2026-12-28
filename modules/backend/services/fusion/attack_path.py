@@ -100,13 +100,15 @@ def attack_steps_md(graph, z) -> str:
         return ""
     keep = sorted(acts, key=lambda a: -(render.sev.rank(a["severity"]) + a["belief"] + 1.2 * a["key"]))[:ROWS_MAX]
     out = [f"**{'Linked' if render._CALM.get() else 'Attack'} steps — this phase**\n",
-           "_The linked steps in order, from the evidence. The last column names the log and the row to open._\n",
-           "| Time (UTC) | Machine | Account | What happened | Proof |", "|---|---|---|---|---|"]
+           "_The linked steps in order, from the evidence. Each step names the log and the row that prove it._\n",
+           "| Time (UTC) | Machine | Account | What happened |", "|---|---|---|---|"]
     for a in sorted(keep, key=lambda a: (a["start"], a["machines"])):
         more = f" (+{len(a['rules']) - 1} more)" if len(a["rules"]) > 1 else ""
         out.append(f"| {str(a['start'])[:16].replace('T', ' ')} | {_cell(', '.join(render.compact_hosts(a['machines'])[:3])) or '—'} | "
                    f"{_cell(', '.join(a['who'][:2])) or '—'} | **[{a['severity']}]** {_cell(a['rules'][0])}{more}"
-                   + (f"<br>`{_cell(a['shown'])}`" if a["shown"] else "") + f" | {a['proof']} |")
+                   + (f"<br>`{_cell(a['shown'])}`" if a["shown"] else "")
+                   # Its own column would be as wide as the longest log name and leave no room for the text.
+                   + (f"<br>Proof: {a['proof']}" if a["proof"] != "—" else "") + " |")
     if len(acts) > len(keep):
         out.append(f"\n_{len(acts) - len(keep)} weaker step(s) are not in this table; they are on the Timeline tab._")
     return "\n".join(out) + "\n"

@@ -54,8 +54,8 @@ class AttackPath(unittest.TestCase):
         steps, _ = self.both()
         rows = [r for r in steps.split("\n") if r.startswith("| 2026")]
         self.assertEqual(len(rows), 5, steps)
-        self.assertIn(r"| 2026-01-01 10:05 | web1 | corp\ann | **[critical]** Dump Tool (+1 more)<br>`x.exe a ¦ b` | sysmon.json, row 1 |", rows[1])
-        self.assertTrue(all(r.count("|") == 6 for r in rows), "a pipe in a command breaks the table")
+        self.assertIn(r"| 2026-01-01 10:05 | web1 | corp\ann | **[critical]** Dump Tool (+1 more)<br>`x.exe a ¦ b`<br>Proof: sysmon.json, row 1 |", rows[1])
+        self.assertTrue(all(r.count("|") == 5 for r in rows), "a pipe in a command breaks the table")
         self.assertIn("| — |", rows[-1], "a log file is no machine")
 
     def test_the_weak_and_loud_steps_go_first_when_it_is_full(self):

@@ -939,6 +939,10 @@ _SCREEN_CSS = """<style>
   .rp-main td { padding: 8px 13px; border: none; border-bottom: 1px solid var(--bd); color: #c9d1d9; vertical-align: top; background: none; }
   .rp-main tbody tr:last-child td { border-bottom: none; }
   .rp-main tbody tr:nth-child(even) td { background: rgba(255, 255, 255, .02); }
+  /* One long account name (system:serviceaccount:...) or hash took the room of the text beside it. */
+  .rp-main td code { overflow-wrap: anywhere; }
+  .rp-main td[data-label="Account"] { overflow-wrap: anywhere; min-width: 10em; }
+  .rp-main td[data-label="Time (UTC)"] { white-space: nowrap; }
   .rp-main td:first-child { color: var(--tx); font-weight: 600; }
   .rp-main thead.is-empty { display: none; }
 
