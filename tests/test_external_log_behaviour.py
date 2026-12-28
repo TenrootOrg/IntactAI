@@ -670,5 +670,19 @@ class AusearchTime(unittest.TestCase):
             self.assertEqual("2026-11-02T10:26:19", str(rows[0]["n"]["ts"]))
 
 
+class CiscoSecureAccessVpn(unittest.TestCase):
+    @staticmethod
+    def told(what, n=20):
+        return found(jl([{"time": int((BASE + i * 5) * 1000), "class_uid": 4001, "cisco_event_type": "ravpn", "metadata": {"product": {"name": "ciscoSecureAccess"}},
+                          "cisco_ravpn_metadata": {"event_type": what}, "cisco_ravpn_session": {"public_ip": "203.0.113.9"}} for i in range(n)]))
+
+    def test_refused_again_and_again(self):
+        self.assertIn("Brute force", [r for r, _ in self.told("FAILED")])
+
+    def test_daily_work(self):
+        self.assertEqual([], self.told("CONNECTED"))
+        self.assertEqual([], self.told("FAILED", 3))
+
+
 if __name__ == "__main__":
     unittest.main()

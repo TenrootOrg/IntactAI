@@ -1,0 +1,192 @@
+# Routers, firewalls and access points: what the device writes about its own settings (intact.says, network_audit.rs).
+---
+title: New Account on a Router or Firewall
+id: 5442bf00-8e98-5e0d-87d2-3b5a9861540e
+status: experimental
+description: Somebody made an account on a MikroTik router or a pfSense firewall. These devices have accounts only for the people who administer them.
+references:
+- https://help.mikrotik.com/docs/spaces/ROS/pages/328094/Log
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1136.001
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: '(?i),account user \S+ added by|system,info(,account)? user \S+ added by|php-fpm\[\d+\]: /system_usermanager\.php: .*created user'
+  condition: selection
+falsepositives:
+- A new colleague
+level: medium
+---
+title: Proxy Settings Changed on a Router
+id: 50efc1e4-5791-534f-bf2b-007980879833
+status: experimental
+description: The SOCKS or web proxy of a MikroTik router was changed. Groups that take over routers switch it on, to send their traffic through the network of another company.
+references:
+- https://help.mikrotik.com/docs/spaces/ROS/pages/328094/Log
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1090
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: (?i)\b(system|script),info\S* (socks|web proxy|proxy)( config| settings)? (changed|added) by
+  condition: selection
+falsepositives:
+- The proxy of the company itself is changed
+level: medium
+---
+title: Timed Script Added to a Router
+id: 5f2fb121-287a-5c34-9da0-b53decfb35d6
+status: experimental
+description: A script or a timed task was added to a MikroTik router. Attackers use it to load their commands again and again, also after a restart.
+references:
+- https://help.mikrotik.com/docs/spaces/ROS/pages/328094/Log
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1053
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: (?i)\b(system|script),info\S* new (script|script scheduled|schedule|scheduler)( added| scheduled)? by|\bsystem,info\S* (script|new script) scheduled by
+  condition: selection
+falsepositives:
+- A timed backup of the configuration
+level: medium
+---
+title: Name Server Settings Changed on a Router
+id: 2880c64c-2301-5b01-82ef-7248f4ea4eb7
+status: experimental
+description: The DNS settings of a MikroTik router were changed. All computers behind it then ask the name server that the new settings name.
+references:
+- https://help.mikrotik.com/docs/spaces/ROS/pages/328094/Log
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1557
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: (?i)\bsystem,info\S* (dns|static dns entry|dns static) (changed|added) by
+  condition: selection
+falsepositives:
+- An administrator who changes the name server
+level: low
+---
+title: Log Settings Changed on a Router
+id: d063d130-47f9-50cc-9b8d-721cebaafeac
+status: experimental
+description: The settings of the log were changed or removed on a MikroTik router. Records can be missing after this.
+references:
+- https://help.mikrotik.com/docs/spaces/ROS/pages/328094/Log
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: (?i)\bsystem,info\S* log (action|rule) (changed|removed) by
+  condition: selection
+falsepositives:
+- The log server was replaced
+level: medium
+---
+title: False Copy of the Company's Wireless Network
+id: 9c9d3f99-138c-507a-aed2-2d7c8de82321
+status: experimental
+description: A Meraki access point saw another device that sends the name of the company's own wireless network. People who connect to it can lose their password.
+references:
+- https://documentation.meraki.com/General_Administration/Monitoring_and_Reporting/Syslog_Event_Types_and_Log_Samples
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1557.004
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: airmarshal_events type=ssid_spoofing_detected
+  condition: selection
+falsepositives:
+- An own access point that another account manages
+level: medium
+---
+title: Malware or Attack Seen by a Firewall, Not Stopped
+id: fcdcfb0e-f6ce-5feb-9e4a-f34dc08afa28
+status: experimental
+description: A SonicWall firewall recognised an attack and wrote only that it saw it. It did not stop the connection.
+references:
+- https://www.sonicwall.com/support/technical-documentation
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: (?i)^(IPS|Anti-Spyware) Detection Alert:|^Application Firewall Alert:.*(exploit|shell)
+  condition: selection
+falsepositives:
+- A signature that is not exact
+level: medium
+---
+title: Malware or Attack Stopped by a Firewall
+id: def263fe-4159-5772-9e1d-a195c57293e0
+status: experimental
+description: A SonicWall firewall stopped malware, an attack or a connection to a network of taken-over computers.
+references:
+- https://www.sonicwall.com/support/technical-documentation
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: (?i)^(IPS|Anti-Spyware) Prevention Alert:|^Gateway Anti-Virus Alert:|^Suspected Botnet (initiator|responder) blocked
+  condition: selection
+falsepositives:
+- A signature that is not exact
+level: low
+---
+title: Settings of a Firewall Exported
+id: 125570e8-aaa5-546f-903f-5e9bca33d161
+status: experimental
+description: Somebody took a file with all settings of a SonicWall firewall. It holds the accounts, the keys and the rules.
+references:
+- https://www.sonicwall.com/support/technical-documentation
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1602.002
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: (?i)^System Settings? Exported
+  condition: selection
+falsepositives:
+- A backup by an administrator
+level: medium

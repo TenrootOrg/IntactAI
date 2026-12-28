@@ -165,6 +165,8 @@ lazy_re!(pub(crate) TEXT_SSHD, r"(?:^|\bsshd(?:-session|-auth)?(?:\[\d+\])?:\s+)
 lazy_re!(pub(crate) TEXT_BYE, r"(?:^|\bsshd(?:-session|-auth)?(?:\[\d+\])?:\s+)Received disconnect from ");
 lazy_re!(TEXT_AAA, r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=\s*((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_VPN, r"\buser:?\s+[<'\[]?(?!agent\b|authentication\b|name\b|login\b|is\b)([A-Za-z0-9._@\\$-]{1,64})[>'\]]?.{0,200}?(?:\bclient_ip|\bIP|\bfrom:|\[Source:)\s+<?((?:\d{1,3}\.){3}\d{1,3})", I);
+// Synology, and QNAP in one line
+lazy_re!(TEXT_NAS, r"\bUser \[([^\]]{1,64})\] from \[((?:\d{1,3}\.){3}\d{1,3})\] .{0,20}(?:log|sign)|\bUsers: ([^,]{1,64}), Source IP: ((?:\d{1,3}\.){3}\d{1,3}), .{0,200}\bAction: Login ", I);
 lazy_re!(TEXT_ADMIN, r#"(?:\bfrom\s+|\bPeer IP=)((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? .{1,100}? for user ?["\[]([^"\]]{1,64})["\]]"#, I);
 const KUBE_KEYS: [&str; 6] = ["apiVersion", "k8s.audit.apiVersion", "kubernetes.audit.apiVersion", "protoPayload.serviceName",
     "_source.k8s.audit.apiVersion", "_source.kubernetes.audit.apiVersion"];
@@ -345,7 +347,8 @@ fn auth_event(r: &Item, is_auth: bool) -> Option<(String, Val, bool, bool)> {
             return None;
         }
         let said = ssh.or_else(|| TEXT_AUTH.search(&line)).or_else(|| TEXT_AAA.search(&line)).or_else(|| TEXT_VPN.search(&line)).map(|m| (m.get(1), m.get(2)))
-            .or_else(|| TEXT_ADMIN.search(&line).map(|m| (m.get(2), m.get(1))));
+            .or_else(|| TEXT_ADMIN.search(&line).map(|m| (m.get(2), m.get(1))))
+            .or_else(|| TEXT_NAS.search(&line).map(|m| (m.get(1).or(m.get(3)), m.get(2).or(m.get(4)))));
         if let Some((who, from)) = said {
             user = or(&user, &who.unwrap_or("").into()).clone();
             src = from.unwrap_or("").into();
@@ -362,6 +365,19 @@ fn auth_event(r: &Item, is_auth: bool) -> Option<(String, Val, bool, bool)> {
         let from = get(raw, "rhost").to_text();
         src = or(&src, &from.strip_prefix("::ffff:").unwrap_or(&from).into()).clone();
         return Some((lower(&or(&user, &"(unknown)".into()).to_text()), src, false, false));
+    }
+    // Cisco Secure Access, remote access VPN: a refused connection often names no account
+    if let Some(what) = raw.get("cisco_ravpn_metadata.event_type").map(|v| v.to_text().to_uppercase()) {
+        let ok = match &*what {
+            "CONNECTED" => true,
+            "FAILED" => false,
+            _ => return None,
+        };
+        return Some((lower(&or(&user, &"(any account)".into()).to_text()), src, ok, false));
+    }
+    if let Some(who) = raw.get("conn log").map(|v| v.to_text().into_owned()).as_deref().and_then(|v| v.strip_prefix("Users: ")) {
+        let act = lower(&get(raw, "Action").to_text());    // QNAP's connection log, read as pairs
+        return act.starts_with("login ").then(|| (lower(who), src, act == "login ok", false));
     }
     if !user.truthy() && raw.get("status").is_some_and(|s| matches!(&*lower(&s.to_text()), "success" | "failure"))
         && ["client", "server"].iter().any(|k| raw.get(k).is_some_and(|v| v.to_text().starts_with("SSH-"))) {

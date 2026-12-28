@@ -536,6 +536,24 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     if lines.is_empty() {
         return (String::new(), vec![], vec![]);
     }
+    // Sysmon for Linux through syslog: the usual start of a line, then the whole event as XML.
+    // shortcut: a syslog with fewer than one such line in five stays text, read each line by its own kind when one needs it
+    let event_at = |l: &str| l.contains("</Event>").then(|| l.find("<Event")).flatten().filter(|i| *i > 0 && *i < 200 && has_event(&l[*i..])
+        && !l[..*i].contains(['"', ',', '{', '\t', ';']));         // a table or JSON with the event in one field
+    let some = &lines[..lines.len().min(200)];
+    if some.iter().filter(|l| event_at(l).is_some()).count() * 5 >= some.len() {
+        let (mut events, mut left) = (String::new(), vec![]);
+        for l in &lines {
+            match event_at(l) {
+                Some(i) => events.extend([&l[i..], "\n"]),
+                None => left.push(l.to_string()),
+            }
+        }
+        let rows = xml::rows(&events);
+        if !rows.is_empty() {
+            return ("xml".into(), rows, left);
+        }
+    }
     if lines.len() > 1 && lines::is_wintext_time(strip(lines[0])) && ["LogName=", "EventCode="].iter().any(|p| lines[1].starts_with(p)) {
         let mut rows = lines::wintext_rows(&lines);
         if !rows.is_empty() {

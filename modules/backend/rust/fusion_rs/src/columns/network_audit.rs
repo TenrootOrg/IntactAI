@@ -338,7 +338,9 @@ fn account_event(low: &Low) -> Row {
 const MARKS: &[&[&str]] = &[&["devid", "logid"], &["devname", "logid"], &["sn", "fw", "m"], &["log_component", "log_subtype"], &["loguid", "origin"],
     &["vendor", "product", "version"], &["devicevendor", "deviceproduct"], &["umbrella_action"], &["auditlogtype"], &["event.auditlogtype"], &["audit_log_event"]];
 lazy_re!(DEVICE_LINE, concat!(r"%(?:ASA|FTD)-\d-\d{6}|%[A-Z][A-Z0-9_]+-\d-[A-Z0-9_]+: |PulseSecure: | \d+-PPE-\d+ : |\bCMD_EXECUTED \d",
-    r"|\bUI_[A-Z_]+\b| events (?:client_vpn|anyconnect_vpn)_connect "));
+    r"|\bUI_[A-Z_]+\b| events (?:client_vpn|anyconnect_vpn)_connect | airmarshal_events type=|\bphp-fpm\[\d+\]: /\S+\.php: ",
+    // MikroTik names the topics first: "system,info,account user bob added by admin"
+    r"|(?:^|[ :])(?:system|script|account|firewall|ipsec|wireless|dns|interface)(?:,[a-z0-9]+)*,(?:info|warning|error|critical)(?:,[a-z0-9]+)*:? "));
 const TEXT: [&str; 6] = ["_raw", "syslogmessage", "event.original", "message", "msg", "rawdata"];
 const FROM: &[&str] = &["remip", "remote_ip", "srcip", "src_ip", "src", "client_ip", "clientip", "event.clientip", "public_ip", "admin_ip", "sourceip",
     "actorip", "actoripaddress", "host_ip", "ui"];

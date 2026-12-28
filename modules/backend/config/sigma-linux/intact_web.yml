@@ -1107,3 +1107,52 @@ detection:
 falsepositives:
 - The installation of a new server
 level: medium
+---
+title: Shared Folder of a Storage Server Deleted
+id: 45743fcd-fc5e-5de7-9f11-f2c9cf1e9551
+status: experimental
+description: A shared folder was deleted on a Synology storage server, with all files in it.
+references:
+- https://kb.synology.com/en-global/DSM/help/DSM/LogCenter/logcenter_desc
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    text|re: (?i)\] deleted shared folder \[
+  condition: selection
+falsepositives:
+- A project that ended
+level: medium
+---
+title: Entity in the XML Data Sent to a Web Server
+id: 408a6f6b-bd62-5ef2-a3e3-f337f6e9a3eb
+status: experimental
+description: The XML data declares an entity. A server that resolves it can give away its own files, or ask other servers for the sender (XXE).
+references:
+- https://owasp.org/www-community/vulnerabilities/XML_External_Entity_(XXE)_Processing
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  category: webserver
+detection:
+  s0:
+    body|re: (?i)(<|%3c)!ENTITY(\s|\+|%20)
+  s1:
+    post_body|re: (?i)(<|%3c)!ENTITY(\s|\+|%20)
+  s2:
+    http.http_request_body_printable|re: (?i)(<|%3c)!ENTITY(\s|\+|%20)
+  s3:
+    request_body|re: (?i)(<|%3c)!ENTITY(\s|\+|%20)
+  condition: 1 of s*
+falsepositives:
+- An old partner system that sends its own document type
+level: medium

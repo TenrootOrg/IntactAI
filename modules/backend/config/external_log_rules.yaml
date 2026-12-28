@@ -194,6 +194,226 @@ native:
       fires: [{mime_type: "application/postscript", filename: "report.jpg"}]
       quiet: [{mime_type: "application/postscript", filename: "plan.eps"}, {mime_type: "image/jpeg", filename: "report.jpg"}]
 
+  - id: app-attack-worked
+    title: "Attack on an application worked"
+    reason: "Cisco Secure Application watches a program from the inside and says that the attack had its effect"
+    fields: [attackOutcome]
+    match: 'EXPLOITED'
+    severity: high
+    examples:
+      fires: [{attackOutcome: "EXPLOITED", attackTypes: "{SSRF}", service: "shop"}]
+      quiet: [{attackOutcome: "OBSERVED", attackTypes: "{SSRF}", service: "shop"}]
+
+  - id: ai-guard-blocked
+    title: "Question or answer that the guard of an AI application blocked"
+    reason: "the guard in front of an AI model (Cisco AI Defense) stopped a text: an attack on the model, or data that must not leave"
+    fields: [event_action]
+    match: '(?i)block(ed)?'
+    and:
+      - fields: [event_message_type]
+        match: '(?i)prompt|response'
+    severity: low
+    examples:
+      fires: [{event_action: "Block", event_message_type: "Prompt"}]
+      quiet: [{event_action: "Allow", event_message_type: "Prompt"}]
+
+  - id: sap-audit-log-changed
+    title: SAP audit log settings changed
+    reason: 'the settings of the SAP security audit log were changed (AUE to AUJ): acts after this can be missing'
+    fields:
+    - event
+    - msgid
+    - event_id
+    - slgdattm_event
+    match: AU[EFGIJ]
+    and:
+    - fields:
+      - client
+      - mandt
+      - sid
+      - slgmand
+      match: '[A-Za-z0-9]{3}'
+    severity: medium
+    examples:
+      fires:
+      - event: AUE
+        client: '100'
+        user: ANN
+        text: Audit configuration changed
+      quiet:
+      - event: AU1
+        client: '100'
+        user: ANN
+        text: Logon successful (type=A)
+
+  - id: sap-value-changed-in-debugger
+    title: SAP value changed in the debugger
+    reason: a person changed a value of a program while it ran (CUL, CUM). That goes around each permission check, and in a live system nearly nobody has a reason for it
+    fields:
+    - event
+    - msgid
+    - event_id
+    match: CU[LM]
+    and:
+    - fields:
+      - client
+      - mandt
+      - sid
+      - slgmand
+      match: '[A-Za-z0-9]{3}'
+    severity: high
+    examples:
+      fires:
+      - event: CUL
+        client: '100'
+        user: ANN
+        text: Field content in debugger changed
+      quiet:
+      - event: CUI
+        client: '100'
+        user: ANN
+        text: Application server started
+
+  - id: sap-account-made
+    title: SAP account made or changed
+    reason: an SAP account was made, unlocked, or got new permissions (AU7, AU9, AUA, AUB)
+    fields:
+    - event
+    - msgid
+    - event_id
+    match: AU[79AB]
+    and:
+    - fields:
+      - client
+      - mandt
+      - sid
+      - slgmand
+      match: '[A-Za-z0-9]{3}'
+    severity: low
+    examples:
+      fires:
+      - event: AU7
+        client: '100'
+        user: ANN
+        text: User BOB created
+      quiet:
+      - event: AU3
+        client: '100'
+        user: ANN
+        text: Transaction started
+
+  - id: mail-gateway-policy-removed
+    title: Protection policy of the mail gateway deleted
+    reason: 'a policy of the mail gateway (Mimecast) was deleted: mail that it stopped can now come in'
+    fields:
+    - auditType
+    match: (?i)(Policy|Definition) Deleted
+    and:
+    - fields:
+      - category
+      match: (?i)policy logs|.*polic.*
+    severity: medium
+    examples:
+      fires:
+      - auditType: Policy Deleted
+        category: Policy Logs
+      quiet:
+      - auditType: Policy Adjustment
+        category: Policy Logs
+
+  - id: mail-gateway-administrator
+    title: Administrator added to the mail gateway
+    reason: an account got an administrator role in the mail gateway (Mimecast)
+    fields:
+    - eventInfo
+    match: (?is).*\brole\b.*administrator.*
+    and:
+    - fields:
+      - auditType
+      match: (?i)(User|Member|Address) Added To (Role|Group)|Role .*Added
+    severity: medium
+    examples:
+      fires:
+      - auditType: User Added To Role
+        eventInfo: ann added bob@example.com to role Super Administrator
+      quiet:
+      - auditType: User Added To Role
+        eventInfo: ann added bob@example.com to role Help Desk
+
+  - id: mail-archive-exported
+    title: Archived mail of a mailbox exported
+    reason: somebody made an export of archived mail in the mail gateway (Mimecast)
+    fields:
+    - auditType
+    match: (?i)Archive Mailbox Export( Download)?|(eDiscovery )?Search Export.*
+    severity: medium
+    examples:
+      fires:
+      - auditType: Archive Mailbox Export
+      quiet:
+      - auditType: Archive Search
+
+  - id: servicenow-administrator
+    title: Administrator role given in ServiceNow
+    reason: an account got the role admin or security_admin in ServiceNow
+    fields:
+    - newvalue
+    - new_value
+    match: (?i)(security_)?admin
+    and:
+    - fields:
+      - tablename
+      - table_name
+      match: (?i)sys_user_has_role|sys_user_grmember
+    severity: medium
+    examples:
+      fires:
+      - tablename: sys_user_has_role
+        fieldname: role
+        newvalue: admin
+      quiet:
+      - tablename: sys_user_has_role
+        fieldname: role
+        newvalue: itil
+
+  - id: backup-store-deleted
+    title: Backup store or backup job deleted
+    reason: a store or a job of the backup program (Veeam) was deleted. Attackers do this before they encrypt the servers
+    fields:
+    - Description
+    - message
+    - msg
+    match: (?i)Backup repository .{1,200} (has been|was) (deleted|removed).*|.{0,40}\bAll backups? .{0,200} (has|have|was|were) (been )?deleted.*
+    severity: high
+    examples:
+      fires:
+      - Description: Backup repository Main has been deleted by CORP\ann.
+      quiet:
+      - Description: Backup repository Main has been created by CORP\ann.
+
+  - id: mac-management-script
+    title: Script added to the management of Mac computers
+    reason: a script was added or changed in Jamf. It can run on each managed Mac with all rights
+    fields:
+    - objectType
+    match: (?i)script(s| history)?
+    and:
+    - fields:
+      - action
+      match: (?i)created|modified|updated
+    severity: medium
+    examples:
+      fires:
+      - objectType: Script
+        action: Created
+        objectName: x
+        username: ann
+      quiet:
+      - objectType: Building
+        action: Created
+        objectName: x
+        username: ann
+
   - id: ai-tool-server-keys-or-start-files
     title: "Tool server of an AI assistant touched keys, start folders or its own settings"
     reason: "an AI assistant (MCP) opened a private key or saved passwords, or a file that starts programs"
