@@ -254,6 +254,9 @@ class LongChainIsToldToItsEnd(unittest.TestCase):
         self.assertLess(out.index("opened the vault"), out.index("**Why it matters:**"))
         self.assertTrue(all(x in self.asked[0] for x in ("Vault opened", "GET /secrets", "Dump (ann)")))
 
+    def test_a_name_in_bold_is_no_heading(self):
+        self.assertIn("**app01** opened", self._run("At 10:00 UTC **app01** opened the vault."))
+
     def test_the_section_stays_as_it_was(self):
         for answer in ("NONE", "None.", "", RuntimeError("no route"), "## A new report", "**Why it matters:** other"):
             self.assertEqual(self._run(answer), self.TEXT, answer)

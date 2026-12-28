@@ -1678,7 +1678,9 @@ PHASE_SYSTEM_PROMPT = (
     "ancestry where present, and say out loud where a link is inferred across a gap. "
     "Do not pad, and do not stop short of what the evidence shows. When phase_story has "
     "smaller_steps the chain is long: use up to about 1200 words, a paragraph per stage, and "
-    "follow it to its last step. Leave out no machine, cloud service or account that the chain "
+    "follow it to its last step. Begin with how it began: what the attacking address or account did "
+    "in the hours before the first command ran on a machine (a site scanned or attacked, a file "
+    "downloaded from it, sign-ins guessed), and whether that fits as the way in. Leave out no machine, cloud service or account that the chain "
     "reaches, and say each time where secrets, keys, tables, mail or files were read, copied or "
     "taken, where an account got new rights and who gave them, and what was put in place for "
     "later access. A smaller step that ordinary work explains gets no sentence.\n"
@@ -2349,12 +2351,13 @@ CHECK_CHARS = 200_000
 CHAIN_CHECK_PROMPT = (
     "You check one section of an incident report before it is printed. `text` is the section. `steps` are the steps of "
     "the attack chain that it tells, in order of time, and `evidence` are the event lines behind them. Find the steps "
-    "that `text` does not tell and that change what the reader must know or do: secrets, keys, tokens or an identity "
+    "that `text` does not tell and that change what the reader must know or do: how it began (a web site scanned or "
+    "attacked, a backup or an export downloaded from it, sign-ins guessed, before the first command ran); secrets, keys, tokens or an identity "
     "read or used; a vault, database, directory, mailbox or file store opened or searched; an account made, given "
-    "rights or reset; something put in place for later access; data copied or taken; a machine or service that the text "
+    "rights or reset; something put in place for later access; data or files of users collected, packed, copied or sent out; an image or a program placed where others run it; a machine or service that the text "
     "does not name. Leave out what the text already tells in other words, repeats, and steps that ordinary work "
     "explains.\n"
-    "Reply with the missing sentences only, as one to four short paragraphs in the style of the text: when (to the "
+    "Reply with the missing sentences only, as one to six short paragraphs in the style of the text: when (to the "
     "minute, UTC), where, which account or address, what, and whether it worked. State only what the steps and the "
     "evidence show, and call an attempt an attempt. No heading, no introduction. When nothing is missing, reply NONE.")
 
@@ -2383,7 +2386,7 @@ def _complete_chain(text, p, z, mask, chars, ask) -> str:
         raise
     except Exception:                                        # noqa: BLE001 -- the section is complete without it
         return text
-    if not more or more.upper().startswith("NONE") or "**" in more or more.startswith("#"):
+    if not more or more.upper().startswith("NONE") or re.search(r"(?m)^#|\*\*[^*\n]+:\*\*", more):   # a heading of its own
         return text
     return text.replace("**Why it matters:**", more + "\n\n**Why it matters:**", 1)
 
