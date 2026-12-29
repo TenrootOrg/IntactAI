@@ -118,7 +118,7 @@ lazy_re!(GITHUB_ACTION, r"[a-z0-9_]+\.[a-z0-9_]+");
 
 type Product = (&'static str, &'static [&'static str], &'static [&'static str]);
 /// `_PRODUCTS`: product, all of these fields, one of these
-const PRODUCTS: [Product; 68] = [
+const PRODUCTS: [Product; 71] = [
     ("keycloak", &["type", "realmid"], &["clientid", "userid", "ipaddress", "error", "sessionid"]),
     ("keycloak", &["operationtype", "resourcetype", "resourcepath"], &["realmid", "authdetailsuserid", "authdetailsipaddress", "authipaddress", "authuserid"]),
     ("pingone", &["actiontype", "resultstatus"], &["recordedat", "actorsuserid", "actorsusername", "actorsclientid", "correlationid"]),
@@ -142,6 +142,9 @@ const PRODUCTS: [Product; 68] = [
     ("onepassword", &["action", "objecttype", "objectuuid"], &["actoruuid", "actordetailsemail"]),
     ("onepassword", &["category", "type", "targetuseremail"], &["clientappname", "sessionuuid"]),
     ("bitwarden", &["type", "actinguserid"], &["ipaddress", "device", "object"]),
+    ("docusign", &["eventid", "object", "action", "accountid"], &["dataenvelopeid", "site", "integratorkey", "organizationid"]),
+    ("docusign", &["eventname", "envelopeid"], &["downloadtype", "source", "username"]),
+    ("workday", &["taskdisplayname", "systemaccount"], &["activityaction", "devicetype", "sessionid", "ipaddress", "requesttime"]),
     ("onelogin", &["eventtypeid"], &["actorusername", "actoruserid", "ipaddr", "username"]),
     ("databricks", &["servicename", "actionname"], &["useridentityemail", "auditlevel", "responsestatuscode"]),
     ("mongodb_atlas", &["eventtypename"], &["orgid", "groupid", "isglobaladmin", "remoteaddress"]),
@@ -515,6 +518,8 @@ fn says(p: &str, f: &Row) -> Said {
         "dropbox" => ([&["eventtypetag"], &["actoruseremail", "actoradminemail"], &["contextemail", "assetsdisplayname"], &["origingeolocationipaddress"], &[]], Some(&*DROPBOX_OK), Some(&*DROPBOX_BAD)),
         "onepassword" => ([&["action", "category"], &["useremail", "actordetailsemail", "targetuseremail"], &["itemuuid", "objectuuid"], &["clientipaddress", "sessionip"], &["type"]], Some(&*ONEPASSWORD_OK), Some(&*ONEPASSWORD_BAD)),
         "bitwarden" => ([&["type"], &["actinguserid"], &["itemid", "collectionid", "policyid", "memberid"], &["ipaddress"], &[]], Some(&*BITWARDEN_OK), Some(&*BITWARDEN_BAD)),
+        "docusign" => ([&["action", "eventname"], &["username", "dataactingusername", "userid"], &["dataenvelopeid", "envelopeid", "object"], &["ipaddress"], &["result"]], None, None),
+        "workday" => ([&["taskdisplayname"], &["systemaccount"], &["targetdescriptor", "targetworker"], &["ipaddress"], &[]], None, None),
         "onelogin" => ([&["eventtypeid"], &["actorusername", "username"], &["username", "appname", "rolename"], &["ipaddr"], &[]], Some(&*ONELOGIN_OK), Some(&*ONELOGIN_BAD)),
         "databricks" => ([&["actionname"], &["useridentityemail"], &["requestparamstargetusername", "requestparamsname", "servicename"], &["sourceipaddress"], &["responsestatuscode"]], Some(&*DATABRICKS_OK), Some(&*DATABRICKS_BAD)),
         "mongodb_atlas" => ([&["eventtypename"], &["username"], &["targetusername", "clustername", "whitelistentry", "orgid"], &["remoteaddress"], &[]], None, None),

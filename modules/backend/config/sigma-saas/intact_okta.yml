@@ -1001,3 +1001,154 @@ detection:
 falsepositives:
 - An administrator with a private VPN
 level: medium
+---
+title: Okta New Sign-in Method Added Through an Anonymous Network
+id: 560814ba-24bc-5afe-8d47-99a352138c49
+status: experimental
+description: A new telephone or computer was added as a sign-in method, and the request came through an anonymous network or a proxy. After a false call from the help desk, an attacker adds an own device
+  in this way. Call the person on a known number. If they did not do it, remove the device and end all sessions.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+- https://www.okta.com/en-au/blog/threat-intelligence/help-desks-targeted-in-social-engineering-targeting-hr-applications/
+- https://attack.mitre.org/techniques/T1098/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+- attack.t1556.006
+logsource:
+  product: okta
+  service: intact
+detection:
+  s:
+    intact.event:
+    - user.mfa.factor.activate
+    - user.mfa.factor.enroll
+    - device.enrollment.create
+    saas.securitycontextisproxy: 'true'
+  bad:
+    intact.ok: 'false'
+  condition: s and not bad
+falsepositives:
+- A person who uses a VPN service for all work
+level: high
+---
+title: Okta New Sign-in Methods of Several Users From One Address (counted event)
+name: intact_okta_new_sign_in_methods_of_several_users_from_one_address
+id: 83add5a9-94f2-5223-a47e-4c33446e2f59
+status: experimental
+description: 'Counted by: Okta New Sign-in Methods of Several Users From One Address'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defense-against-shinyhunters-cybercrime-saas
+- https://attack.mitre.org/techniques/T1098/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+- attack.t1556.006
+logsource:
+  product: okta
+  service: intact
+detection:
+  s:
+    intact.event:
+    - user.mfa.factor.activate
+    - user.mfa.factor.enroll
+    intact.ip|exists: true
+  bad:
+    intact.ok: 'false'
+  condition: s and not bad
+level: informational
+---
+title: Okta New Sign-in Methods of Several Users From One Address
+id: b6ec17c8-f789-5ded-bd41-e9c2c8f99135
+status: experimental
+description: Three or more users got a new sign-in method from the same address within ten minutes. An attacker who calls one person after the other does this. An office where new persons start on the same
+  day does it also. Ask the users.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defense-against-shinyhunters-cybercrime-saas
+- https://attack.mitre.org/techniques/T1098/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+- attack.t1556.006
+correlation:
+  type: value_count
+  rules:
+  - intact_okta_new_sign_in_methods_of_several_users_from_one_address
+  group-by:
+  - intact.ip
+  timespan: 10m
+  condition:
+    gte: 3
+    field: intact.actor
+falsepositives:
+- New persons who start on the same day
+level: medium
+---
+title: Okta Password and Sign-in Methods of One User Both Reset (counted event)
+name: intact_okta_password_and_sign_in_methods_of_one_user_both_reset
+id: e738d683-b773-542e-8e7e-7a23c5cde702
+status: experimental
+description: 'Counted by: Okta Password and Sign-in Methods of One User Both Reset'
+references:
+- https://www.okta.com/en-au/blog/threat-intelligence/help-desks-targeted-in-social-engineering-targeting-hr-applications/
+- https://cloud.google.com/blog/topics/threat-intelligence/defense-against-shinyhunters-cybercrime-saas
+- https://attack.mitre.org/techniques/T1098/
+- https://attack.mitre.org/techniques/T1556/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1098
+- attack.t1556.006
+logsource:
+  product: okta
+  service: intact
+detection:
+  s:
+    intact.event:
+    - user.account.reset_password
+    - user.mfa.factor.reset_all
+    - user.account.expire_password
+    intact.object|exists: true
+  bad:
+    intact.ok: 'false'
+  condition: s and not bad
+level: informational
+---
+title: Okta Password and Sign-in Methods of One User Both Reset
+id: ebf747d7-ef35-5152-88b7-2f83e3816d54
+status: experimental
+description: The password of a user and the sign-in methods of the same user were reset within one hour. After this, a person who only made a call to the help desk controls the account. Ask the help desk
+  how it made sure who the person was, and look at the next sign-ins.
+references:
+- https://www.okta.com/en-au/blog/threat-intelligence/help-desks-targeted-in-social-engineering-targeting-hr-applications/
+- https://cloud.google.com/blog/topics/threat-intelligence/defense-against-shinyhunters-cybercrime-saas
+- https://attack.mitre.org/techniques/T1098/
+- https://attack.mitre.org/techniques/T1556/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1098
+- attack.t1556.006
+correlation:
+  type: value_count
+  rules:
+  - intact_okta_password_and_sign_in_methods_of_one_user_both_reset
+  group-by:
+  - intact.object
+  timespan: 1h
+  condition:
+    gte: 2
+    field: intact.event
+falsepositives:
+- A person who lost the telephone and forgot the password
+level: medium

@@ -26,6 +26,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("google_workspace", "Google Workspace audit log"), ("gcp", "Google Cloud audit log"), ("aws", "AWS CloudTrail"),
     ("azure/signinlogs", "Microsoft Entra ID sign-ins"), ("azure/riskdetection", "Microsoft Entra ID risk detections"),
     ("azure/auditlogs", "Microsoft Entra ID audit log"), ("azure", "Azure activity or resource log"), ("m365", "Microsoft 365 audit log"),
+    ("docusign", "DocuSign Monitor events"), ("workday", "Workday activity log"),
     ("okta", "Okta system log"), ("onelogin", "OneLogin events"), ("github", "GitHub audit log"), ("github_webhook", "GitHub webhook events"),
     ("bitbucket", "Bitbucket audit log"), ("cisco/duo", "Duo administrator log"), ("cisco", "Cisco firewall or device log"), ("fortigate", "FortiGate log"),
     ("fortios", "FortiGate log"), ("zeek", "Zeek network log"), ("esxi", "VMware ESXi log"), ("opencanary", "OpenCanary honeypot log"),

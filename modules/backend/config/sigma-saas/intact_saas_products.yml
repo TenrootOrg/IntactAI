@@ -4516,3 +4516,159 @@ detection:
 falsepositives:
 - A new system for releases
 level: medium
+---
+title: DocuSign Many Signed Documents Downloaded by One User (counted event)
+name: intact_docusign_many_signed_documents_downloaded_by_one_user
+id: 708d2e75-c0e3-5bd7-b9c5-5e45a6cea177
+status: experimental
+description: 'Counted by: DocuSign Many Signed Documents Downloaded by One User'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+- https://attack.mitre.org/techniques/T1213/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213
+- attack.t1530
+logsource:
+  product: docusign
+  service: intact
+detection:
+  s:
+    intact.event|re: (?i)^(?:downloaded|.*downloads? documents.*)$
+  condition: s
+level: informational
+---
+title: DocuSign Many Signed Documents Downloaded by One User
+id: 6bcfd8da-032c-5192-bd5b-7806d13a218b
+status: experimental
+description: One user downloaded 20 or more different envelopes with documents within one hour. Contracts hold names, prices and bank details. After a stolen sign-in, attackers take them to blackmail the
+  company. Ask the user, and end the sessions if they did not do it.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+- https://attack.mitre.org/techniques/T1213/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - intact_docusign_many_signed_documents_downloaded_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 20
+    field: intact.object
+falsepositives:
+- A program that stores the signed contracts of the company
+level: medium
+---
+title: Atlassian Whole Wiki Space or Site Exported
+id: be98ec5a-6f9e-5c52-bbbe-f828a46cfd7a
+status: experimental
+description: A user exported a whole space of the wiki or a copy of the whole site. Internal guides, names of systems and often passwords are in it. Ask the user, and make sure that the file is still in
+  the company.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defense-against-shinyhunters-cybercrime-saas
+- https://support.atlassian.com/security-and-access-policies/docs/track-organization-activities-from-the-audit-log/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.001
+logsource:
+  product: atlassian
+  service: intact
+detection:
+  s:
+    intact.event|re: (?i)^(?:\w+_)?(?:space|site|backup|project)\w*_(?:export(?:ed)?|download(?:ed)?|created_export)$|^space export(?:ed)?$|^\w*export\w*_(?:space|site|project)\w*$
+  condition: s
+falsepositives:
+- A move to another wiki
+level: medium
+---
+title: Workday Bank Account for the Pay Changed
+id: 4bd88d7c-bd44-5fe7-afb7-477c1beb8a79
+status: experimental
+description: A user changed the bank account that gets the pay. Employees do this from time to time. Attackers do it after they take over a sign-in, to steal the pay. Look for a password reset or a new
+  sign-in method of the same person before it. If there is one, call the person before the next pay day.
+references:
+- https://www.okta.com/en-au/blog/threat-intelligence/help-desks-targeted-in-social-engineering-targeting-hr-applications/
+- https://attack.mitre.org/techniques/T1657/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1657
+logsource:
+  product: workday
+  service: intact
+detection:
+  s:
+    intact.event|re: (?i)payment election|direct deposit|bank (?:account|detail)|pay(?:ment)? method
+  read:
+    saas.activityaction|re: (?i)^(?:read|view)$
+  condition: s and not read
+falsepositives:
+- An employee with a new bank
+level: low
+---
+title: Workday Bank Accounts of Several Persons Changed From One Address (counted event)
+name: intact_workday_bank_accounts_of_several_persons_changed_from_one_address
+id: ecebf7a3-1d1a-591c-8ef4-0c2a324d7c43
+status: experimental
+description: 'Counted by: Workday Bank Accounts of Several Persons Changed From One Address'
+references:
+- https://www.okta.com/en-au/blog/threat-intelligence/help-desks-targeted-in-social-engineering-targeting-hr-applications/
+- https://attack.mitre.org/techniques/T1657/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1657
+logsource:
+  product: workday
+  service: intact
+detection:
+  s:
+    intact.event|re: (?i)payment election|direct deposit|bank (?:account|detail)|pay(?:ment)? method
+    intact.ip|exists: true
+  read:
+    saas.activityaction|re: (?i)^(?:read|view)$
+  condition: s and not read
+level: informational
+---
+title: Workday Bank Accounts of Several Persons Changed From One Address
+id: 3b530195-4eb6-5359-9c45-7a1b1ee3c4dd
+status: experimental
+description: The bank accounts for the pay of three or more persons were changed from the same address within one day. This is how a theft of the pay looks. Stop the next payment for these persons, and
+  call them.
+references:
+- https://www.okta.com/en-au/blog/threat-intelligence/help-desks-targeted-in-social-engineering-targeting-hr-applications/
+- https://attack.mitre.org/techniques/T1657/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1657
+correlation:
+  type: value_count
+  rules:
+  - intact_workday_bank_accounts_of_several_persons_changed_from_one_address
+  group-by:
+  - intact.ip
+  timespan: 1d
+  condition:
+    gte: 3
+    field: intact.actor
+falsepositives:
+- An office where all persons use one address, after a message about the pay
+level: high

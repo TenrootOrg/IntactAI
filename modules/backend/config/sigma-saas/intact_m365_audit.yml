@@ -2748,3 +2748,62 @@ detection:
 falsepositives:
 - A program that reads a shared mailbox, for example of a help desk
 level: medium
+---
+title: M365 Several Notices About a New Sign-in Method Deleted (counted event)
+name: intact_m365_several_notices_about_a_new_sign_in_method_deleted
+id: 7280b530-6545-5693-ab7e-518bd3ad9a2e
+status: experimental
+description: 'Counted by: M365 Several Notices About a New Sign-in Method Deleted'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+- https://cloud.google.com/blog/topics/threat-intelligence/defense-against-shinyhunters-cybercrime-saas
+- https://attack.mitre.org/techniques/T1070/008/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  op:
+    Operation:
+    - SoftDelete
+    - HardDelete
+    - MoveToDeletedItems
+  a:
+    AffectedItems.Subject|re: (?i)(security (?:method|info) (?:was |has been )?(?:enrolled|added|updated|removed|deleted|changed)|new sign-?in|new device|(?:passkey|authenticator|sign-?in method|phone number|mfa|multi-?factor\w*|two-?(?:step|factor)\w*)
+      .{0,30}(?:added|registered|enrolled|changed|reset|turned (?:on|off))|password (?:was |has been )?(?:reset|changed)|unusual (?:sign-?in|activity))
+  b:
+    AffectedItems|re: (?i)(security (?:method|info) (?:was |has been )?(?:enrolled|added|updated|removed|deleted|changed)|new sign-?in|new device|(?:passkey|authenticator|sign-?in method|phone number|mfa|multi-?factor\w*|two-?(?:step|factor)\w*)
+      .{0,30}(?:added|registered|enrolled|changed|reset|turned (?:on|off))|password (?:was |has been )?(?:reset|changed)|unusual (?:sign-?in|activity))
+  condition: op and (a or b)
+level: informational
+---
+title: M365 Several Notices About a New Sign-in Method Deleted
+id: ed2fdaf5-f07d-5fc8-9c14-e5779e2a36df
+status: experimental
+description: One account deleted two or more mails about a new sign-in, a new device or a changed password within 30 minutes. A thief removes these mails, so that the owner does not see that a device was
+  added. Call the person, and look at the list of sign-in methods.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+- https://cloud.google.com/blog/topics/threat-intelligence/defense-against-shinyhunters-cybercrime-saas
+- https://attack.mitre.org/techniques/T1070/008/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.008
+correlation:
+  type: event_count
+  rules:
+  - intact_m365_several_notices_about_a_new_sign_in_method_deleted
+  group-by:
+  - UserId
+  timespan: 30m
+  condition:
+    gte: 2
+falsepositives:
+- A person who tidies up the mailbox after a new telephone
+level: medium

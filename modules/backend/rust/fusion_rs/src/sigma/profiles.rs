@@ -161,6 +161,8 @@ pub fn profiles(ev: &Event) -> Profiles {
         Some("gmail") => return only(|o| add!(o, "gmail", -, "intact")),
         Some("mongodb_atlas") => return only(|o| add!(o, "mongodb_atlas", -, "intact")),
         Some("netskope") => return only(|o| add!(o, "netskope", -, "intact")),
+        Some("docusign") => return only(|o| add!(o, "docusign", -, "intact")),
+        Some("workday") => return only(|o| add!(o, "workday", -, "intact")),
         Some("notion") => return only(|o| add!(o, "notion", -, "intact")),
         Some("onepassword") => return only(|o| add!(o, "onepassword", -, "intact")),
         Some("openai") => return only(|o| add!(o, "openai", -, "intact")),
