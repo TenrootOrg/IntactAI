@@ -53,6 +53,8 @@ class SourceCopy(unittest.TestCase):
         _w(f"{src}/data/intact.db")
         _w(f"{src}/config.yaml.pre-upgrade-backup", "token: LIVE")
         _w(f"{src}/install_20261117.log")
+        _w(f"{src}/modules/backend/app.py")
+        _w(f"{src}/modules/backend/secrets/.gitkeep")
         _w(f"{src}/modules/nginx/html/index.html")
         _w(f"{src}/modules/nginx/html/downloads/velociraptor")
         _w(f"{src}/modules/velociraptor/clients/linux/velociraptor")
@@ -81,6 +83,12 @@ class SourceCopy(unittest.TestCase):
         for rel in ("config.yaml", "config.yaml.pre-upgrade-backup", "install_20261117.log",
                     "modules/nginx/html/downloads", "modules/velociraptor/clients"):
             self.assertFalse(os.path.exists(os.path.join(self.out, rel)), rel)
+
+    def test_no_copy_of_the_source_has_a_secrets_folder(self):
+        # The release build refuses such a package, also when the folder holds only .gitkeep.
+        source = os.path.join(self.pkg, "source")
+        self.assertTrue(os.path.isfile(os.path.join(source, "backend", "app.py")))
+        self.assertEqual([r for r, _, _ in os.walk(source) if os.path.basename(r) == "secrets"], [])
 
     def test_tracked_data_files_ship_and_nothing_else_from_data(self):
         data = os.path.join(self.out, "data")

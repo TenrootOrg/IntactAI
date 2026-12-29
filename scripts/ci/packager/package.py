@@ -1588,7 +1588,9 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                         backend_src_in_repo,
                         f"{package_dir}/source/backend",
                         dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '.env*', '*.db*'),
+                        # secrets/ holds only .gitkeep here, and the release build
+                        # refuses a package with a folder of that name.
+                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '.env*', '*.db*', 'secrets'),
                     )
                 if os.path.isdir(frontend_src_in_repo):
                     shutil.copytree(

@@ -102,6 +102,7 @@ POLICY = {
     "case.case_log": READONLY,
     "case.get_case_risk": READONLY,
     "case.case_file_facts": READONLY,
+    "case.case_file_inside": READONLY,
     "case.get_zoom_targets": READONLY,
     "case.get_stories": READONLY,
     # The rows behind one finding: part of reading the finding.
