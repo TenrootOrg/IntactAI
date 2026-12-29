@@ -155,7 +155,7 @@ class Page(unittest.TestCase):
         for c in calls:
             self.assertIn("patchReportStatus(curInfo)", c)
             self.assertNotIn("drawTab", c)
-        js = ("const esc=s=>String(s); const window={};\n" + re.search(r"const _rpLab=.*?;\n", src).group(0)
+        js = ("const esc=s=>String(s), jsa=esc; const window={};\n" + re.search(r"const _rpLab=.*?;\n", src).group(0)
               + "\n".join(re.search(r"function %s\(.*?\n\}" % n, src, re.S).group(0)
                            for n in ("_reportKind", "_reportKindBadge", "reportHistoryHtml")) + """
 const H=[{id:'0123456789ab',label:'Report',at:'2026-09-30T10:12:00',kind:'ai',scope_label:'2016-09-24 → 2026-09-24'},

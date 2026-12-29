@@ -1263,7 +1263,7 @@ function caseEditForm(c){
       <div class="cfghint">Collections, imports and Fetch use event logs from this date on. Empty: no limit. Data that is already in the case stays.</div>
       <label>Description <span style="color:var(--muted)">(optional)</span></label><textarea id="cdf-desc" maxlength="2000" style="min-height:48px" placeholder="what this case is about">${esc(val('cdf-desc', typeof i.case_description==='string'?i.case_description:''))}</textarea>
       ${builtin?'':`<div id="cdf-access" style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--bd)"></div>`}
-      <div class="row" id="cdf-row" style="gap:6px;margin-top:10px"><button onclick="saveCaseDetails('${esc(i.case_id||'')}')">Save</button><button class="ghost" onclick="cdEdit('${esc(i.case_id||'')}')">Cancel</button></div>
+      <div class="row" id="cdf-row" style="gap:6px;margin-top:10px"><button onclick="saveCaseDetails('${jsa(i.case_id||'')}')">Save</button><button class="ghost" onclick="cdEdit('${jsa(i.case_id||'')}')">Cancel</button></div>
     </div>`;
 }
 async function saveCaseDetails(id){
@@ -1633,7 +1633,7 @@ function _evOnly(){ return _evList().filter(x=>!x.data_type); }
 function _evLinks(x){ return Array.isArray(x&&x.links)&&x.links.length?x.links:(x&&x.finding_id?[{finding_id:x.finding_id,finding_title:x.finding_title||''}]:[]); }
 function _evEventLink(l){
   const t=String(l.finding_title||l.finding_id);
-  return `<button type="button" class="elink" title="Open this event on the Timeline" onclick="evGoEvent('${esc(l.finding_id)}')">${esc(t.length>70?t.slice(0,70)+'…':t)}</button>`;
+  return `<button type="button" class="elink" title="Open this event on the Timeline" onclick="evGoEvent('${jsa(l.finding_id)}')">${esc(t.length>70?t.slice(0,70)+'…':t)}</button>`;
 }
 function _evMoreEvents(x){
   const L=_evLinks(x).slice(1);
@@ -1648,7 +1648,7 @@ function evLinkExisting(fid){
 function _evLinkPicker(fid){
   const L=_evOnly().filter(x=>!_evLinks(x).some(l=>l.finding_id===fid));
   if(!L.length) return '';
-  return `<span style="margin-left:10px;font-size:12px">or link a file that is already in Evidence: <select id="ev-link-sel" aria-label="File in Evidence" style="max-width:260px"><option value="">Select a file</option>${L.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select> <button class="ghost" data-needs="write" onclick="evLinkExisting('${esc(fid)}')">Link</button></span>`;
+  return `<span style="margin-left:10px;font-size:12px">or link a file that is already in Evidence: <select id="ev-link-sel" aria-label="File in Evidence" style="max-width:260px"><option value="">Select a file</option>${L.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select> <button class="ghost" data-needs="write" onclick="evLinkExisting('${jsa(fid)}')">Link</button></span>`;
 }
 function _dataList(){ return _evList().filter(x=>x.data_type); }
 const EV_NOTES='notes';
@@ -1689,7 +1689,7 @@ function _evLog(x){
   if(!x.data_type) return '';
   const L=x.log||{}, dt=L.data_type||x.data_type, t=dt==='auto'?'type detection in progress…':(EV_LOGTYPES.find(([k])=>k===dt)||[,'Logs'])[1];
   const busy=L.status==='running'||L.status==='pending', notes=dt===EV_NOTES, velo=dt===EV_VELO, pct=L.percent==null?'':`, ${+L.percent}% completed`;
-  const tog=(on,fn,w)=>`<button type="button" class="elink" aria-expanded="${on}" onclick="${fn}('${esc(x.id)}')">${on?'Hide':'Show'} ${w}</button>`;
+  const tog=(on,fn,w)=>`<button type="button" class="elink" aria-expanded="${on}" onclick="${fn}('${jsa(x.id)}')">${on?'Hide':'Show'} ${w}</button>`;
   const st=busy?`<span style="color:var(--muted)">${notes?'Intact condenses the notes…':velo?'import into Velociraptor in progress…':L.inside_total?`Intact reads file ${Math.min(L.inside_read+1,L.inside_total).toLocaleString()} of ${(+L.inside_total).toLocaleString()}${pct}…`:`Intact reads the file${pct}…`}</span>`
     :L.status==='failed'?`<span style="color:var(--crit)">${velo?'import failed':'Intact could not read the file'}: ${esc(L.error||'')}</span>`
     :L.status==='completed'&&velo?'Imported into Velociraptor and fused'
@@ -1704,7 +1704,7 @@ function _evLog(x){
   return `<div style="font-size:12px;margin:3px 0;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
     <span>${st}</span>
     <span style="color:var(--muted)" title="${notes?"What the customer said. Intact condenses it into facts for chat and the report: reported, not verified. It is never a detection":"Log data. Intact parses it into the case and fuses it like a collection. Only its detections go to the Timeline. Chat can search each row"}">${notes?'Incident notes':velo?'Velociraptor offline collection':'Log data: '+esc(t)}</span>
-    <label style="margin-left:auto;font-size:12px" title="${notes?'Selected: chat and the report read its facts. Not selected: Intact keeps it, but does not use it.':'Selected: the next Refusion fuses it and chat can search it. Not selected: Intact keeps it, but does not use it.'}"><input type="checkbox" style="width:auto" ${x.ai?'checked':''} onchange="evUseInAnalysis('${esc(x.id)}',this.checked)"/> Use in analysis</label></div>
+    <label style="margin-left:auto;font-size:12px" title="${notes?'Selected: chat and the report read its facts. Not selected: Intact keeps it, but does not use it.':'Selected: the next Refusion fuses it and chat can search it. Not selected: Intact keeps it, but does not use it.'}"><input type="checkbox" style="width:auto" ${x.ai?'checked':''} onchange="evUseInAnalysis('${jsa(x.id)}',this.checked)"/> Use in analysis</label></div>
     ${notice.map(n=>`<div style="font-size:12px;margin:2px 0">${n}</div>`).join('')}
     ${notes&&window._dtOpen===x.id?`<div id="dt-facts-${esc(x.id)}" style="font-size:12px;margin:4px 0 2px">${window._dtFacts&&window._dtFacts.id===x.id?_dtFactsHtml(window._dtFacts.facts):'<span style="color:var(--muted)">Intact gets the facts…</span>'}</div>`:''}
     ${!notes&&window._ddOpen===x.id&&D?`<div style="font-size:12px;margin:4px 0 2px;white-space:pre-wrap;padding-left:12px" title="The model wrote this from the file. Chat and the report read it">${esc(D.text)}</div>`:''}${_evInside(x)}${_evNotRead(L)}`;
@@ -1721,7 +1721,7 @@ function _evDetails(x){
     `Size: ${_evSize(x.size)}`,
     x.stored!==false&&x.sha256&&`SHA-256: <span class="t">${esc(x.sha256)}</span>`,
     x.added_by&&`Added ${whoAt(x.added_by, x.added_at, 'Added')}`, x.edited_by&&`Edited ${whoAt(x.edited_by, x.edited_at, 'Edited')}`].filter(Boolean);
-  return `<details style="font-size:12px;color:var(--muted)" ${_dtOpened.has(key)?'open':''} ontoggle="_dtOpened[this.open?'add':'delete']('${esc(key)}')"><summary style="cursor:pointer">Details</summary>${rows.map(r=>`<div style="padding:1px 0 1px 14px;overflow-wrap:anywhere">${r}</div>`).join('')}</details>`;
+  return `<details style="font-size:12px;color:var(--muted)" ${_dtOpened.has(key)?'open':''} ontoggle="_dtOpened[this.open?'add':'delete']('${jsa(key)}')"><summary style="cursor:pointer">Details</summary>${rows.map(r=>`<div style="padding:1px 0 1px 14px;overflow-wrap:anywhere">${r}</div>`).join('')}</details>`;
 }
 // An archive or a folder is one line; its files open under it. What is open stays open
 // when the list is drawn again (every 4 s while Intact reads).
@@ -1808,8 +1808,8 @@ function _evItem(x, inFolder){
       <b>${esc(x.name)}</b>
       ${[x.data_type?'':_evSrc(x.source, x.source_other), x.time||''].filter(Boolean).map(t=>`<span style="color:var(--muted);font-size:12px">${esc(t)}</span>`).join('')}
       <span style="margin-left:auto;display:flex;gap:12px;align-items:center;font-size:12px">
-        ${edit?'':`<button type="button" class="elink" onclick="evEditToggle('${esc(x.id)}')">Edit</button>`}
-        <button type="button" class="elink" title="Deletes the file from the Intact server" onclick="evDel('${esc(x.id)}')">Delete</button></span>
+        ${edit?'':`<button type="button" class="elink" onclick="evEditToggle('${jsa(x.id)}')">Edit</button>`}
+        <button type="button" class="elink" title="Deletes the file from the Intact server" onclick="evDel('${jsa(x.id)}')">Delete</button></span>
     </div>
     ${x.finding_id?`<div style="font-size:12px;margin:2px 0">Timeline event: ${_evEventLink({finding_id:x.finding_id,finding_title:x.finding_title})}</div>${more}`:more}
     <div style="font-size:12.5px;margin:3px 0">${esc(x.description||'')||'<span style="color:var(--muted)">no description</span>'}</div>
@@ -1818,7 +1818,7 @@ function _evItem(x, inFolder){
     ${_evDetails(x)}
     ${edit?`<div class="cfgcol" style="margin-top:6px">${_evFields('eve',x,false,!!x.finding_id)}
       ${x.finding_id?`<label style="margin-top:6px"><input type="checkbox" id="eve-unlink" style="width:auto"/> Unlink from the Timeline event</label>`:''}
-      <div class="row" id="eve-row" style="gap:6px;margin-top:6px"><button onclick="evSaveEdit('${esc(x.id)}')">Save</button><button class="ghost" onclick="evEditToggle('${esc(x.id)}')">Cancel</button></div></div>`:''}
+      <div class="row" id="eve-row" style="gap:6px;margin-top:6px"><button onclick="evSaveEdit('${jsa(x.id)}')">Save</button><button class="ghost" onclick="evEditToggle('${jsa(x.id)}')">Cancel</button></div></div>`:''}
   </div></div>`;
 }
 const EV_TYPE_TIP='The type that you select only gives a name to the findings. Intact imports a Velociraptor offline collection (.zip) into Velociraptor. If it has a password, use Velociraptor → Offline collection → Import. Notes: text files (.txt, .md, .eml, a chat export).';
@@ -1893,7 +1893,7 @@ function renderEvidence(info){
 }
 // One setting, on the Analysis tab and on the Evidence tab.
 function _evIncludeBox(info){
-  return `<label style="font-size:12px;white-space:nowrap" title="Adds an Evidence section with all items and their pictures to the report. The report does not send attached pictures to AI. Chat image review is optional. After you change this, regenerate the report."><input type="checkbox" class="ev-incl" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${esc(info.case_id)}',this.checked)"/> Include evidence in the report</label>`;
+  return `<label style="font-size:12px;white-space:nowrap" title="Adds an Evidence section with all items and their pictures to the report. The report does not send attached pictures to AI. Chat image review is optional. After you change this, regenerate the report."><input type="checkbox" class="ev-incl" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${jsa(info.case_id)}',this.checked)"/> Include evidence in the report</label>`;
 }
 function evToggleInclude(cid, on){
   fetch('/api/cases/'+encodeURIComponent(cid),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({include_evidence:!!on})})
@@ -2226,7 +2226,7 @@ function evAttachFiles(fid, files){
     const fd=new FormData(); fd.append('finding_id',fid);
     const post=fd=>fetch('/api/cases/'+encodeURIComponent(curInfo.case_id)+'/files',{method:'POST',body:fd}).then(_evJson)
       .then(item=>{ _evRefresh(L=>L.concat([item]));
-        if(box) box.insertAdjacentHTML('beforeend',`<div class="cfghint" style="margin-top:4px">Attached: <b>${esc(item.name)}</b> <button type="button" class="elink" onclick="closeFindingDetail();window._evEdit='${esc(item.id)}';window._evFilter='';setTab('evidence')">Add a description</button></div>`);
+        if(box) box.insertAdjacentHTML('beforeend',`<div class="cfghint" style="margin-top:4px">Attached: <b>${esc(item.name)}</b> <button type="button" class="elink" onclick="closeFindingDetail();window._evEdit='${jsa(item.id)}';window._evFilter='';setTab('evidence')">Add a description</button></div>`);
         toast('Evidence attached.'); })
       .catch(e=>toast('Intact could not attach '+file.name+': '+e.message,'error'));
     if(file.size>EV_CHUNKED){ _evSendChunked(fd, file, '', post); return; }
@@ -2268,10 +2268,10 @@ function reportHistoryHtml(info, viewing){
       ${_rpLab(x)?`<span class="sg-hint" style="border-style:solid">${esc(_rpLab(x))}</span>`:''}
       <span>${esc(String(x.at||'').replace('T',' ').slice(0,16))} UTC</span>${x.by?`<span class="whoat">by ${esc(x.by)}</span>`:''}
       ${_reportKindBadge(x.kind==='ai'?'ai':'offline')}${i===0?'<span style="color:var(--muted)">current</span>':''}
-      <span style="margin-left:auto;display:flex;gap:10px">${viewing&&viewing.id===x.id?'<b style="color:var(--acc)">Shown</b>':`<button class="dlbtn" style="padding:3px 12px;font-size:12px;border-color:var(--acc);color:var(--acc)" onclick="rpView('${cid}','${esc(x.id)}')">View</button>`}
+      <span style="margin-left:auto;display:flex;gap:10px">${viewing&&viewing.id===x.id?'<b style="color:var(--acc)">Shown</b>':`<button class="dlbtn" style="padding:3px 12px;font-size:12px;border-color:var(--acc);color:var(--acc)" onclick="rpView('${cid}','${jsa(x.id)}')">View</button>`}
         <details class="expmenu expright"><summary class="dlbtn" style="padding:3px 12px" title="Download this kept report">Export</summary>
           <div class="expitems" onclick="this.parentElement.open=false">${dl(x,'html','HTML')}${dl(x,'md','Markdown')}</div></details>
-        <button type="button" class="elink" title="Deletes this kept report from the Intact server" onclick="rpDelete('${cid}','${esc(x.id)}')">Delete</button></span></div>`).join('');
+        <button type="button" class="elink" title="Deletes this kept report from the Intact server" onclick="rpDelete('${cid}','${jsa(x.id)}')">Delete</button></span></div>`).join('');
   const isCur=!!(viewing&&H[0]&&H[0].id===viewing.id);
   const banner=viewing?`<div class="agnote">This is the ${_rpLab(viewing)?`<b>${esc(_rpLab(viewing))}</b> `:''}report of ${esc(String(viewing.at||'').replace('T',' ').slice(0,16))} UTC, ${isCur?'the current report':'not the current one'}. <button type="button" class="elink" onclick="rpBack()">${isCur?'Close':'Back to the current report'}</button></div>`:'';
   return `${banner}<details ${open||viewing?'open':''} ontoggle="window._rpHistOpen=this.open" style="margin:0 0 10px;border:1px solid var(--bd);border-radius:8px;padding:6px 10px">
@@ -2362,8 +2362,8 @@ function scopeBarHtml(info){
   const act=sc.find(s=>s.active)||{};
   return `<div class="scopebar">
       <span class="lbl">Scope</span>
-      <select onchange="switchScope('${esc(info.case_id)}',this.value)">${opts}</select>
-      ${act.id&&act.id!=='full'?`<button class="ghost" onclick="scopeDelete('${esc(info.case_id)}','${esc(act.id)}')" title="Deletes this scope, its report and its chat. Intact deletes no evidence.">Delete scope</button>`:''}
+      <select onchange="switchScope('${jsa(info.case_id)}',this.value)">${opts}</select>
+      ${act.id&&act.id!=='full'?`<button class="ghost" onclick="scopeDelete('${jsa(info.case_id)}','${jsa(act.id)}')" title="Deletes this scope, its report and its chat. Intact deletes no evidence.">Delete scope</button>`:''}
     </div>`;
 }
 async function switchScope(id,sid){
@@ -2487,7 +2487,7 @@ function genStatusHtml(elapsedS, phase, phaseElapsedS, cid, by){
       <div class="agtitle">${by?`Report generation in progress, started by ${esc(by)}`:'Report generation with the AI model in progress'} (${esc(since)})</div>${slow}
       <div class="agdetail">This usually takes one or two minutes.</div>
       <div class="agaction">The report updates automatically when it is ready. You can continue to work.${cid?`
-        <button class="ghost" style="margin-left:10px;font-size:12px;padding:4px 10px" onclick="regenReport('${esc(cid)}',true)"
+        <button class="ghost" style="margin-left:10px;font-size:12px;padding:4px 10px" onclick="regenReport('${jsa(cid)}',true)"
           title="If this attempt does not continue, start a new report. The previous report stays until the new one is ready.">Start a new report</button>`:''}</div>
     </div>`;
 }
@@ -3092,7 +3092,7 @@ function _tlPartsToggle(r){
   const open=!!(window._tlOpen||{})['p:'+r.finding_id];
   const done=ps.filter(p=>(p.validation||'pending')!=='pending').length;
   const noun=ps[0].kind==='file'?'files':/^Burst of /.test(r.title||'')?'detections':'rules';
-  return `<button type="button" class="elink" aria-expanded="${open}" title="${open?'Hide':'Show'} the ${ps.length} ${noun}. Each has its own verdict" onclick="event.stopPropagation();tlToggleParts('${esc(r.finding_id)}')">${open?'▾':'▸'} ${ps.length} ${noun}, ${done} of ${ps.length} reviewed</button>`;
+  return `<button type="button" class="elink" aria-expanded="${open}" title="${open?'Hide':'Show'} the ${ps.length} ${noun}. Each has its own verdict" onclick="event.stopPropagation();tlToggleParts('${jsa(r.finding_id)}')">${open?'▾':'▸'} ${ps.length} ${noun}, ${done} of ${ps.length} reviewed</button>`;
 }
 function tlToggleParts(fid){ window._tlOpen=window._tlOpen||{}; window._tlOpen['p:'+fid]=!window._tlOpen['p:'+fid]; tlPaint(); }
 function _tlRow(r, inGroup){
@@ -3100,8 +3100,8 @@ function _tlRow(r, inGroup){
   const vs=ps?[...new Set(ps.map(p=>p.validation||'pending'))]:null;
   const v=ps?(vs.length===1?vs[0]:''):(r.validation||'pending');   // mixed parts light nothing
   const supp=v==='false_positive'||v==='known';
-  const idsJs=ps?JSON.stringify(ps.map(p=>p.finding_id)).replace(/"/g,"&quot;"):'';
-  const seg=TL_STATES.map(([k,lbl])=>`<button class="s-${k} ${v===k?'on':''}" onclick="${ps?`tlValidateMany(${idsJs},'${k}')`:`tlValidate('${r.finding_id}','${k}')`}" title="${TL_TIPS[k]}${ps?` Sets ${lbl} on all ${ps.length} parts.`:''}">${lbl}</button>`).join('');
+  const idsJs=ps?esc(JSON.stringify(ps.map(p=>p.finding_id))):'';
+  const seg=TL_STATES.map(([k,lbl])=>`<button class="s-${k} ${v===k?'on':''}" onclick="${ps?`tlValidateMany(${idsJs},'${k}')`:`tlValidate('${jsa(r.finding_id)}','${k}')`}" title="${TL_TIPS[k]}${ps?` Sets ${lbl} on all ${ps.length} parts.`:''}">${lbl}</button>`).join('');
   const kids=(ps&&(window._tlOpen||{})['p:'+r.finding_id])?`<div class="tlgkids">${ps.map(p=>_tlRow(p,true)).join('')}</div>`:'';
   const row=_tlRowHtml(r, supp, seg);
   return kids?`<div class="tlgrp">${row}${kids}</div>`:row;
@@ -3127,18 +3127,18 @@ function _tlRowHtml(r, supp, seg){
   // A row with parts opens and closes like a group header when clicked (QA: the
   // click opened the same detail again instead of the rows); "Details" still opens it.
   const ps=_tlParts(r);
-  const act=ps?`tlToggleParts('${esc(r.finding_id)}')`:`openFindingDetail('${r.finding_id}')`;
+  const act=ps?`tlToggleParts('${jsa(r.finding_id)}')`:`openFindingDetail('${jsa(r.finding_id)}')`;
   const tip=ps?`Click to ${(window._tlOpen||{})['p:'+r.finding_id]?'hide':'show'} its ${ps.length} parts. "Details" opens the full event`:'Click to see all details of the event';
-  const det=`<button type="button" class="elink" onclick="event.stopPropagation();openFindingDetail('${r.finding_id}')">Details</button>`;
+  const det=`<button type="button" class="elink" onclick="event.stopPropagation();openFindingDetail('${jsa(r.finding_id)}')">Details</button>`;
   return `<div class="tlrow ${supp?'suppressed':''} ${r.manual?'manual':''}">
       <code style="white-space:nowrap">${esc(r.ts||'—')}${_tlUntil(r)}</code>
       <div class="tlmeta" style="cursor:pointer" title="${esc(tip)}" onclick="${act}">
         <span>${r.is_new?'<span class="tlnew" title="New, or has new activity, after the last review of this group">New</span> ':''}<strong>${esc(r.host||'-')}</strong> ${r.phase?`<span style="color:var(--muted)">[${esc(r.phase)}]</span>`:''} ${esc(_tlTitle(r))} ${det}</span>
-        <span class="l2">${arts}${_tlLoggedAs(r)}${_tlPartsToggle(r)}${r.reopened?'<span class="sg-hint" style="border-color:#d29922;color:#e3b341" title="There is a new occurrence after your last verdict. Set the verdict again.">Open again</span>':''}${r.manual?'<span class="tlplain" title="An analyst added this event">manual</span>':''}${(r.hits||1)>1?`<span class="tlplain" title="Hits in this episode. The detection stays one row until it has no activity for 4 hours">${Number(r.hits).toLocaleString()} hits</span>`:''}${_tlDecision(r)}${r.evidence?`<button type="button" class="elink" title="Opens the evidence attached to this event" onclick="event.stopPropagation();evShowFor('${esc(r.finding_id)}')">${ICON.clip}${r.evidence} evidence item(s)</button>`:''}${r.notes?`<span class="tlplain">Note: ${esc(r.notes)}</span>`:''}</span>
+        <span class="l2">${arts}${_tlLoggedAs(r)}${_tlPartsToggle(r)}${r.reopened?'<span class="sg-hint" style="border-color:#d29922;color:#e3b341" title="There is a new occurrence after your last verdict. Set the verdict again.">Open again</span>':''}${r.manual?'<span class="tlplain" title="An analyst added this event">manual</span>':''}${(r.hits||1)>1?`<span class="tlplain" title="Hits in this episode. The detection stays one row until it has no activity for 4 hours">${Number(r.hits).toLocaleString()} hits</span>`:''}${_tlDecision(r)}${r.evidence?`<button type="button" class="elink" title="Opens the evidence attached to this event" onclick="event.stopPropagation();evShowFor('${jsa(r.finding_id)}')">${ICON.clip}${r.evidence} evidence item(s)</button>`:''}${r.notes?`<span class="tlplain">Note: ${esc(r.notes)}</span>`:''}</span>
       </div>
       ${_tlSevChip(r.severity, _tlParts(r))}
       <span class="seg">${seg}${r.verdict_by?`<span style="display:block;text-align:right">${whoAt(r.verdict_by, r.verdict_at, 'Verdict')}</span>`:''}</span>
-      ${r.manual?`<button type="button" class="elink xdel" title="Deletes this manual event from the Timeline" onclick="tlDelete('${r.finding_id}')">Delete</button>`:''}
+      ${r.manual?`<button type="button" class="elink xdel" title="Deletes this manual event from the Timeline" onclick="tlDelete('${jsa(r.finding_id)}')">Delete</button>`:''}
     </div>`;
 }
 // A detection that spread across hosts: a header above its host rows. The header
@@ -3149,7 +3149,7 @@ function _tlGroupHead(grp, members, open){
   const ids=members.map(m=>m.finding_id);
   const done=members.filter(m=>(m.validation||'pending')!=='pending').length;
   const weak=String(grp.link||'time only')==='time only';
-  const idsJs=JSON.stringify(ids).replace(/"/g,"&quot;");
+  const idsJs=esc(JSON.stringify(ids));
   const hosts=[...new Set(members.flatMap(m=>String(m.host||'').split(',').map(x=>x.trim()).filter(Boolean)))];
   const hits=members.reduce((n,m)=>n+(+m.hits||1),0);
   const sevs=['informational','low','medium','high','critical'];
@@ -3159,7 +3159,7 @@ function _tlGroupHead(grp, members, open){
   // mixed groups light nothing — "N of M reviewed" says how far along it is.
   const vs=[...new Set(members.map(m=>m.validation||'pending'))], same=vs.length===1?vs[0]:null;
   const btn=(k,l)=>`<button class="s-${k}${same===k?' on':''}" onclick="event.stopPropagation();tlValidateMany(${idsJs},'${k}')" title="${TL_TIPS[k]} ${k==='pending'?`Clears the verdict on all ${ids.length} events in this group.`:`Sets ${l} on all ${ids.length} events in this group. Each event keeps its own verdict.`}">${l}</button>`;
-  return `<div class="tlrow tlgroup" title="${open?'Hide':'Show'} the ${ids.length} events" onclick="tlToggleGroup('${esc(grp.id)}')">
+  return `<div class="tlrow tlgroup" title="${open?'Hide':'Show'} the ${ids.length} events" onclick="tlToggleGroup('${jsa(grp.id)}')">
       <code style="white-space:nowrap">${esc(members[0].ts||'—')}${_tlUntil({ts:members[0].ts,last,hits})}</code>
       <div class="tlmeta"><span><strong>${open?'▾':'▸'} ${esc(grp.name)}</strong> on ${esc(hosts.join(', '))}</span>
         <span class="l2"><span class="tlplain">${hosts.length} hosts, ${ids.length} events, ${hits.toLocaleString()} hits</span><span class="tlplain"${weak?'':' style="color:#56d364"'} title="${weak?'The same detection at almost the same time on more than one host. This is a correlation, not proof of a relation.':'The hosts share this identifier in their evidence.'}">${weak?'linked by time only':esc(grp.link)}</span><span class="tlplain">${done} of ${ids.length} reviewed</span>${_tlGroupDecision(members)}${_tlGroupNews(grp, members)}</span>
@@ -3184,7 +3184,7 @@ function _tlGroupNews(grp, members){
   const parts=[];
   if(nw.length) parts.push(`${nw.length} new event${nw.length===1?'':'s'}${newHosts.length?' ('+esc(newHosts.join(', '))+')':''}`);
   if(gr.length) parts.push(`${gr.length} event${gr.length===1?'':'s'} with new activity`);
-  const idsJs=JSON.stringify(members.map(m=>m.finding_id)).replace(/"/g,"&quot;");
+  const idsJs=esc(JSON.stringify(members.map(m=>m.finding_id)));
   return `<span class="tlnew" title="Since ${esc(n.reviewed?'your last review':'this group first appeared')} (${esc(n.since||'')})">New since ${n.reviewed?'your review':'it first appeared'}: ${parts.join(', ')}</span><button class="ghost" style="font-size:12px;padding:4px 10px" onclick="event.stopPropagation();tlMarkSeen(${idsJs})" title="Hides the New mark until there is a new change">Mark seen</button>`;
 }
 function tlMarkSeen(ids){
@@ -3298,7 +3298,7 @@ function openFindingDetail(fid){
       ${f.summary?`<p style="font-size:13px;margin:6px 0">${esc(f.summary)}</p>`:''}
       ${(f.mitre&&f.mitre.length)?`<div style="font-size:12px;color:var(--muted)">MITRE: ${f.mitre.map(esc).join(', ')}</div>`:''}
       ${(f.sources&&f.sources.length)?`<div style="font-size:12px;color:var(--muted)">Source: ${f.sources.map(esc).join(', ')}</div>`:''}
-      <div style="margin-top:10px"><label class="dlbtn" style="font-size:12px;cursor:pointer" title="Select a screenshot, e-mail or log. Intact attaches it to this event and its host, and makes its name from the event">${ICON.clip}Attach evidence<input type="file" multiple style="display:none" onchange="evAttachFiles('${esc(f.id||fid)}',this.files);this.value=''"/></label><span style="color:var(--muted);font-size:12px;margin-left:8px">or paste a picture (Ctrl+V)</span>
+      <div style="margin-top:10px"><label class="dlbtn" style="font-size:12px;cursor:pointer" title="Select a screenshot, e-mail or log. Intact attaches it to this event and its host, and makes its name from the event">${ICON.clip}Attach evidence<input type="file" multiple style="display:none" onchange="evAttachFiles('${jsa(f.id||fid)}',this.files);this.value=''"/></label><span style="color:var(--muted);font-size:12px;margin-left:8px">or paste a picture (Ctrl+V)</span>
       ${navigator.mediaDevices?.getDisplayMedia?`<button class="ghost" data-needs="write" onclick="Pilot.capture()" title="Select your Velociraptor tab and see a preview of one still image">Capture tab</button>`:''}${_evLinkPicker(f.id||fid)}<div id="ev-attach"></div></div>
       <h4 style="margin:14px 0 4px">Occurrences${more}</h4>
       ${occHtml}`;
@@ -3324,7 +3324,7 @@ function evPasteConfirm(fid, pic){
       <img src="${window._evPasteUrl}" alt="pasted picture" style="max-width:min(60%,520px);max-height:350px;border:1px solid var(--bd);border-radius:4px"/>
       <div style="flex:1"><div style="font-size:12px;margin-bottom:4px">Attach this pasted picture to the event?</div>
         <label style="font-size:12px">File name</label><input id="ev-paste-name" value="${esc(pic.name)}" maxlength="200" style="width:100%"/>
-        <div class="row" style="gap:6px;margin-top:6px"><button onclick="evPasteAttach('${esc(fid)}')">Attach</button><button class="ghost" onclick="evPasteCancel()">Cancel</button></div></div></div>`;
+        <div class="row" style="gap:6px;margin-top:6px"><button onclick="evPasteAttach('${jsa(fid)}')">Attach</button><button class="ghost" onclick="evPasteCancel()">Cancel</button></div></div></div>`;
 }
 function evPasteCancel(){
   if(window._evPasteUrl) URL.revokeObjectURL(window._evPasteUrl);

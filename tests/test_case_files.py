@@ -275,7 +275,7 @@ class Page(unittest.TestCase):
                            "_evEventLink", "_evMoreEvents", "_evIncludeBox", "listPage", "whoAt")] + \
                 [re.search(r"function %s\(.*?\}\n" % n, src).group(0) for n in ("_evSize", "_evSrc", "_evList", "_evOnly",
                                                                                   "_dataList", "_evLinks", "_dtFolderOf")]
-        js = ("const esc=s=>String(s); const window={}; let OUT=''; const $=()=>({set innerHTML(v){OUT=v}});"
+        js = ("const esc=s=>String(s), jsa=esc; const window={}; let OUT=''; const $=()=>({set innerHTML(v){OUT=v}});"
               "const api=()=>Promise.resolve({rows:[]}); let curInfo=null;\n" + "\n".join(parts) + "\n" + calls)
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as t:
             t.write(js)
@@ -449,7 +449,7 @@ renderData(curInfo); console.log(JSON.stringify([OUT]));""")
     def test_the_timeline_row_shows_its_evidence_count(self):
         with open(os.path.join(_ROOT, "modules/nginx/html/cases.html"), encoding="utf-8") as fh:
             src = fh.read()
-        self.assertIn("evShowFor('${esc(r.finding_id)}')\">${ICON.clip}${r.evidence}", src)
+        self.assertIn("evShowFor('${jsa(r.finding_id)}')\">${ICON.clip}${r.evidence}", src)
         # one click: the button IS the file picker — no second "choose file" form
         self.assertIn("${ICON.clip}Attach evidence<input type=\"file\" multiple", src)
         self.assertIn("fd.append('finding_id',fid)", src)
@@ -526,7 +526,7 @@ class PasteConfirm(unittest.TestCase):
         fns = "\n".join(re.search(r"function %s\(.*?\n\}" % n, src, re.S).group(0)
                         for n in ("evPasteConfirm", "evPasteCancel", "evPasteAttach"))
         js = ("""class File{constructor(p,n,o){this.name=n;this.type=o.type;}}
-const esc=s=>String(s); const window={}; const URL={createObjectURL:()=>'blob:x',revokeObjectURL:()=>{}};
+const esc=s=>String(s), jsa=esc; const window={}; const URL={createObjectURL:()=>'blob:x',revokeObjectURL:()=>{}};
 let BOX={innerHTML:''}; const inputs={}; const sent=[];
 const $=sel=>sel==='#ev-attach'?BOX:(sel==='#ev-paste'?{remove(){BOX.innerHTML='';}}:null);
 const document={getElementById:id=>inputs[id]||null};

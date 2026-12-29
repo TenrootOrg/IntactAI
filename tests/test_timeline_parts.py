@@ -202,7 +202,7 @@ class RowDisplay(unittest.TestCase):
             m = re.search(r"function %s\(.*?\n\}" % re.escape(name), src, re.S)
             self.assertTrue(m, name + " missing from cases.html")
             fns.append(m.group(0))
-        js = ("const esc=s=>String(s); const TL_STATES=[['pending','Pending'],['true_positive','True Positive'],"
+        js = ("const esc=s=>String(s).replace(/\"/g,'&quot;'), jsa=esc; const TL_STATES=[['pending','Pending'],['true_positive','True Positive'],"
               "['false_positive','False Positive'],['known','Known']]; window={}; const TL_TIPS={};\n" + "\n".join(fns) + """
 const row={finding_id:'grp1', title:'SIGMA: A (+1 related) on H', host:'H', ts:'t', severity:'high',
   parts:[{finding_id:'p1', title:'SIGMA: A', ts:'t', severity:'high', validation:'true_positive'},

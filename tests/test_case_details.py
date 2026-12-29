@@ -136,7 +136,7 @@ class Page(unittest.TestCase):
                  re.search(r"function _usd\([^\n]*", src).group(0)] + \
                 [re.search(r"function %s\(.*?\n\}" % n, src, re.S).group(0)
                  for n in ("orgOptionsHtml", "_aiCostChip", "_caseStatusColor", "caseBadgesHtml", "caseFactsHtml", "caseMetaHtml", "caseEditForm")]
-        js = "const esc=s=>String(s);\nlet _orgOpts=[{id:'root',name:'root'},{id:'OFM5G',name:'Acme'}];\n" + "\n".join(parts) + """
+        js = "const esc=s=>String(s), jsa=esc;\nlet _orgOpts=[{id:'root',name:'root'},{id:'OFM5G',name:'Acme'}];\n" + "\n".join(parts) + """
 console.log(JSON.stringify([
   caseMetaHtml({name:'old case'}),
   caseMetaHtml({case_status:'contained', case_severity:'high', case_owner:'Dan', case_description:'ransomware'}),

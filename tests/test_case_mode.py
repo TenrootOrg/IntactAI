@@ -164,7 +164,7 @@ class Page(unittest.TestCase):
                  re.search(r"function _usd\([^\n]*", src).group(0)] + \
                 [re.search(r"function %s\(.*?\n\}" % n, src, re.S).group(0)
                  for n in ("orgOptionsHtml", "_aiCostChip", "_caseStatus", "_caseStatusColor", "caseBadgesHtml", "caseMetaHtml", "caseEditForm", "_reportModeBadge")]
-        js = ("const esc=s=>String(s);\nlet _orgOpts=[{id:'root',name:'root'}];\n" + "\n".join(parts) + """
+        js = ("const esc=s=>String(s), jsa=esc;\nlet _orgOpts=[{id:'root',name:'root'}];\n" + "\n".join(parts) + """
 console.log(JSON.stringify([caseMetaHtml({}), caseMetaHtml({case_mode:'threat_hunting'}),
   caseEditForm({case_id:'c1', name:'a'}), caseEditForm({case_id:'c2', name:'b', case_mode:'threat_hunting'}),
   _reportModeBadge('# Threat Hunting Review — a\\\\n'), _reportModeBadge('# Incident Case Report — a\\\\n'),

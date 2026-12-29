@@ -14,8 +14,8 @@ const root = process.argv[2];
 const html = fs.readFileSync(path.join(root, 'modules/nginx/html/cases.html'), 'utf8');
 const a = html.indexOf('function genStatusHtml('), b = html.indexOf('function stopReportGenPoll(', a);
 assert.ok(a !== -1 && b > a, 'could not slice genStatusHtml');
-const genStatusHtml = new Function('esc', html.slice(a, b) + '\n; return genStatusHtml;')
-                      (s => String(s == null ? '' : s));
+const genStatusHtml = new Function('esc', 'jsa', html.slice(a, b) + '\n; return genStatusHtml;')
+                      (s => String(s == null ? '' : s), String);
 
 const failures = [];
 const check = (ok, why) => { if (!ok) failures.push(why); };

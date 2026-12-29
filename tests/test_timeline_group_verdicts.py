@@ -174,7 +174,7 @@ class Header(unittest.TestCase):
                for n in ("_tlRow", "_tlRowHtml", "_tlParts", "_tlPartsToggle", "_tlSevChip", "_tlGroupHead", "tlPaint",
                          "_tlEntries", "_tlChunk", "_tlMore", "_tlWatch",
                          "_tlUntil", "_tlGroupNews", "_tlLoggedAs", "_tlGroupDecision")]
-        js = ("const esc=s=>String(s);const TL_STATES=[['pending','Pending'],['true_positive','TP'],"
+        js = ("const esc=s=>String(s).replace(/\"/g,'&quot;'), jsa=esc;const TL_STATES=[['pending','Pending'],['true_positive','TP'],"
               "['false_positive','FP'],['known','Known']];const _tlDecision=()=>'';"
               "const _tlTitle=r=>r.title,TL_TIPS={};let OUT='';"
               "const $=()=>({set innerHTML(v){OUT=v},insertAdjacentHTML(w,v){OUT+=v},set textContent(v){}});\n"
