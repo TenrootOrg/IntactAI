@@ -4,6 +4,7 @@ Maintenance Routes - System maintenance and tool management endpoints
 """
 
 from flask import Blueprint, jsonify, request
+import contextlib
 import os
 import subprocess
 import threading
@@ -1210,13 +1211,48 @@ def _docker_system_df():
     return rows
 
 
+def _on_demand_images():
+    """{ref: bytes} of the images on this server that the backend starts itself.
+
+    They have a container only while they work, so Docker calls them unused and
+    `prune -a` deleted them: a purge took Presidio off a server, and its reports
+    then went to the model without the name check. No registry has intact-presidio,
+    so nothing brings it back."""
+    import config
+    from services.proc import run_command
+    found = {}
+    for ref in (config.get_presidio_image(), config.get_plaso_image(), config.get_dfir_o365rc_image()):
+        r = run_command(f"docker image inspect --format '{{{{.Size}}}}' {shlex.quote(ref)}", logger=None)
+        if r.get("success"):
+            found[ref] = int((r.get("stdout") or "0").strip() or 0)
+    return found
+
+
+@contextlib.contextmanager
+def _keep_on_demand_images():
+    """Hold each on-demand image with a container that never starts: Docker does
+    not prune an image that a container uses. No hold, no prune."""
+    from services.proc import run_command
+    held = []
+    try:
+        for ref in _on_demand_images():
+            r = run_command(f"docker create --network none {shlex.quote(ref)} true", logger=None)
+            if not r.get("success"):
+                raise RuntimeError(f"could not protect {ref}, no image was deleted")
+            held.append((r.get("stdout") or "").split()[-1])
+        yield
+    finally:
+        if held:
+            run_command("docker rm " + " ".join(held), logger=None)
+
+
 def _scan_docker_images():
     """Reclaimable image bytes (= unused images = what `image prune -a`
     would drop). The dashboard already shows in-use containers and their
     images stay tied to running services; only orphans are touched."""
     rows = _docker_system_df()
     row = rows.get("Images") or {}
-    bytes_ = _parse_size_string(row.get("Reclaimable", "0B"))
+    bytes_ = max(0, _parse_size_string(row.get("Reclaimable", "0B")) - sum(_on_demand_images().values()))
     total_count = row.get("TotalCount", "?")
     active = row.get("Active", "?")
     detail = f"{active}/{total_count} active; rest reclaimable on next deploy"
@@ -1264,6 +1300,7 @@ def _scan_docker_deep():
     for type_key in ("Images", "Build Cache"):
         row = rows.get(type_key) or {}
         bytes_ += _parse_size_string(row.get("Reclaimable", "0B"))
+    bytes_ = max(0, bytes_ - sum(_on_demand_images().values()))
     detail = (
         "All unused images + build cache + stopped-container layers. Does NOT "
         "touch volumes (data is preserved — use the Docker Volumes section for "
@@ -1564,7 +1601,8 @@ def _purge_docker_images(_):
     after a disk-pressure cleanup."""
     from services.proc import run_command
     before, _ = _scan_docker_images()
-    run_command("docker image prune -a -f", logger=None)
+    with _keep_on_demand_images():
+        run_command("docker image prune -a -f", logger=None)
     after, _ = _scan_docker_images()
     return max(0, before - after), ""
 
@@ -1652,7 +1690,13 @@ def _purge_docker_deep(_):
     # delete every unused NAMED volume too — including a stopped service's data
     # store (e.g. iris_iris_db_data) — which destroys real data. Volume cleanup
     # is handled safely (allow-listed) by the dedicated docker_volumes section.
-    run_command("docker system prune -a -f", logger=None)
+    # The four steps of `docker system prune -a`, one by one: it deletes stopped
+    # containers first, and with them the holds on the on-demand images.
+    run_command("docker container prune -f", logger=None)
+    run_command("docker network prune -f", logger=None)
+    with _keep_on_demand_images():
+        run_command("docker image prune -a -f", logger=None)
+    run_command("docker builder prune -af", logger=None)
     after = _docker_total_bytes()
     return max(0, before - after), ""
 
