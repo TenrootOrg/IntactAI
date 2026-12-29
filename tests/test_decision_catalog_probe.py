@@ -50,7 +50,7 @@ class Page(unittest.TestCase):
         r = subprocess.run(["node", "-e", HARNESS, store], capture_output=True, text=True, timeout=30)
         self.assertEqual(0, r.returncode, r.stderr)
         out = json.loads(r.stdout.strip().splitlines()[-1])
-        self.assertEqual(["✅ ", "⚠️ ", "⛔ ", ""], out["marks"])          # the AI model pickers use these
+        self.assertEqual(["tested", "blocked by policy", "failed", ""], out["marks"])          # the AI model pickers use these
         self.assertIn("entered here (ends in own1)", out["own"])
         # Another provider: the old key leaves the box; the page says there is none.
         self.assertEqual("", out["google"][0])

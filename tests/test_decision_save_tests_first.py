@@ -22,13 +22,14 @@ HARNESS = r"""
 const fs = require('fs');
 let store = null, init = null;
 global.Alpine = { store: (name, obj) => { if (name === 'settings') store = obj; } };
-global.document = { addEventListener: (ev, fn) => { if (ev === 'alpine:init') init = fn; } };
+global.document = { addEventListener: (ev, fn) => { if (ev === 'alpine:init') init = fn; }, getElementById: () => null };
+global.uiFieldError = () => {};
 global.window = { dispatchEvent() {} }; global.CustomEvent = function () {}; global.localStorage = { getItem: () => null, setItem: () => {} };
 eval(fs.readFileSync(process.argv[1], 'utf8'));
 if (init) init();
 const sc = JSON.parse(process.argv[2]);
 const calls = [], asked = [];
-global.confirm = (m) => { asked.push(m); return false; };
+global.confirm = (m) => { asked.push(m); return false; }; global.uiAsk = async m => confirm(m);
 global.fetch = async (url, opt) => {
   calls.push((opt && opt.method || 'GET') + ' ' + url);
   if (url.includes('/decision_model/test') || url.includes('/llm/test'))

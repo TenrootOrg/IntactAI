@@ -19,11 +19,12 @@ class VelociraptorTabClasses(unittest.TestCase):
         page = open(os.path.join(_HTML, "partials/settings.html"), encoding="utf-8").read()
         panel = page[page.index("<!-- Velociraptor Tab"):page.index("<!-- Cloud Tab -->")]
         css = open(os.path.join(_HTML, "css/tailwind.css"), encoding="utf-8").read()
+        css += "".join(re.findall(r"<style>(.*?)</style>", page, re.S))      # the page's own classes
         classes = set()
         for m in re.finditer(r'(?<!:)class="([^"]*)"', panel):
             classes.update(m.group(1).split())
         for m in re.finditer(r':class="([^"]*)"', panel):           # classes inside Alpine expressions
-            for quoted in re.findall(r"'([^']*)'", m.group(1)):
+            for quoted in re.findall(r"'([^']*)'", re.sub(r"[!=]==? *'[^']*'", "", m.group(1))):   # not a compared value
                 classes.update(quoted.split())
         classes = {c for c in classes if re.match(r"^[a-z][a-z0-9:\-./]*$", c) and not c.endswith(":")}
         escaped = lambda c: "." + c.replace(":", "\\:").replace(".", "\\.").replace("/", "\\/")

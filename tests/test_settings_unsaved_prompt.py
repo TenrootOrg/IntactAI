@@ -36,7 +36,7 @@ const tick = () => new Promise(r => setImmediate(r));
 global.document = { addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); },
                     getElementById: () => null, querySelectorAll: () => [], querySelector: () => null,
                     createElement: () => ({ style: {}, classList: { add(){}, remove(){} } }) };
-global.Alpine = { store: (n, o) => (o ? (stores[n] = o) : stores[n] || { load(){} }) };
+global.Alpine = { store: (n, o) => (o ? (stores[n] = o) : stores[n] || { load(){}, enter(){} }) };
 global.fetch = async (url, opt) => ({ ok: !(opt && opt.method === 'PUT') || putOk, status: 200,
                                       json: async () => ({}) });
 eval(fs.readFileSync(process.env.HTML + '/js/stores/app.js', 'utf8'));

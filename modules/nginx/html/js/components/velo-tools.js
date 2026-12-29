@@ -40,7 +40,7 @@
         if (!g) return this.tools ? 'Unknown: Velociraptor did not answer' : '';
         if (!g.here) return 'Not downloaded';
         return (this.complete(kind) ? 'On the Intact server' : g.here + ' of ' + g.total + ' on the Intact server')
-          + ' \u00b7 updated ' + new Date(g.updated_at * 1000).toLocaleDateString();
+          + ', updated ' + new Date(g.updated_at * 1000).toLocaleDateString();
       }
     };
   };

@@ -37,7 +37,7 @@ document.addEventListener('alpine:init', () => {
             // Nothing behind the lock can be reached with the keyboard either.
             const log = document.getElementById('workflow-logs-container');
             for (const el of document.body.children) {
-                if (el.id !== 'upgrade-lock' && !el.contains(log)) el.inert = true;
+                if (!['upgrade-lock', 'ui-notices'].includes(el.id) && !el.contains(log)) el.inert = true;
             }
             const w = Alpine.store('workflows');
             if (this.runId && !(w.modalOpen && w.currentRunId === this.runId)) w.viewLogs(this.runId);
