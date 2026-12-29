@@ -321,7 +321,7 @@ class ClientManager {
                     <div class="flex-1 min-w-0">
                         <div class="flex items-center gap-2 flex-wrap">
                             <span class="text-sm text-white" title="Client ID: ${safeClientId}">${safeHostname}</span>
-                            ${isOnline ? '' : '<span class="text-xs text-gray-400">offline</span>'}
+                            <span class="inline-flex items-center gap-1 text-xs ${isOnline ? 'text-green-400' : 'text-gray-400'}"><span class="inline-block w-2 h-2 rounded-full ${isOnline ? 'bg-green-400' : 'bg-gray-500'}"></span>${isOnline ? 'online' : 'offline'}</span>
                             ${labelChips}
                         </div>
                         ${!isOnline && this.offlineNote ? `<div class="text-xs" style="color:#f87171">${escapeHtml(this.offlineNote)}</div>` : ''}

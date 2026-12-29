@@ -34,6 +34,10 @@ const NOTE = 'Offline now. The schedule works for this machine only if it is onl
   assert.strictEqual(sched.split(NOTE).length - 1, 1, 'the red note is on the offline row only');
   assert(sched.includes('color:#f87171'), 'the note is red');
 
+  // each row says its state: whether a collection can start on it now
+  const state = name => /(online|offline)<\/span>/.exec(sched.slice(sched.indexOf('>' + name)))[1];
+  assert.deepStrictEqual([state('ONLINE-PC'), state('OFFLINE-PC')], ['online', 'offline'], 'state in each row');
+
   // every other picker keeps its default: online only, no note
   const other = await build({}, clients);
   assert(other.includes('ONLINE-PC') && !other.includes('OFFLINE-PC'), 'default stays online only');
