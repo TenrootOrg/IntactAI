@@ -461,7 +461,7 @@ fn json_obj(ln: &str, f: &mut Flattener) -> Line {
 }
 
 /// The line that a program wrote, where a collector (Docker, Kubernetes, Fluent Bit, Elastic, Sentinel) keeps it as one text.
-const SAID: [&str; 7] = ["log", "message", "Message", "MESSAGE", "LogMessage", "LogEntry", "event"];
+const SAID: [&str; 8] = ["log", "message", "Message", "MESSAGE", "LogMessage", "LogEntry", "event", "rawmsg"];
 
 /// Such a line is read as the log it is: JSON, or the line of a web server. The collector's own columns stay, and so
 /// does the line: some rules read the words. (Google's "textPayload" has a reader of its own.) Without this

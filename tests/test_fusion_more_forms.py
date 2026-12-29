@@ -374,6 +374,78 @@ class ProductAlerts(unittest.TestCase):
         self.assertEqual(levels(json.dumps(event(0))) & {"medium", "high", "critical"}, set())
 
 
+class LinesWithTheirTimeAndMachine(unittest.TestCase):
+    """A line without its time is in no timeline and in no counting rule"""
+
+    def one(self, text):
+        return read(text)[0]["n"]
+
+    def test_the_time_forms_of_databases_and_servers(self):
+        for line, want in {
+            "2026-04-15 12:02:55.244 CEST [23922] LOG:  database system was shut down": "2026-04-15T10:02:55",
+            "4961:M 30 May 2026 12:50:13.457 * Server started": "2026-05-30T12:50:13",
+            "161209 13:08:33 mysqld_safe Starting mysqld daemon": "2016-12-09T13:08:33",
+            "191015  9:46:45\t    13 Query\tSELECT 1": "2019-10-15T09:46:45",
+            "####<Mar 24, 2026 10:29:51,636 AM GMT> <Info> <Server> <wls-1> <AdminServer> <main> <started>": "2026-03-24T10:29:51",
+            "1798000000: New connection from 10.0.0.5:41234 on port 1883.": "2026-12-23T04:26:40",
+            "2026/12/01 10:00:00 listening on :8080": "2026-12-01T10:00:00",
+        }.items():
+            self.assertEqual(self.one(line + "\n" + line).get("ts"), want, line)
+
+    def test_a_time_with_its_zone_in_another_column(self):
+        self.assertEqual(rows({"time": "Wed Apr 15 09:58:51 2026", "tz": "GMT", "user": "ann@corp.example"})[0]["n"]["ts"], "2026-04-15T09:58:51")
+
+    def test_the_dhcp_server_of_windows(self):
+        out = read("ID,Date,Time,Description,IP Address,Host Name,MAC Address,User Name, TransactionID, QResult,Probationtime, CorrelationID,Dhcid.\n"
+                   "10,04/19/26,13:11:20,Assign,10.0.0.31,kali.corp.example,001122334455,,123,0,,,,,,,,,0\n"
+                   "10,04/19/26,13:12:20,Assign,10.0.0.32,pc-7.corp.example,001122334466,,124,0,,,,,,,,,0\n")
+        got = {r["n"].get("host"): r["n"] for r in out}
+        self.assertEqual((got["kali.corp.example"]["ts"], got["kali.corp.example"]["severity"]), ("2026-04-19T13:11:20", "medium"))
+        self.assertNotIn("severity", got["pc-7.corp.example"])
+
+    def test_the_machine_in_front_of_the_pairs(self):
+        self.assertEqual(self.one("<30>Dec  1 10:00:00 fw-1 app: a=1 b=2 c=3 src=203.0.113.9").get("host"), "fw-1")
+        for line in ("Dec  1 10:00:00 sshd[12]: a=1 b=2 c=3", "2026-12-01T10:00:00Z INFO a=1 b=2 c=3", "Dec  1 10:00:00 10.0.0.1 a=1 b=2 c=3"):
+            self.assertNotIn("host", self.one(line), line)
+
+    def test_symantec_says_who_is_the_source(self):
+        line = ("WEB-1,Event Description: [SID: 20521] Web Attack: Remote Code Execution attack blocked.,Local Host IP: 10.0.0.4,Local Host MAC: 00,Remote Host Name: ,"
+                "Remote Host IP: 203.0.113.9,Remote Host MAC: 00,%s,TCP,Intrusion ID: 0,Begin: 2026-12-01 10:00:00,End Time: 2026-12-01 10:00:00,Occurrences: 1,"
+                "Application: C:/x/w3wp.exe,Location: Default,User Name: ann,Domain Name: corp,Local Port: 443,Remote Port: 50000,CIDS Signature ID: 20521,"
+                "CIDS Signature string: Web Attack: Remote Code Execution,CIDS Signature SubID: 0,Intrusion URL: ,SHA-256: ,MD-5: ")
+        a, b = self.one(line % "Inbound"), self.one(line % "Outbound")
+        self.assertEqual((a["host"], a["src_ip"], a["dst_ip"], a["user"], a["severity"]), ("WEB-1", "203.0.113.9", "10.0.0.4", "ann", "medium"))
+        self.assertEqual((b["src_ip"], b["dst_ip"]), ("10.0.0.4", "203.0.113.9"))
+
+    def test_snort_without_a_header(self):
+        n = self.one('12/01-10:00:00.536335 ,1,1000006,0,"ET SCAN Probe",TCP,203.0.113.9,57263,10.0.0.4,22,00:25:90:3A:05:13,00:50:56:9D:A5:BE,0x72,***AP***,0x68,0xBC,,0x80C,127,0,55665,100,102400,,,,\n')
+        self.assertEqual((n["src_ip"], n["dst_ip"], n["severity"], n["ts"][4:]), ("203.0.113.9", "10.0.0.4", "low", "-12-01T10:00:00"))
+
+
+class LevelsThatAreNoAlarm(unittest.TestCase):
+    def level(self, **e):
+        return rows({"timestamp": "2026-12-01T10:00:00Z", "user": "ann", "src_ip": "10.0.0.7", **e})[0]["n"].get("severity")
+
+    def test_a_risk_counts_to_100(self):
+        self.assertEqual([self.level(alert_name="Weekly check", risk_score=s) for s in (15, 95)], ["low", "critical"])
+
+    def test_the_word_with_its_number(self):
+        self.assertEqual([self.level(alert_name="Page", threatseverity=s, riskscore=60) for s in ("None (0)", "High (75)")], ["informational", "high"])
+
+    def test_a_refused_connection_and_the_reputation_of_the_client(self):
+        line = 'date=2026-12-01 time=10:00:00 devname="fw1" type="%s" subtype="forward" level="notice" srcip=10.0.0.3 dstip=203.0.113.9 action="deny" crscore=30 crlevel="high" msg="denied by policy"'
+        self.assertEqual([read(line % t)[0]["n"]["severity"] for t in ("traffic", "utm")], ["informational", "high"])
+
+    def test_debug_is_no_level(self):
+        self.assertNotIn(self.level(**{"syslog.priority": 7, "message": "DROP IN=eth0"}), ("medium", "high", "critical"))
+
+    def test_the_way_into_a_wiki_is_no_http_verb(self):
+        event = {"author": {"name": "ann", "uri": "http://wiki.corp.example/users/ann"}, "type": {"action": "User deleted", "category": "Users"}, "affectedObjects": [], "source": "203.0.113.9",
+                 "method": "Browser", "timestamp": "2026-12-01T10:00:00Z"}
+        n = rows(event)[0]["n"]
+        self.assertEqual((n["src_ip"], n.get("severity")), ("203.0.113.9", None))
+
+
 class PathsAsTheRulesWriteThem(unittest.TestCase):
     def level(self, image, **more):
         return levels(json.dumps({"timestamp": "2026-12-01T10:00:00Z", "host": "h1", "EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Image": image,

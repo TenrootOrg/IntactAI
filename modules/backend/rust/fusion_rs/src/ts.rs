@@ -295,12 +295,43 @@ lazy_re!(EPOCH, r"\d{9,20}(\.\d+)?");
 lazy_re!(PS_DATE, r"/Date\((\d{9,14})");
 lazy_re!(ZONE_NAME, r"(?<!\s)\s*\b(GMT|UTC|Z)\s*$");
 lazy_re!(ISO_TS, r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})?$");
-lazy_re!(FRACTION, r"(\d{1,2}:\d{2}:\d{2})\.\d+");
+lazy_re!(FRACTION, r"(\d{1,2}:\d{2}:\d{2})[.,]\d+");
 lazy_re!(SPACES, r"\s+");
-lazy_re!(OFFSET, r"(.*\d{2}:\d{2}:\d{2}(?: [AP]M)?)\s*([+-]\d{2}):?(\d{2})$");
+lazy_re!(OFFSET, r"(.*\d{2}:\d{2}:\d{2}(?: [AP]M)?(?: \d{4})?)\s*([+-]\d{2}):?(\d{2})$");
 lazy_re!(FOURTEEN, r"20\d{12}(\.\d+)?");
-// "12/20/2026, 10:00:00 AM PST": the zones of the United States
-lazy_re!(US_ZONE, r"(.* [AP]M) ([ECMP])([SD])T$");
+// "12/20/2026, 10:00:00 AM PST", "2026-04-15 12:02:55.244 CEST"
+lazy_re!(NAMED_ZONE, r"(.*\d:\d{2}(?:[.,]\d+)?(?: [AP]M)?) \(?([A-Z]{3,5})\)?$");
+// What `date` prints: Wed Apr 15 12:02:55 CEST 2026
+lazy_re!(UNIX_DATE, r"([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d) ([A-Z]{3,5}) (\d{4})$");
+// The DHCP server of Windows: 04/19/26 13:11:13
+lazy_re!(SHORT_YEAR, r"(\d{1,2}/\d{1,2}/)(\d\d)([ ,-]+\d{1,2}:\d\d.*)$");
+
+/// The name of a time zone as an offset. The names are ambiguous; these are the readings Elastic and the vendors use.
+pub fn zone_name(z: &str) -> Option<&'static str> {
+    Some(match z.to_ascii_lowercase().as_str() {
+        "utc" | "gmt" | "z" | "wet" => "+00:00",
+        "west" | "bst" | "cet" => "+01:00",
+        "cest" | "eet" => "+02:00",
+        "eest" | "msk" => "+03:00",
+        "ist" => "+05:30",
+        "pkt" => "+05:00",
+        "ict" => "+07:00",
+        "sgt" | "hkt" | "awst" => "+08:00",
+        "jst" | "kst" => "+09:00",
+        "aest" => "+10:00",
+        "aedt" => "+11:00",
+        "nzst" => "+12:00",
+        "nzdt" => "+13:00",
+        "est" | "cdt" => "-05:00",
+        "edt" => "-04:00",
+        "cst" | "mdt" => "-06:00",
+        "mst" | "pdt" => "-07:00",
+        "pst" => "-08:00",
+        "akst" => "-09:00",
+        "hst" => "-10:00",
+        _ => return None,
+    })
+}
 
 /// `_ts`: any time an export writes -> "YYYY-MM-DDTHH:MM:SS" in UTC
 pub fn ts(v: &Val) -> Option<String> {
@@ -389,14 +420,17 @@ pub fn ts_text(v: &str) -> Option<String> {
         return None;                                       // every form below has digits
     }
     let t = s.replace('\u{202f}', " ");
+    let zoned = UNIX_DATE.begin(&t).and_then(|c| Some((format!("{} {}", c.get(1)?, c.get(3)?), c.get(2)?)))
+        .or_else(|| NAMED_ZONE.begin(&t).and_then(|c| Some((c.get(1)?.to_string(), c.get(2)?))));
+    if let Some((t, z)) = zoned {                          // a name nobody knows: the time as it is written
+        return ts_text(&format!("{t} {}", zone_name(z).unwrap_or("+00:00")));
+    }
+    if let Some(c) = SHORT_YEAR.begin(&t) {
+        return ts_text(&format!("{}20{}{}", c.get(1)?, c.get(2)?, c.get(3)?));
+    }
     let t = ZONE_NAME.sub(&t, |_| String::new());
     let t = FRACTION.sub(strip(&t), |c| c.get(1).unwrap().to_string());
     let t = SPACES.sub(&t, |_| " ".into());
-    let zoned = US_ZONE.begin(&t).and_then(|c| {
-        let hours = "ECMP".find(c.get(2)?)? + if c.get(3)? == "S" { 5 } else { 4 };
-        Some(format!("{} -0{hours}00", c.get(1)?))
-    });
-    let t = zoned.unwrap_or(t);
     if let Some(c) = OFFSET.begin(&t) {
         let (h, m) = (parse_int(c.get(2)?)?, parse_int(&format!("{}{}", &c.get(2)?[..1], c.get(3)?))?);
         let off = h * 60 + m;
@@ -481,10 +515,13 @@ pub fn yearless(mon: &str, day: &str, hms: &str) -> Option<String> {
     None
 }
 
-lazy_re!(HEADER_ISO, r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?");
+lazy_re!(HEADER_ISO, r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z| ?[+-]\d{2}:?\d{2})?");
 lazy_re!(HEADER_YEAR, r"[A-Z][a-z]{2}\s+\d{1,2}\s+\d{4}\s+\d{2}:\d{2}:\d{2}");
 lazy_re!(HEADER_EPOCH, r"(?:<\d+>)?1 (\d{10})\.\d+ \S");
 lazy_re!(HEADER_BSD, r"^(?:<\d+>)?([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}:\d{2}:\d{2})\b");
+// Redis before 4: "4961:M 30 May 12:50:13.457 * ..."; Snort: "09/04-21:45:37.536335"
+lazy_re!(HEADER_DAY, r"(?:\[\d+\] |\d+:[A-Z] )?(\d{1,2}) ([A-Z][a-z]{2}) (\d{2}:\d{2}:\d{2})\b");
+lazy_re!(HEADER_SNORT, r"(\d\d)/(\d\d)-(\d{2}:\d{2}:\d{2})\b");
 
 /// `_syslog_ts`
 pub fn syslog_ts(header: &str) -> Option<String> {
@@ -498,11 +535,23 @@ pub fn syslog_ts(header: &str) -> Option<String> {
     if let Some(m) = HEADER_EPOCH.begin(strip(header)) {
         return ts_text(m.get(1)?);
     }
-    let c = HEADER_BSD.begin(strip(header))?;
-    yearless(c.get(1)?, c.get(2)?, c.get(3)?)
+    let h = strip(header);
+    if let Some(c) = HEADER_BSD.begin(h) {
+        return yearless(c.get(1)?, c.get(2)?, c.get(3)?);
+    }
+    if let Some(c) = HEADER_DAY.begin(h) {
+        return yearless(c.get(2)?, c.get(1)?, c.get(3)?);
+    }
+    let c = HEADER_SNORT.begin(h)?;
+    yearless(MONTHS.get(usize::try_from(parse_int(c.get(1)?)? - 1).ok()?)?, c.get(2)?, c.get(3)?)
 }
 
 lazy_re!(LINE_ISO, r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?");
+lazy_re!(LINE_SLASH, r"\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}");        // Go, nginx
+// Forms of one product each, at the start of its lines: WebLogic, the DHCP server of Windows, MySQL 5.6, Sophos UTM, Mosquitto
+lazy_re!(LINE_OWN, concat!(r"####<([A-Z][a-z]{2} \d{1,2}, \d{4},? \d{1,2}:\d\d:\d\d[^>]{0,20})>|\d{1,5},(\d\d/\d\d/\d\d,\d\d:\d\d:\d\d),|",
+    r"(\d{6}\s+\d{1,2}:\d\d:\d\d)\b|(\d{4}:\d\d:\d\d-\d\d:\d\d:\d\d)\b|(1\d{9}): "));
+
 
 lazy_re!(CLF_TIME, r"\[(\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]");
 
@@ -520,6 +569,24 @@ pub fn line_ts(line: &str) -> Option<String> {
     }
     match iso {
         Some((a, b)) => ts_text(&line[a..b]),
-        None => syslog_ts(head(strip(line), 60)),
+        None => {
+            let line = strip(line);
+            if line.starts_with(|c: char| c == '#' || c.is_ascii_digit()) {
+                if let Some(c) = LINE_OWN.begin(line) {
+                    if let Some(t) = c.get(3) {            // 161209 13:08:33
+                        let (d, h) = (&t[..6], t[6..].trim_start());
+                        return ts_text(&format!("20{}-{}-{} {}{h}", &d[..2], &d[2..4], &d[4..], if h.len() < 8 { "0" } else { "" }));
+                    }
+                    if let Some(t) = c.get(4) {
+                        return ts_text(&format!("{}-{}-{} {}", &t[..4], &t[5..7], &t[8..10], &t[11..]));
+                    }
+                    return ts_text(&c.get(1).or_else(|| c.get(2)).or_else(|| c.get(5))?.replace(',', " "));
+                }
+            }
+            match LINE_SLASH.find(head(line, 80)) {
+                Some((a, b)) => ts_text(&line[a..b]),
+                None => syslog_ts(head(line, 60)),
+            }
+        }
     }
 }

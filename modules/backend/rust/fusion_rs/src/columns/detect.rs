@@ -303,9 +303,13 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
             by_field[*f].push((*rank, c.name.matches('.').count(), &c.name, i));
         }
     }
-    // CyberArk's audit writes the address of the person into "source"; in other logs that is the machine or the program that sent the row.
-    if cols.iter().any(|c| c.norm == "auditcode") {
-        if let Some((i, c)) = cols.iter().enumerate().find(|(_, c)| c.norm == "source") {
+    // CyberArk's audit writes the address of the person into "source"; in other logs that is the machine or the program that sent
+    // the row. Jira, Confluence and Bitbucket too, and they have no other column for it.
+    {
+        let cyberark = cols.iter().any(|c| c.norm == "auditcode");
+        let address = |c: &Col| c.texts.iter().find(|t| !strip(t).is_empty()).is_some_and(|t| shape(t) == Shape::Ip);
+        let free = by_field[const { field("src_ip") }].is_empty();
+        if let Some((i, c)) = cols.iter().enumerate().find(|(_, c)| c.norm == "source" && (cyberark || free && address(c))) {
             by_field[const { field("src_ip") }].push((0, 0, &c.name, i));
         }
     }

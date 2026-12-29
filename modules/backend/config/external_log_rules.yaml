@@ -536,9 +536,10 @@ native:
     reason: "HTTP methods are upper-case tokens (GET, POST, PROPFIND); a random mixed-case verb carrying a body is malware using HTTP as a covert channel"
     # Both cases required: FortiGate's "method" is the admin login method
     # (jsconsole, https, ssh) on rows that also carry a url. All-lower-case
-    # junk verbs are the trade.
+    # junk verbs are the trade. A plain word ("Browser", "System") is the way
+    # into a Jira or Confluence audit, "addEvents" a JSON-RPC call.
     fields: [http_method, method, cs-method, http.http_method, request_method, http.request.method]
-    match: '(?-i:(?=[A-Za-z]*[a-z])(?=[A-Za-z]*[A-Z])[A-Za-z]{3,})'
+    match: '(?-i:(?=[A-Za-z]*[a-z])(?=[A-Za-z]*[A-Z])(?![A-Z][a-z]+$)(?![a-z]{2,}(?:[A-Z][a-z]{2,})+$)[A-Za-z]{3,})'
     and:
       - fields: [uri, uri_path, cs-uri-stem, url, http.url, url.path, request_uri, c-uri, url.original]
         match: '/.*|https?://.*'
@@ -546,7 +547,8 @@ native:
     examples:
       fires: [{method: "hfKyMa", uri: "/", host: "www.sysmelook.com"}, {cs-method: "cxkdRBtq", cs-uri-stem: "/x"}]
       quiet: [{method: "GET", uri: "/"}, {method: "PROPFIND", uri: "/dav/"}, {method: "M-SEARCH", uri: "*"},
-              {method: "password", user: "root"}, {method: "jsconsole", url: "/api/v2/monitor"}]
+              {method: "password", user: "root"}, {method: "jsconsole", url: "/api/v2/monitor"},
+              {method: "Browser", uri: "http://wiki.corp.example/admin"}, {method: "addEvents", url: "https://push.example/"}]
 
   - id: encoded-post-body
     title: "Encoded blob POSTed to a web page"
@@ -922,6 +924,337 @@ native:
       fires: [{_path: "generic_dns_tunnels", dns_client: "10.0.0.7", domain: "t.example", bytes: 9632}]
       quiet: [{_path: "dns", query: "www.example.com"}, {_path: "tunnel"}]
 
+  - id: community-block-decision
+    title: "Address blocked for an attack pattern"
+    reason: "the blocking service (CrowdSec) recognised an attack on the web site or on sign-in and blocked the address; the internet does this all day, so it is no finding alone"
+    fields: [scenario]
+    match: '[\w.-]+/[\w.:-]+'
+    and:
+      - fields: [decisions, capacity, events_count, scenario_hash]
+        match: '.+'
+    severity: low
+    examples:
+      fires: [{scenario: "vendor/http-probing", capacity: 10, events_count: 11}]
+      quiet: [{scenario: "holiday/easter"}, {scenario: "peak load", capacity: 10}]
+
+  - id: community-block-exploit
+    title: "Address blocked for an exploit"
+    reason: "the same service names a known weakness, a web shell or code execution; look what the server answered"
+    fields: [scenario]
+    match: '[\w.-]+/.*(cve-\d{4}-\d+|backdoor|webshell|web-shell|rce|exploit|log4j|sqli).*'
+    and:
+      - fields: [decisions, capacity, events_count, scenario_hash]
+        match: '.+'
+    severity: medium
+    examples:
+      fires: [{scenario: "vendor/http-cve-2026-1234", capacity: 0, events_count: 1}]
+      quiet: [{scenario: "vendor/http-bad-user-agent", capacity: 1}, {scenario: "vendor/http-cve-2026-1234"}]
+
+  - id: intrusion-class-high
+    title: "Intrusion detection: malware or a break-in that worked"
+    reason: "the class of the signature (the class names of Snort and Suricata) says that a machine is infected or that the attack had success"
+    fields: [classtype, signature_class]
+    match: 'trojan-activity|command-and-control|domain-c2|exploit-kit|credential-theft|successful-(admin|user|recon-largescale)|targeted-activity|coin-mining'
+    severity: high
+    examples:
+      fires: [{classtype: "trojan-activity", msg: "ET MALWARE Loader Check-in", signatureId: 2030001}]
+      quiet: [{classtype: "misc-activity", msg: "ET INFO Update check"}, {classtype: "misc-attack", msg: "ET CINS Poor reputation"}]
+
+  - id: intrusion-class-medium
+    title: "Intrusion detection: attack attempt"
+    reason: "the class of the signature (the class names of Snort and Suricata) names an attack"
+    fields: [classtype, signature_class]
+    match: 'attempted-(admin|user)|web-application-attack|shellcode-detect|social-engineering|suspicious-login|default-login-attempt'
+    severity: medium
+    examples:
+      fires: [{classtype: "attempted-admin", msg: "ET EXPLOIT Router command injection", signatureId: 2030002}]
+      quiet: [{classtype: "not-suspicious", msg: "GPL FTP"}, {classtype: "protocol-command-decode"}]
+
+  - id: intrusion-class-low
+    title: "Intrusion detection: address with a bad name or a probe"
+    reason: "the class of the signature (the class names of Snort and Suricata): a probe or an address on a list; the internet does this all day"
+    fields: [classtype, signature_class]
+    match: 'misc-attack|attempted-recon|network-scan|bad-unknown|attempted-dos|denial-of-service|web-application-activity'
+    severity: low
+    examples:
+      fires: [{classtype: "misc-attack", msg: "ET CINS Poor Reputation IP group 35", signatureId: 2403334}]
+      quiet: [{classtype: "misc-activity"}, {classtype: "icmp-event"}]
+
+  - id: snort-alert-no-level
+    title: "Intrusion detection signature"
+    reason: "Snort's CSV has no level; the name of the signature says what it is"
+    fields: [snort_signature]
+    match: '.+'
+    severity: low
+    examples:
+      fires: [{snort_signature: "TCP connection", src_ip: "10.0.0.5"}]
+      quiet: [{signature: "TCP connection", src_ip: "10.0.0.5"}]
+
+  - id: firebox-attack-event
+    title: "Firewall: flood, scan or false address"
+    reason: "the firewall (WatchGuard) names an attack on itself or through it; at the edge of the network this is usual, from an inside address it is not"
+    fields: [firebox_message]
+    match: '.*(flood attack|ddos|port scan|address scan|ip scan|port probe|spoofing|source route attack|tear ?drop|land attack|ping of death).*'
+    severity: low
+    examples:
+      fires: [{firebox_message: "SYN flood attack against 192.0.2.7 from 203.0.113.9 detected."}, {firebox_message: "ARP spoofing attack detected, ip=10.0.0.10"}]
+      quiet: [{firebox_message: "Management user admin at 10.0.0.5 logged in"}, {message: "SYN flood attack detected"}]
+
+  - id: firebox-signature
+    title: "Firewall: attack or virus in the traffic"
+    reason: "the intrusion prevention or the virus scan of the firewall (WatchGuard) found something in this connection"
+    fields: [firebox_signature, firebox_virus]
+    match: '.+'
+    severity: medium
+    examples:
+      fires: [{firebox_signature: "EXPLOIT Animation file buffer overflow -1-2", src_ip: "10.0.1.2", action: "Deny"}, {firebox_virus: "Trojan.GenericKD", action: "Deny"}]
+      quiet: [{signature: "EXPLOIT x", src_ip: "10.0.1.2"}, {firebox_virus: ""}]
+
+  - id: endpoint-intrusion-attack
+    title: "Endpoint protection: attack over the network"
+    reason: "the network protection of the endpoint agent (Symantec) recognised an attack or the traffic of malware on this machine"
+    fields: [sep_signature]
+    match: '(?!Audit:).*(attack|infected|malicious|exploit|trojan|backdoor|ransom|botnet|web ?shell|command and control|cobalt|cve-?\d{4}).*'
+    severity: medium
+    examples:
+      fires: [{sep_signature: "Web Attack: Remote Code Execution CVE-2026-1234", host: "WEB-1"}, {sep_signature: "System Infected: Loader Activity 2"}]
+      quiet: [{sep_signature: "Audit: Vulnerability Scanner Activity"}, {signature: "Web Attack: x"}]
+
+  - id: endpoint-intrusion-scan
+    title: "Endpoint protection: scan or false address"
+    reason: "the network protection of the endpoint agent (Symantec) saw a port scan or a false ARP answer; inside the network that is a machine to look at"
+    fields: [sep_signature]
+    match: 'port ?scan.*|arp cache poison.*|.*spoofing.*|denial of service.*'
+    severity: low
+    examples:
+      fires: [{sep_signature: "Portscan", host: "PC-7"}, {sep_signature: "ARP Cache Poison"}]
+      quiet: [{sep_signature: "Audit: Tool Activity"}, {signature: "Portscan"}]
+
+  - id: endpoint-risk-left
+    title: "Malware found and not removed"
+    reason: "the endpoint agent (Symantec) found a file and could not remove it: \"Left alone\" or \"All actions failed\""
+    fields: [actual action]
+    match: 'left alone|all actions failed|action invalid|bad|.*fail(ed|ure).*'
+    and:
+      - fields: [risk name]
+        match: '.+'
+    severity: high
+    examples:
+      fires: [{Risk name: "Trojan.Gen", Actual action: "All actions failed", Computer name: "PC-7"}]
+      quiet: [{Risk name: "", Actual action: "Left alone"}, {Actual action: "Left alone"}]
+
+  - id: endpoint-risk-found
+    title: "Malware found"
+    reason: "the endpoint agent (Symantec) found a file and did something with it"
+    fields: [actual action]
+    match: 'quarantined|cleaned.*|deleted|access denied|blocked|process terminat.*|suspicious|pending repair.*'
+    and:
+      - fields: [risk name]
+        match: '.+'
+    severity: medium
+    examples:
+      fires: [{Risk name: "Trojan.Gen", Actual action: "Quarantined", Computer name: "PC-7"}]
+      quiet: [{Actual action: "Quarantined"}, {Risk name: "", Actual action: "Cleaned"}]
+
+  - id: sandbox-host-infected
+    title: "Firewall: machine downloaded malware"
+    reason: "the cloud sandbox of the firewall (Juniper) gives this machine a threat level of 7 or more of 10"
+    fields: [th]
+    match: '[7-9]|10'
+    and:
+      - fields: [client-ip, client-ip-str]
+        match: '.+'
+      - fields: [reason]
+        match: '.*(malware|c&?c|command|infect|botnet).*'
+    severity: high
+    examples:
+      fires: [{th: "7", client-ip: "10.0.0.7", reason: "malware", state: "added"}]
+      quiet: [{th: "2", client-ip: "10.0.0.7", reason: "malware"}, {th: "8", reason: "malware"}]
+
+  - id: security-feed-c2
+    title: "Traffic to an address on a list of control servers"
+    reason: "the list of the firewall (Juniper SecIntel) names the address as a control server of malware"
+    fields: [sub-category]
+    match: 'cc|c2|botnet|command.?and.?control|infected-hosts?'
+    and:
+      - fields: [category]
+        match: 'secintel'
+    severity: medium
+    examples:
+      fires: [{category: "secintel", sub-category: "CC", action: "BLOCK", source-address: "10.0.0.7"}]
+      quiet: [{category: "secintel", sub-category: "Blacklist", action: "BLOCK"}, {category: "web", sub-category: "CC"}]
+
+  - id: code-host-secret-open
+    title: "Secret found in a repository"
+    reason: "the code host found a key or a token in the code and nobody closed the alert. Change the key; the history of the repository keeps it"
+    fields: [secret_type]
+    match: '[a-z][a-z0-9_]{3,}'
+    and:
+      - fields: [state]
+        match: 'open'
+    severity: medium
+    examples:
+      fires: [{secret_type: "aws_access_key_id", state: "open", number: 4}]
+      quiet: [{secret_type: "aws_access_key_id", state: "resolved", resolution: "false_positive"}, {state: "open"}]
+
+  - id: endpoint-push-attack
+    title: "Endpoint protection stopped an attack"
+    reason: "the endpoint agent (Bitdefender) stopped a program, an exploit or network traffic because of what it did"
+    fields: [status, main_action, final_status]
+    match: '(avc|atc|atd|hd|hyperdetect|antiexploit|exploit|network|ransomware|sandbox)_?(blocked|deleted|quarantined|killed|disinfected)'
+    severity: medium
+    examples:
+      fires: [{status: "avc_blocked", module: "avc", computer_name: "PC-7", exploit_type: "AVC Blocked Exploit"}]
+      quiet: [{status: "uc_site_blocked", module: "uc"}, {status: "blocked"}]
+
+  - id: endpoint-push-web
+    title: "Endpoint protection stopped a false page or a scan"
+    reason: "the endpoint agent (Bitdefender) stopped a phishing or malware page, or a port scan"
+    fields: [status]
+    match: '(aph|http|portscan)_?blocked'
+    severity: low
+    examples:
+      fires: [{status: "aph_blocked", module: "aph", aph_type: "phishing"}, {status: "portscan_blocked", module: "fw"}]
+      quiet: [{status: "uc_site_blocked"}, {status: "traffic_allowed"}]
+
+  - id: browser-credential-entered
+    title: "Password entered that is known to be stolen or on a false page"
+    reason: "the protection of the browser saw a compromised password or a password on a page that is not the company's"
+    fields: [source]
+    match: 'compromised credentials?|credential (theft|phishing)|password reuse'
+    and:
+      - fields: [detection_type]
+        match: '.+'
+    severity: high
+    examples:
+      fires: [{source: "Compromised Credential", detection_type: "form", url: "https://login.example"}]
+      quiet: [{source: "Compromised Credential"}, {source: "Extension audit", detection_type: "extension"}]
+
+  - id: browser-phishing-page
+    title: "Phishing page opened"
+    reason: "the protection of the browser calls the page phishing"
+    fields: [detection_type]
+    match: 'phishing'
+    severity: medium
+    examples:
+      fires: [{detection_type: "phishing", source: "Phishing AI", url: "https://login.example"}]
+      quiet: [{detection_type: "form", source: "Phishing AI"}]
+
+  - id: siem-notable
+    reason: "a search of the SIEM (Splunk Enterprise Security) wrote this event into its list of findings; it gave no level"
+    fields: [search_name, source]
+    match: '.{6,}'
+    and:
+      - fields: [index]
+        match: 'notable'
+    severity: medium
+    only_without_severity: true
+    examples:
+      fires: [{index: "notable", source: "Access - Excessive Failed Logins - Rule", src: "203.0.113.9"}]
+      quiet: [{index: "main", source: "/var/log/auth.log"}, {index: "notable"}]
+
+  - id: siem-rule-alerting
+    title: "Rule of the SIEM fired"
+    reason: "a rule of the SIEM (Google SecOps) fired and it is one that makes alerts"
+    fields: [alertState]
+    match: 'alerting'
+    severity: medium
+    only_without_severity: true
+    examples:
+      fires: [{detection.alertState: "ALERTING", detection.ruleName: "suspicious_login"}, {detection: '[{"alertState": "ALERTING", "ruleName": "ip_match"}]'}]
+      quiet: [{detection.alertState: "NOT_ALERTING"}, {detection: '[{"alertState": "NOT_ALERTING"}]'}]
+
+  - id: endpoint-intel-match
+    title: "Threat intelligence matched on a machine"
+    reason: "the endpoint product (Tanium) found a file, a process or a connection of one of its threat rules"
+    fields: [Intel Name]
+    match: '.+'
+    and:
+      - fields: [Alert Id]
+        match: '.+'
+    severity: medium
+    examples:
+      fires: [{Intel Name: "Credential dump tool", Alert Id: "0000-1", Computer Name: "PC-7"}]
+      quiet: [{Intel Name: "Credential dump tool"}, {Alert Id: "0000-1"}]
+
+  - id: endpoint-customer-indicator
+    title: "Indicator of the company seen on a machine"
+    reason: "the endpoint product (CrowdStrike) saw a hash, an address or a domain that the company put on its own list"
+    fields: [eventType]
+    match: 'CustomerIOCEvent'
+    severity: medium
+    examples:
+      fires: [{metadata.eventType: "CustomerIOCEvent", event.ComputerName: "PC-7"}]
+      quiet: [{metadata.eventType: "AuthActivityAuditEvent"}]
+
+  - id: endpoint-automated-lead
+    title: "Endpoint protection joined several weak signals"
+    reason: "the endpoint product (CrowdStrike) put several signals of one machine together and calls them worth a look"
+    fields: [eventType, composite_id]
+    match: 'AutomatedLeadSummaryEvent|[^:]+:automated-lead:.+'
+    severity: medium
+    examples:
+      fires: [{metadata.eventType: "AutomatedLeadSummaryEvent", event.Name: "PC-7 at 2026-05-11"}, {composite_id: "aa:automated-lead:bb:cc"}]
+      quiet: [{composite_id: "aa:ind:bb:cc"}, {eventType: "UserActivityAuditEvent"}]
+
+  - id: mail-attachment-protect
+    title: "Mail gateway: malicious file in a mail"
+    reason: "the mail gateway (Mimecast) found a malicious file in a mail"
+    fields: [type]
+    match: 'attachment protect|av'
+    and:
+      - fields: [aggregateId, processingId]
+        match: '.+'
+      - fields: [fileName, sha256, virusFound]
+        match: '.+'
+    severity: medium
+    examples:
+      fires: [{type: "attachment protect", aggregateId: "a_1", fileName: "invoice.zip", sha256: "22a65c43"}]
+      quiet: [{type: "delivery", aggregateId: "a_1"}, {type: "attachment protect", aggregateId: "a_1"}]
+
+  - id: mail-user-report-malicious
+    title: "A person reported a malicious mail"
+    reason: "a person reported the mail and the mail protection agrees that it is malicious"
+    fields: [judgementStatus]
+    match: 'malicious'
+    severity: medium
+    examples:
+      fires: [{judgementStatus: "Malicious", overallStatus: "Auto-Remediated", subject: "New Secure Message"}]
+      quiet: [{judgementStatus: "Spam"}, {judgementStatus: "Safe"}]
+
+  - id: saas-compromised-credential
+    title: "Stolen password of an account"
+    reason: "the cloud proxy (Netskope) found the account in a list of stolen passwords"
+    fields: [alert_type, type]
+    match: 'compromised credentials?'
+    severity: medium
+    examples:
+      fires: [{alert_type: "Compromised Credential", user: "ann@corp.example"}]
+      quiet: [{alert_type: "policy"}, {type: "nspolicy"}]
+
+  - id: endpoint-risk-event
+    title: "Endpoint protection: security risk"
+    reason: "the endpoint product (Trend Micro) calls the event a risk, an intrusion or suspicious behaviour"
+    fields: [eventName]
+    match: '(SECURITY_RISK|SUSPICIOUS_BEHAVIOU?R|INTRUSION|MALWARE|DISRUPTIVE_APPLICATION|PREDICTIVE_MACHINE_LEARNING|RANSOMWARE)_DETECTION'
+    severity: medium
+    examples:
+      fires: [{eventName: "SECURITY_RISK_DETECTION", act: "Clean", endpointHostName: "PC-7"}]
+      quiet: [{eventName: "WEB_POLICY_VIOLATION", act: "Block"}, {eventName: "DetectionStarted"}]
+
+  - id: dhcp-attack-system
+    title: "Machine with the default name of an attack system got an address"
+    reason: "the DHCP server gave an address to a machine that has the default name of a system for attacks (Kali, Parrot): somebody connected it to this network"
+    fields: [Host Name, host_name, hostname, client_hostname]
+    match: '(kali|parrot|parrotos|blackarch|commando-?vm|pentoo|backbox|exegol)([.-].*)?'
+    and:
+      - fields: [MAC Address, mac_address, client_mac, chaddr]
+        match: '[0-9a-f:.-]{12,17}'
+    severity: medium
+    examples:
+      fires: [{ID: "10", Description: "Assign", Host Name: "kali.corp.example", MAC Address: "001122334455"}]
+      quiet: [{Host Name: "PC-7.corp.example", MAC Address: "001122334455"}, {Host Name: "kalimba", MAC Address: "001122334455"}, {hostname: "kali"}]
+
   - id: nested-severity
     reason: "a severity written inside a nested result (Chronicle security_result, alert evidence lists)"
     fields: [severity]
@@ -987,9 +1320,50 @@ layouts:
   - id: directory-exposure
     reason: "The same product's configuration findings: the level says how weak the configuration is, not that somebody attacks"
     line: '^(?P<syslog_header>[^"]{0,120})"0" "(?P<alert_id>\d+)" "(?P<forest>[^"]*)" "(?P<domain>[^"]*)" "(?P<exposure>[^"]*)" "(?P<exposure_level>critical|high|medium|low)" "(?P<object>[^"]*)" "\d+" "\d+" "(?P<reason>[^"]*)"(?P<message>.*)$'
+  - id: sep-intrusion-in
+    reason: "Symantec Endpoint Protection, intrusion lines: the machine is the first word, the direction says who is the source. As pairs, the site was the machine"
+    line: '^(?:(?P<syslog_header>.{0,120}?)SymantecServer: |\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\w+,)?(?P<host>[\w.-]+),Event Description: (?P<message>.*?),Local Host IP: (?:0\.0\.0\.0|(?P<dst_ip>[^,]*?)\.?),.*?Remote Host IP: (?:0\.0\.0\.0|(?P<src_ip>[^,]*?)\.?),.*?,(?P<direction>Inbound),(?P<protocol>[^,]*),.*?Begin(?: Time)?: (?P<timestamp>[^,]*),.*?Application: (?P<process>[^,]*),.*?User Name: (?P<user>[^,]*),.*?Local Port: (?P<dst_port>\d+),Remote Port: (?P<src_port>\d+),.*?CIDS Signature string: (?P<sep_signature>[^,]*)(?:,.*?Intrusion URL: (?P<url>[^,]*))?.*$'
+  - id: sep-intrusion-out
+    reason: "The same lines for traffic that leaves the machine"
+    line: '^(?:(?P<syslog_header>.{0,120}?)SymantecServer: |\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\w+,)?(?P<host>[\w.-]+),Event Description: (?P<message>.*?),Local Host IP: (?:0\.0\.0\.0|(?P<src_ip>[^,]*?)\.?),.*?Remote Host IP: (?:0\.0\.0\.0|(?P<dst_ip>[^,]*?)\.?),.*?,(?P<direction>Outbound|Unknown),(?P<protocol>[^,]*),.*?Begin(?: Time)?: (?P<timestamp>[^,]*),.*?Application: (?P<process>[^,]*),.*?User Name: (?P<user>[^,]*),.*?Local Port: (?P<src_port>\d+),Remote Port: (?P<dst_port>\d+),.*?CIDS Signature string: (?P<sep_signature>[^,]*)(?:,.*?Intrusion URL: (?P<url>[^,]*))?.*$'
+  - id: sep-traffic-in
+    reason: "Symantec Endpoint Protection, firewall lines"
+    line: '^(?:(?P<syslog_header>.{0,120}?)SymantecServer: |\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\w+,)?(?P<host>[\w.-]+),Local Host(?: IP)?: (?:0\.0\.0\.0|(?P<dst_ip>[^,]*?)\.?),Local Port: (?P<dst_port>\d*),.*?Remote Host IP: (?:0\.0\.0\.0|(?P<src_ip>[^,]*?)\.?),.*?Remote Port: (?P<src_port>\d*),.*?(?P<direction>Inbound),(?:Begin(?: Time)?: (?P<timestamp>[^,]*),)?.*?Application: (?P<process>[^,]*),(?:Rule: (?P<policy>[^,]*),.*?User Name: (?P<user>[^,]*),.*?)?Action: (?P<action>[^,]*).*$'
+  - id: sep-traffic-out
+    reason: "The same lines for traffic that leaves the machine"
+    line: '^(?:(?P<syslog_header>.{0,120}?)SymantecServer: |\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\w+,)?(?P<host>[\w.-]+),Local Host(?: IP)?: (?:0\.0\.0\.0|(?P<src_ip>[^,]*?)\.?),Local Port: (?P<src_port>\d*),.*?Remote Host IP: (?:0\.0\.0\.0|(?P<dst_ip>[^,]*?)\.?),.*?Remote Port: (?P<dst_port>\d*),.*?(?P<direction>Outbound|Unknown),(?:Begin(?: Time)?: (?P<timestamp>[^,]*),)?.*?Application: (?P<process>[^,]*),(?:Rule: (?P<policy>[^,]*),.*?User Name: (?P<user>[^,]*),.*?)?Action: (?P<action>[^,]*).*$'
+  - id: sep-behavior
+    reason: "Symantec Endpoint Protection, application and device control"
+    line: '^(?:(?P<syslog_header>.{0,120}?)SymantecServer: |\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\w+,)?(?P<host>[\w.-]+),(?P<local_ip>[\da-fA-F.:]+),(?P<action>Blocked|Allowed|Continue|Terminated|Ask|Bypass),(?P<message>[^,]*),(?P<operation>[^,]*),Begin(?: Time)?: (?P<timestamp>[^,]*),End(?: Time)?: [^,]*,Rule: (?P<policy>[^,]*),\d+,(?P<process>[^,]*),\d+,[^,]*,(?P<target>.*?),User(?: Name)?: (?P<user>[^,]*),.*$'
+  - id: firebox-traffic
+    reason: "WatchGuard Firebox, traffic lines: two zones, then protocol, sizes, addresses, ports"
+    line: '^(?:<\d+>)?(?P<syslog_header>[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+\S*) (?P<host>\S+)(?: \S+)? \((?P<timestamp>\d{4}-\d\d-\d\dT[\d:]+)\) (?P<process>[\w-]+)(?:\[\d+\])?: msg_id="(?P<msg_id>[\w-]+)" (?P<action>Allow|Deny) (?P<src_zone>\S+) (?P<dst_zone>\S+) (?:\d+ )?(?P<protocol>tcp|udp|icmp|\d+)(?: \d+)* (?P<src_ip>[\d.]{7,15}|[\da-f]*:[\da-f:]+) (?P<dst_ip>[\d.]{7,15}|[\da-f]*:[\da-f:]+)(?: (?P<src_port>\d+) (?P<dst_port>\d+))?(?:(?=.*? signature_name="(?P<firebox_signature>[^"]*)")|)(?:(?=.*? virus="(?P<firebox_virus>[^"]*)")|)(?:(?=.*? dstname="(?P<dest_host>[^"]*)")|)(?:(?=.*? path="(?P<uri_path>[^"]*)")|) (?P<message>.*)$'
+  - id: firebox-attack
+    reason: "WatchGuard Firebox, attacks: the address is in the sentence"
+    line: '^(?:<\d+>)?(?P<syslog_header>[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+\S*) (?P<host>\S+)(?: \S+)? \((?P<timestamp>\d{4}-\d\d-\d\dT[\d:]+)\) (?P<process>[\w-]+)(?:\[\d+\])?: msg_id="(?P<msg_id>[\w-]+)" (?P<firebox_message>.*?(?:attack|scan|probe|spoofing).*?(?:from |ip=)(?P<src_ip>[\d.]{7,15}|[\da-f]*:[\da-f:]+).*)$'
+  - id: barracuda-firewall
+    reason: "Barracuda, lines of the network firewall"
+    line: '^(?:<\d+>)?(?P<timestamp>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)? [+-]\d{4}) +(?P<host>\S+) NF (?P<log_level>[A-Z]+) (?P<protocol>[A-Z]+) (?P<src_ip>[\da-fA-F.:]+) (?P<src_port>\d+) (?P<dst_ip>[\da-fA-F.:]+) (?P<dst_port>\d+) (?P<action>[A-Z]+) (?P<policy>\S+) (?P<message>.*)$'
+  - id: weblogic-log
+    reason: "Oracle WebLogic server log"
+    line: '^####<(?P<timestamp>[^>]+)> <(?P<log_level>\w+)> <(?P<subsystem>[^>]*)> <(?P<host>[^>]*)> <(?P<server_name>[^>]*)> <(?P<text>.*)>? *$'
+  - id: snort-csv
+    reason: "Snort's alert_csv (no header), documented field order. As a table without names, no alert had an address"
+    line: '^\d\d/\d\d(?:/\d\d)?-\d\d:\d\d:\d\d\.\d+ ?,\d+,\d+,\d+,("[^"]*"|[^,]*),[A-Z]+,'
+    delimiter: ","
+    columns:
+      default: [syslog_header, generator_id, signature_id, signature_rev, snort_signature, protocol, src_ip, src_port, dst_ip, dst_port, eth_src, eth_dst,
+                eth_len, tcp_flags, tcp_seq, tcp_ack, tcp_len, tcp_window, ttl, tos, ip_id, dgm_len, ip_len, icmp_type, icmp_code, icmp_id, icmp_seq]
+  - id: windows-dhcp
+    reason: "The DHCP server of Windows, DhcpSrvLog-*.log: its own header stands behind 30 lines of help"
+    line: '^\d{1,5},\d\d/\d\d/\d\d,\d\d:\d\d:\d\d,[^,]*,[\da-fA-F.:]*,[^,]*,[0-9A-Fa-f]*,'
+    delimiter: ","
+    columns:
+      default: [dhcp_event_id, date, time, description, ip_address, host_name, mac_address, user_name, transaction_id, q_result, probation_time,
+                correlation_id, dhcid, vendor_class_hex, vendor_class, user_class_hex, user_class, relay_agent, dns_error]
   - id: suricata-fast
     reason: "Suricata / Snort fast.log. As text, its alerts had no rule name, severity or addresses"
-    line: '^(?P<timestamp>\d\d/\d\d/\d{4}-\d\d:\d\d:\d\d)(\.\d+)?\s+(\[(?P<action>Drop|wDrop)\]\s+)?\[\*\*\]\s+\[(?P<signature_id>[\d:]+)\]\s+(?P<signature>.*?)\s+\[\*\*\]\s+(\[Classification: (?P<class>[^\]]*)\]\s+)?\[Priority: (?P<alert_severity>\d+)\]\s+\{(?P<proto>[^}]*)\}\s+(?P<src_ip>[\da-fA-F.:]+?)(:(?P<src_port>\d+))? -> (?P<dst_ip>[\da-fA-F.:]+?)(:(?P<dst_port>\d+))?\s*$'
+    line: '^((?P<timestamp>\d\d/\d\d/\d{4}-\d\d:\d\d:\d\d)|(?P<syslog_header>\d\d/\d\d-\d\d:\d\d:\d\d))(\.\d+)?\s+(\[(?P<action>Drop|wDrop)\]\s+)?\[\*\*\]\s+\[(?P<signature_id>[\d:]+)\]\s+(?P<signature>.*?)\s+\[\*\*\]\s+(\[Classification: (?P<class>[^\]]*)\]\s+)?\[Priority: (?P<alert_severity>\d+)\]\s+\{(?P<proto>[^}]*)\}\s+(?P<src_ip>[\da-fA-F.:]+?)(:(?P<src_port>\d+))? -> (?P<dst_ip>[\da-fA-F.:]+?)(:(?P<dst_port>\d+))?\s*$'
   - id: bind-query
     reason: "ISC BIND query log: who asked for which name"
     line: '^(?P<timestamp>\d\d-[A-Z][a-z]{2}-\d{4} \d\d:\d\d:\d\d)(\.\d+)?\s+(queries: )?(info: )?client (@0x[0-9a-f]+ )?(?P<src_ip>[\da-fA-F.:]+)#(?P<src_port>\d+) (\([^)]*\): )?(view \S+: )?query: (?P<query>\S+) IN (?P<qtype_name>\S+) (?P<flags>\S+)( \((?P<dst_ip>[^)]+)\))?'
@@ -1028,7 +1402,7 @@ layouts:
     line: '^(?P<text>(?P<timestamp>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d\d) (Logon|Server|Backup|spid\d+s?)\s+.*)$'
   - id: redis-log
     reason: "Redis / Valkey server log"
-    line: '^(?P<text>\d+:[XCSM] (?P<timestamp>\d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d)(\.\d+)? [.*#-] .*)$'
+    line: '^(?P<text>\d+:[XCSM] ((?P<timestamp>\d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d)|(?P<syslog_header>\d\d [A-Z][a-z]{2} \d\d:\d\d:\d\d))(\.\d+)? [.*#-] .*)$'
   - id: redis-monitor
     reason: "the output of Redis' MONITOR command"
     line: '^(?P<text>(?P<timestamp>\d{10})\.\d+ \[\d+ \S+\] ".*)$'

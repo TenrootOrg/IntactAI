@@ -13,7 +13,7 @@ pub const FIELDS: [(&str, &str); 18] = [
         edgestarttimestamp eventgeneratedtime alarmdate receivetime received messagetime systemtime \
         timecreated utctime datetime date eventcreated receipttime rt devicereceipttime devicetimestamp start starttime \
         firstseen firstpacketsecond logtime generatedtime occurred occured idtime timelocal timeiso8601 msg"),
-    ("src_ip", "trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress srcendpointip \
+    ("src_ip", "xrealip trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress srcendpointip \
         srcaddr sourceipaddress clientipaddress requestip principalip idorigh actionlocalip localaddressip4 \
         devicelocalip deviceinternalip senderip fromip useripaddress originip ipaddr accessdeviceip \
         threattargetipv4address localipaddress ip srchost initiatorip \
@@ -44,8 +44,8 @@ pub const FIELDS: [(&str, &str); 18] = [
         processcmdline command"),
     ("process", "processname imagefilename process image processexecutable executable initiatingprocessfilename \
         parentprocessname exe filename app"),
-    ("rule", "ruledescription alertname alerttitle rulename intrusionrulemessage alarmrulename detectionname \
-        threatname riskname threatcontentname signaturename signaturemsg protectionname riskeventtype \
+    ("rule", "ruledescription attackname alertname alerttitle rulename intrusionrulemessage alarmrulename detectionname \
+        threatname riskname searchname threatcontentname signaturename signaturemsg protectionname riskeventtype \
         displaymessage displayname title rule signature alert detectname detection attack threat reason \
         circumstances eventname cefname name model tactic category eventtype methodname"),
     ("http_method", "csmethod httpmethod requestmethod httprequestmethod clientrequestmethod method"),

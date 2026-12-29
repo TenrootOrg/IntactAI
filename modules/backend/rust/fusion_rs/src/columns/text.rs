@@ -129,8 +129,10 @@ pub fn find_ipv4(s: &str) -> Option<String> {
 
 /// The address in a cell: IPv4 anywhere in it, else the cell itself as IPv6 ("[2001:db8::9]:443" too)
 pub fn find_ip(s: &str) -> Option<String> {
+    let s = strip(s);
+    let s = s.strip_prefix("::ffff:").filter(|t| t.contains('.')).unwrap_or(s);      // IPv4 as a server that listens on IPv6 writes it
     find_ipv4(s).or_else(|| {
-        let t = strip(s);
+        let t = s;
         let t = t.strip_prefix('[').and_then(|t| t.split(']').next()).unwrap_or(t);
         let t = t.split('%').next().unwrap_or("");
         (t.matches(':').count() > 1).then(|| t.parse::<std::net::Ipv6Addr>().ok()).flatten().map(|_| lower(t).to_string())

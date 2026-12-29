@@ -42,7 +42,10 @@ pub fn severity_scale<'a>(col: &str, vals: impl Iterator<Item = &'a Val>) -> Sca
         "rulelevel" if top <= 15.0 => Scale::Top(15.0),
         "cefseverity" | "sev" => Scale::Top(10.0),
         // A syslog or a log level (Azure and Windows write 4 for "informational") is no severity scale.
+        // Splunk, Elastic, Sentinel and SecOps count a risk to 100: the highest of a quiet file is no "critical". (To 5: other products.)
+        n if n.ends_with("riskscore") && top > 5.0 && top <= 100.0 => Scale::Top(100.0),
         "level" | "loglevel" | "eventlevel" | "bodylevel" | "pri" | "priority" => Scale::Words,
+        n if ["syslogpriority", "syslogseverity", "syslogseveritycode"].iter().any(|w| n.ends_with(w)) => Scale::Words,      // 7 = debug
         "severityid" if top <= 6.0 => Scale::Top(5.0),
         _ if top > 100.0 => Scale::Words,
         _ if part && top <= 1.0 => Scale::Part,
@@ -66,6 +69,10 @@ pub fn severity(v: &str, scale: Scale) -> Result<Option<&'static str>, Raised> {
                 return Ok(Some(w));
             }
         }
+    }
+    // Zscaler: "None (0)", "High (75)"
+    if let Some((w, _)) = s.split_once(" (").filter(|(_, n)| n.ends_with(')')) {
+        return Ok(if w == "none" { Some("informational") } else { severity_word(w) });
     }
     let Some(n) = parse_float(&s) else { return Ok(None) };
     let int = || if n.is_finite() { Ok(n.trunc() as i64) } else { Err(Raised) };
@@ -322,7 +329,13 @@ fn letters(s: &str, n: usize) -> bool {
 
 /// A configuration check that passed: its severity says how bad a failure would be, not that something is wrong
 /// (Security Hub, Prowler, Wiz: "severity HIGH, result PASS").
+/// The same for a row that says it is no alert (Netskope's `alert: no` with the level of its data rule), and for the
+/// traffic log of Fortinet, whose "crlevel" is the reputation of the client: each refused connection has "high".
 fn check_passed(r: &Row) -> bool {
+    let says = |k: &str, w: &str| r.get(k).and_then(Val::as_str).is_some_and(|s| s.eq_ignore_ascii_case(w));
+    if says("alert", "no") && r.iter().any(|(k, _)| norm(k).starts_with("dlp")) || says("type", "traffic") && r.has("crlevel") {
+        return true;
+    }
     r.iter().any(|(k, v)| {
         let Val::Str(s) = v else { return false };
         let is = |l: &[&str]| l.iter().any(|x| s.eq_ignore_ascii_case(x));
@@ -390,30 +403,7 @@ fn zone(z: &str) -> Option<String> {
     if let Some(c) = OFFSET.full(z) {
         return Some(format!("{}{:02}:{}", c.get(1)?, parse_int(c.get(2)?)?, c.get(3).unwrap_or("00")));
     }
-    // Abbreviations are ambiguous; these are the readings Elastic and the vendors use.
-    Some(match lower(z).as_str() {
-        "utc" | "gmt" | "z" | "wet" => "+00:00",
-        "west" | "bst" | "cet" => "+01:00",
-        "cest" | "eet" => "+02:00",
-        "eest" | "msk" => "+03:00",
-        "ist" => "+05:30",
-        "pkt" => "+05:00",
-        "ict" => "+07:00",
-        "sgt" | "hkt" | "awst" => "+08:00",
-        "jst" | "kst" => "+09:00",
-        "aest" => "+10:00",
-        "aedt" => "+11:00",
-        "nzst" => "+12:00",
-        "nzdt" => "+13:00",
-        "est" | "cdt" => "-05:00",
-        "edt" => "-04:00",
-        "cst" | "mdt" => "-06:00",
-        "mst" | "pdt" => "-07:00",
-        "pst" => "-08:00",
-        "akst" => "-09:00",
-        "hst" => "-10:00",
-        _ => return None,
-    }.into())
+    crate::ts::zone_name(z).map(str::to_string)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -431,14 +421,21 @@ enum Kind {
 /// `_blank`: "-", "N/A", "(null)" is a log's way to say no account and no host
 fn no_value(kind: Kind, v: Option<&Val>) -> bool {
     let Some(v) = v else { return true };
-    v.blank() || matches!(kind, Kind::Who | Kind::Host) && {
+    v.blank() || kind == Kind::Rule && NOT_A_NAME.is_full(&v.to_text()) || matches!(kind, Kind::Who | Kind::Host) && {
         let t = v.to_text();
         let t = strip(&t);
         t.len() <= 6 && ["-", "na", "n/a", "null", "(null)", "none", "?"].iter().any(|x| t.eq_ignore_ascii_case(x))
     }
 }
 
-lazy_re!(NO_RULE, r"\s*(-|none|n/?a|null|unknown|\(\d+\)|0)\s*", I);
+// The number of a firewall rule ("9") or a flag ("alert": "no"): another column has the name
+lazy_re!(NOT_A_NAME, r"\s*(\d{1,3}|yes|no|true|false)\s*", I);
+lazy_re!(NO_RULE, r"\s*(-|none|n/?a|null|unknown|yes|no|true|false|\(\d+\)|0)\s*", I);
+// Google SecOps gives the rule as a list of objects
+lazy_re!(RULE_IN_LIST, r#""(?:rule_?name|title|name)": ?"([^"]{3,200})""#, I);
+// The machine in front of the pairs of a syslog line; not the program ("sshd[12]:") and not the level of the log
+lazy_re!(HEADER_HOST, concat!(r"^(?:<\d+>)?(?:1 )?(?:[A-Z][a-z]{2}\s+\d{1,2}(?: \d{4})? \d{2}:\d{2}:\d{2}|\d{4}[-:]\d{2}[-:]\d{2}[T -]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\s+",
+    r"(?!(?i:debug|info|notice|warn|warning|error|crit|critical|alert|emerg|fatal|trace|kernel|last)\b)([A-Za-z0-9][\w.-]{0,62})(?:\s|$)"));
 
 struct Field {
     name: Str,
@@ -544,9 +541,12 @@ fn norm_row(r: &Row, plan: &Plan, names: &Names) -> Result<Row, Raised> {
             }
             Kind::Severity => severity(&text, plan.scale)?.map(Val::from),
             Kind::Ip => find_ip(&text).map(Val::from),
+            // "source" is a machine or what found the event ("Phishing AI", "Access - Excessive Failed Logins - Rule")
+            Kind::Host if strip(&text).contains(' ') && norm(last_part(&plan.slots[f.slot as usize])) == "source" => None,
             Kind::Host => Some(strip(&text)).map(|t| t.rsplit_once('\\').map_or(t, |(_, h)| h).into()),
             Kind::Domain => Some(strip(&text).trim_end_matches('.').into()),
             Kind::Rule if NO_RULE.is_full(&text) => None,
+            Kind::Rule if text.starts_with("[{") => RULE_IN_LIST.search(&text).and_then(|c| c.get(1)).map(Val::from),
             _ => Some(match v {
                 Val::Str(s) if strip(s).len() == s.len() && s.len() <= 4000 => v.clone(),      // no copy of the text
                 _ => head(strip(&text), 4000).into(),
@@ -560,6 +560,11 @@ fn norm_row(r: &Row, plan: &Plan, names: &Names) -> Result<Row, Raised> {
     if n.get("domain").and_then(Val::as_str).is_some_and(|d| !is_domain(d)) {
         if let (Some(d), false) = (n.pop("domain"), plan.asked[usize::from(bits == 3)]) {
             n.set_default("host", d);
+        }
+    }
+    if !n.has("host") {
+        if let Some(h) = cell(plan.header).and_then(Val::as_str).and_then(|h| HEADER_HOST.begin(h)).and_then(|c| c.get(1)).filter(|h| find_ip(h).is_none()) {
+            n.set("host", h.into());
         }
     }
     // A stated severity with no rule column: name the finding by what said so.

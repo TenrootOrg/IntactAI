@@ -24,7 +24,7 @@ const OTHER_NAMES: &str = "endpointhostname hostname host computername computerd
     accountname targetusername subjectusername user account suser usr duser deviceusername processuser actoralternateid actoremail \
     actorusername actorsusername useremailaddress principalemail threattargetusername originlogin csusername srcusername srcuser \
     initiatedbyusername accountupn initiatingprocessaccountname targetuseruserid userid login loginname principal principalname email \
-    recipientaddress recipient actor authorname trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress \
+    recipientaddress recipient actor authorname xrealip trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress \
     srcendpointip srcaddr sourceipaddress clientipaddress requestip principalip idorigh actionlocalip localaddressip4 devicelocalip \
     deviceinternalip senderip fromip useripaddress originip ipaddr accessdeviceip threattargetipv4address localipaddress ip srchost \
     destinationip destip dstip dst dest destinationaddress serverip sip dstendpointip remoteip remoteaddress remoteipaddress \
@@ -36,7 +36,7 @@ const OTHER_NAMES: &str = "endpointhostname hostname host computername computerd
     csuri csuristem urloriginal domain dnsquestionname query queryname urldomain clientrequesthost requesthost destinationhostname \
     dhost fqdn sni servername sha256 sha256hashdata processsha256 actionfilesha256 filesha256 filehashsha256 processhashsha256 \
     sha256hash hashsha256 hash sha1 md5 filehash imphash ruledescription alertname alerttitle rulename intrusionrulemessage \
-    alarmrulename detectionname threatname riskname threatcontentname signaturename signaturemsg protectionname riskeventtype \
+    alarmrulename attackname detectionname threatname riskname searchname threatcontentname signaturename signaturemsg protectionname riskeventtype \
     displaymessage displayname title rule signature alert detectname detection attack threat reason circumstances eventname cefname \
     name model tactic category eventtype severityname severity eventseverity alertseverity threatseverity crlevel \
     risklevelduringsignin risklevel severitylevel rulelevel cefseverity riskscore riskbasedpriority magnitude severityid priority \
