@@ -30,7 +30,9 @@ global.CustomEvent = function (t, o) { this.type = t; this.detail = o && o.detai
 global.dispatchEvent = () => true;
 global.addEventListener = (t, f) => { (winh[t] = winh[t] || []).push(f); };
 global.setTimeout = () => 0;
-global.confirm = (m) => { asked.push(m); return answer; };
+global.uiAsk = async (m) => { asked.push(m); return answer; };
+global.uiNotice = () => {};
+const tick = () => new Promise(r => setImmediate(r));
 global.document = { addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); },
                     getElementById: () => null, querySelectorAll: () => [], querySelector: () => null,
                     createElement: () => ({ style: {}, classList: { add(){}, remove(){} } }) };
@@ -51,7 +53,7 @@ const leaving = () => { let p = false; (winh.beforeunload || []).forEach(f => f(
   app.switchTab('settings');
   s.markUnsaved('agentic'); s.markUnsaved('cloud');
   location.hash = '#dashboard';     // the back button already moved the hash
-  answer = false; app.switchTab('dashboard');
+  answer = false; app.switchTab('dashboard'); app.switchTab('dashboard'); await tick();
   out.refused = [app.currentTab, replaced, asked[0], leaving()];
 
   await s.saveCloud();
@@ -60,7 +62,7 @@ const leaving = () => { let p = false; (winh.beforeunload || []).forEach(f => f(
   putOk = false; s.markUnsaved('timesketch'); await s.saveTimesketch(); putOk = true;
   out.afterFailedSave = s.unsavedTabs();
 
-  answer = true; app.switchTab('workflows');
+  answer = true; app.switchTab('workflows'); await tick();
   out.discarded = [app.currentTab, s.unsavedTabs(), leaving()];
   // NEW-R3-003: the field still focused on leaving blurs after the switch.
   s.markUnsaved('agentic');

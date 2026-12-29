@@ -1566,17 +1566,7 @@ document.addEventListener('alpine:init', () => {
         // Fixed-position notification that floats over modals. Used
         // when the user MUST see an error even while the upgrade modal
         // is open and scrolled mid-list. Errors stay 8s; success 4s.
-        showTopToast(msg, type = 'info') {
-            if (this._topToastTimer) {
-                clearTimeout(this._topToastTimer);
-                this._topToastTimer = null;
-            }
-            this.topToast = { msg, type, show: true };
-            const ms = type === 'error' ? 8000 : 4000;
-            this._topToastTimer = setTimeout(() => {
-                this.topToast = { ...this.topToast, show: false };
-            }, ms);
-        },
+        showTopToast(msg, type = 'info') { uiNotice(msg, type); },
 
         // ─── Fetch with timeout ──────────────────────────────────────
         // Default 60 s — matches GitHub's worst-case response time on

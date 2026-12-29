@@ -134,22 +134,39 @@ document.addEventListener('alpine:init', () => {
 
         // Leaving Settings with edits not saved: entering Settings again reloads
         // its store from the server, so they were dropped without a word (F-074).
-        _confirmLeaveSettings() {
+        async _confirmLeaveSettings() {
             const s = Alpine.store('settings');
             const tabs = (s && s.unsavedTabs) ? s.unsavedTabs() : [];
             if (!tabs.length) return true;
             const names = tabs.map(t => ({ agentic: 'Agentic', timesketch: 'Timesketch', cloud: 'Cloud' }[t] || t));
-            if (!confirm('You have unsaved changes on Settings → ' + names.join(', ') +
-                         '.\n\nIf you leave, you lose these changes. Leave this page?')) return false;
+            if (!await uiAsk('Leave Settings?\n\nYou have changes that are not saved in Settings → ' + names.join(', ') +
+                             '. If you leave, you lose them.', { ok: 'Leave without saving', cancel: 'Stay', danger: true })) return false;
             s.discardUnsaved();
             return true;
         },
 
+        // The tab inside a page is the part after the slash: #settings/actions. A page
+        // reads it when it opens (sub), and writes it when the user selects a tab (setSub):
+        // reload, a bookmark and a link then open the same tab.
+        sub(page) {
+            const [p, ...rest] = window.location.hash.replace('#', '').split('/');
+            return p === page ? decodeURIComponent(rest.join('/')) : '';
+        },
+        setSub(page, name) {
+            if (this.currentTab !== page) return;
+            const h = '#' + page + (name ? '/' + encodeURIComponent(name) : '');
+            if (window.location.hash !== h) history.replaceState(null, '', h);   // no hashchange, no reload of the page
+        },
+
         switchTab(tab) {
-            if (this.currentTab === 'settings' && tab !== 'settings' && !this._confirmLeaveSettings()) {
+            const s = this.currentTab === 'settings' && tab !== 'settings' && Alpine.store('settings');
+            if (s && s.unsavedTabs && s.unsavedTabs().length) {
                 // Back/forward or an edited URL already moved the hash: put it back
-                // without firing hashchange again.
-                if (window.location.hash !== '#settings') history.replaceState(null, '', '#settings');
+                // without firing hashchange again, and ask.
+                if (!/^#settings(\/|$)/.test(window.location.hash)) history.replaceState(null, '', '#settings');
+                if (!this._leaveAsked) {          // one click runs switchTab twice (hashchange)
+                    this._leaveAsked = this._confirmLeaveSettings().then(ok => { this._leaveAsked = null; if (ok) this.switchTab(tab); });
+                }
                 return;
             }
             // Clear before the tab renders, so the incoming panel never paints
@@ -157,7 +174,7 @@ document.addEventListener('alpine:init', () => {
             this._clearRunStatus();
             this._resetPanelInputs(tab);
             this.currentTab = tab;
-            window.location.hash = tab;
+            if (window.location.hash.replace('#', '').split('/')[0] !== tab) window.location.hash = tab;
             // Panels armed with TabReset.arm() restore their defaults here.
             // Fired AFTER currentTab so a panel's own x-init/$watch (which
             // repopulates dropdowns) runs against already-reset state rather
@@ -254,7 +271,7 @@ document.addEventListener('alpine:initialized', () => {
             return !nav || getComputedStyle(nav).display !== 'none';
         };
         const applyHash = () => {
-            const tab = window.location.hash.replace('#', '') || 'dashboard';
+            const tab = window.location.hash.replace('#', '').split('/')[0] || 'dashboard';
             Alpine.store('app').switchTab(tabOk(tab) ? tab : 'dashboard');
         };
         if (window.location.hash) applyHash();
