@@ -24,7 +24,7 @@ def _read(path):
 def _card():
     s = _read(SETTINGS)
     start = s.index("<!-- Network (config.yaml")
-    end = s.index("<!-- Online Upgrade", start)
+    end = s.index("<!-- System Purge", start)
     return s[start:end]
 
 
@@ -40,7 +40,7 @@ class NetworkPopup(unittest.TestCase):
         self.assertRegex(s, r"<template>\s*<!-- Network \(config\.yaml")
         self.assertRegex(_card(), r"</template>\s*$")
 
-    def test_card_sits_between_data_storage_and_online_upgrade(self):
+    def test_card_sits_after_data_storage(self):
         s = _read(SETTINGS)
         self.assertLess(s.index("<h4 class=\"text-white font-medium\">Data storage</h4>"),
                         s.index("<!-- Network (config.yaml"))

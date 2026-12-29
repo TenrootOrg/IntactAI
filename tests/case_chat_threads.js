@@ -31,7 +31,7 @@ const escape = s => String(s||''), mdToHtml = s => String(s||'');
 let toasts = []; const toast = m => toasts.push(m);
 let chatHist = [], _pendingQ = null, _asking = false, _askCase = null, _chatCase = 'c1';
 let _chatThreads = [], _chatMe = '', _chatSel = null, _chatVer = '', _askThread = null, _chatPoll = null;
-const EARLIER_CHAT = '__earlier__';
+const EARLIER_CHAT = '__earlier__', ICON = {clip: ''};
 for (const f of ['esc', 'jsa', '_hhmm', '_fullTime', 'whoAt', '_hereSet', 'reattachPendingTurn',
                  '_chatThread', '_chatAdopt', '_chatDrawTabs', 'drawMsgs',
                  'caseVersionChange', 'conflictMsg', '_genByOther', 'genStatusHtml',

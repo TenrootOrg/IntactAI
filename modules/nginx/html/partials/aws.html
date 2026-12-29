@@ -46,6 +46,7 @@
                      },
                      awsMinSeverity: 'medium',
                      awsRunning: false,
+                     awsFiles: [],                   // names of the files in the upload area
                      // Known and not set (the server refuses the scan then); a status that
                      // could not be read does not block the button.
                      get awsNoAccount() {
@@ -113,17 +114,24 @@
                          const totalSec = perRegionSec * regions;
                          const fmt = s => s < 60 ? `${s} sec` : `${Math.round(s / 60)} min`;
                          return regions > 1
-                             ? `≈ ${fmt(perRegionSec)} per region (~${fmt(totalSec)} across ${regions} regions)`
-                             : `≈ ${fmt(perRegionSec)} per region`;
+                             ? `The scan takes about ${fmt(perRegionSec)} for each region, and about ${fmt(totalSec)} for ${regions} regions.`
+                             : `The scan takes about ${fmt(perRegionSec)}.`;
                      },
                      async startAwsScan() {
                          this.awsRunning = true;
+                         const startBtn = document.getElementById('aws-start-btn');
+                         uiClearErrors(startBtn && startBtn.closest('.tab-panel'));
                          try {
                              // Time window: the Case Analysis-style start/end fields (UTC).
                              const tw = cloudTimeFilter('aws');
-                             if (tw.error) { alert(tw.error); this.awsRunning = false; return; }
+                             if (tw.error) { cloudTimeError('aws', tw.error); this.awsRunning = false; return; }
                              const timeFilter = tw.filter;
-                             if (!this.awsRegions.length) { alert('Select at least one region.'); this.awsRunning = false; return; }
+                             if (!this.awsRegions.length) {
+                                 const dd = document.getElementById('aws-regions-dd');
+                                 uiFieldError(dd, 'Select at least one region.');
+                                 dd?.firstElementChild?.focus();
+                                 this.awsRunning = false; return;
+                             }
                              const regions = [...this.awsRegions];
                              const principals = this.awsTargetPrincipals.split(',').map(p => p.trim()).filter(p => p);
                              // Age-filter knobs — empty / non-numeric disables the filter.
@@ -135,7 +143,7 @@
                              // An entry below the field's min was sent as null and the blueprint's cap
                              // used without a word (C-082): refuse it here.
                              if (String(this.awsMaxEventsPerRegion).trim() !== '' && !(mepr >= 50)) {
-                                 alert('Max CloudTrail events per region must be a whole number of at least 50 (or empty for the blueprint default).');
+                                 uiSettingError('aws-max-events', 'Maximum events for each region must be a whole number of at least 50 (or empty for the blueprint default).');
                                  this.awsRunning = false; return;
                              }
                              const r = await fetch('/api/aws/scan', {
@@ -160,9 +168,9 @@
                                  this.awsRunId = d.run_id;
                                  $store.app.switchTab('workflows');
                              } else {
-                                 alert('The scan did not start: ' + (d.error || 'unknown'));
+                                 uiFormError(startBtn, automationError('start the scan', d.error));
                              }
-                         } catch(e) { console.error(e); alert('Scan failed: ' + e.message); }
+                         } catch(e) { console.error(e); uiFormError(startBtn, automationError('start the scan', e.message)); }
                          this.awsRunning = false;
                      },
                      async uploadAwsLogs(event) {
@@ -175,10 +183,9 @@
                              const upRes = await fetch('/api/aws/upload', { method: 'POST', body: formData });
                              const upData = await upRes.json();
                              if (!upRes.ok || !upData.run_id) {
-                                 alert('Upload failed: ' + (upData.error || upRes.statusText));
+                                 uiNotice(automationError('upload the files', upData.error || upRes.statusText), 'error');
                                  this.awsRunning = false;
-                                 event.target.value = '';
-                                 return;
+                                 return;                     // the files stay selected for a new try
                              }
                              const anRes = await fetch('/api/aws/analyze-offline', {
                                  method: 'POST',
@@ -187,89 +194,75 @@
                              });
                              // Unchecked, a refused analyze still sent the operator to
                              // Workflows to watch an `uploaded` row that never moves.
-                             if (!anRes.ok) throw new Error('analysis did not start: ' + ((await anRes.json()).error || anRes.status));
+                             if (!anRes.ok) throw new Error('The analysis did not start: ' + ((await anRes.json()).error || anRes.status));
                          } catch(e) {
                              console.error(e);
-                             alert('Upload failed: ' + e.message);
+                             uiNotice(automationError('analyze the files', e.message), 'error');
                              this.awsRunning = false;
-                             event.target.value = '';
                              return;
                          }
                          this.awsRunning = false;
                          event.target.value = '';
+                         this.awsFiles = [];
                          this.$store.app.switchTab('workflows');
                      }
                  }"
-                 x-init="TabReset.arm($data, 'cloud-aws', { keep: ['awsBlueprints', 'awsStatus', 'awsRunning', 'awsRegions', 'awsRegionList', 'awsRegionsLoaded', 'awsTimeWindowLoaded'] }); checkAwsStatus(); window.addEventListener('automation-tab-entered', e => { if (e.detail !== 'cloud-aws') return; checkAwsStatus(); $nextTick(() => applyBlueprintDefaults()); })">
+                 x-init="TabReset.arm($data, 'cloud-aws', { keep: ['awsBlueprints', 'awsStatus', 'awsRunning', 'awsRegions', 'awsRegionList', 'awsRegionsLoaded', 'awsTimeWindowLoaded'] }); checkAwsStatus(); window.addEventListener('automation-tab-entered', e => { if (e.detail !== 'cloud-aws') return; checkAwsStatus(); $nextTick(() => applyBlueprintDefaults()); });
+                         initUploadArea('aws-dropzone', 'aws-upload', files => awsFiles = files.map(f => f.name)); TabReset.address('cloud-aws', ['online', 'offline'], () => awsMode, n => awsMode = n); $watch('awsMode', n => $store.app.setSub('cloud-aws', n))">
 
-                <h2 class="text-3xl font-bold text-white mb-2">AWS Security Automation</h2>
-                <p class="text-gray-400 mb-6">Collect AWS events &amp; state (CloudTrail, IAM principals, GuardDuty, AccessAnalyzer), run SIGMA detection, and add the findings to the case.</p>
+                <h2 class="text-3xl font-bold text-white mb-2">AWS</h2>
+                <p class="text-gray-400 mb-6 text-sm">Collect logs, run SIGMA rules and add the findings to the case.</p>
 
-                <!-- Status Banner -->
-                <div x-show="awsStatus" class="mb-6 p-3 rounded-lg"
-                     :class="awsStatus?.status === 'ready' ? 'bg-green-900/30 border border-green-700' : 'bg-yellow-900/30 border border-yellow-700'">
-                    <div class="flex items-center gap-2 text-sm flex-wrap">
-                        <span :class="awsStatus?.status === 'ready' ? 'text-green-400' : 'text-yellow-400'"
-                              x-text="awsStatus?.status === 'ready' ? 'Ready' : 'Setup not completed'"></span>
-                        <span class="text-gray-400">|</span>
-                        <span class="text-gray-400">SIGMA rules:
-                            <span :class="awsStatus?.sigma_rules?.available ? 'text-green-400' : 'text-red-400'"
-                                  x-text="awsStatus?.sigma_rules?.available ? 'Available' : 'Not available'"></span>
-                        </span>
-                        <span class="text-gray-400">|</span>
-                        <span class="text-gray-400">AWS credentials:
-                            <span :class="awsStatus?.aws_credentials?.configured ? 'text-green-400' : 'text-yellow-400'"
-                                  x-text="awsStatus?.aws_credentials?.configured ? 'Configured' : 'Not configured'"></span>
-                        </span>
-                    </div>
+                <!-- Shows only when something is missing, with the next step. -->
+                <div x-show="cloudSetupNote(awsStatus, 'AWS')" class="max-w-3xl bg-yellow-900/30 border border-yellow-700 rounded-lg p-3 mb-4 text-sm text-yellow-200"
+                     x-text="cloudSetupNote(awsStatus, 'AWS')"></div>
+
+                <div class="max-w-3xl">
+                <div class="flex flex-wrap gap-1 border-b border-gray-700 mb-6">
+                    <button type="button" @click="awsMode = 'online'"
+                        :class="awsMode === 'online' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-gray-400 hover:text-gray-300'"
+                        class="px-4 py-2 text-sm font-medium -mb-px whitespace-nowrap">Online collection</button>
+                    <button type="button" @click="awsMode = 'offline'"
+                        :class="awsMode === 'offline' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-gray-400 hover:text-gray-300'"
+                        class="px-4 py-2 text-sm font-medium -mb-px whitespace-nowrap">Upload logs</button>
                 </div>
 
-                <!-- Main Card -->
                 <div class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-6">
-                    <!-- Mode toggle -->
-                    <div class="flex gap-6 mb-6">
-                        <label class="flex items-center gap-2 cursor-pointer">
-                            <input type="radio" name="aws-mode" value="online" x-model="awsMode" class="text-blue-500">
-                            <span class="text-white">Online Collection</span>
-                            <!-- Demo data is used only when an operator turns it on (collectors.demo_fixtures_enabled); the old
-                                 "falls back to demo fixtures" text made analysts fear fake evidence (NEW-R2-003). -->
-                            <span class="text-xs text-gray-500">(live AWS API, with the configured AWS credentials)</span>
-                        </label>
-                        <label class="flex items-center gap-2 cursor-pointer">
-                            <input type="radio" name="aws-mode" value="offline" x-model="awsMode" class="text-blue-500">
-                            <span class="text-white">Offline Analysis</span>
-                            <span class="text-xs text-gray-500">(Upload CloudTrail / GuardDuty JSON)</span>
-                        </label>
-                    </div>
-
-                    <div class="max-w-2xl">
-
-                    <!-- Online mode -->
-                    <div x-show="awsMode === 'online'" class="space-y-4">
-                        <!-- Blueprint -->
+                    <!-- Online collection -->
+                    <div x-show="awsMode === 'online'" class="flex flex-col" style="gap:24px">
                         <div>
-                            <label class="block text-sm font-medium text-gray-300 mb-2">Blueprint</label>
-                            <select x-model="awsBlueprint"
+                            <label for="aws-blueprint" class="block text-sm font-medium text-gray-300 mb-2">Blueprint</label>
+                            <select id="aws-blueprint" x-model="awsBlueprint"
                                     @change="awsMaxEventsUserEdited = false; applyBlueprintDefaults()"
-                                    class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white">
+                                    class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:border-blue-500 focus:outline-none">
                                 <template x-for="bp in awsBlueprints" :key="bp.id">
                                     <option :value="bp.id" x-text="bp.name" :selected="bp.id === awsBlueprint"></option>
                                 </template>
                             </select>
                             <template x-if="selectedAwsBlueprint">
-                                <div class="mt-3 p-3 bg-gray-900/60 rounded-lg border border-orange-500/30 space-y-2 text-sm">
-                                    <div class="text-gray-200" x-text="selectedAwsBlueprint.description"></div>
-                                    <div class="text-xs text-gray-400">
-                                        Duration <span class="text-white" x-text="selectedAwsBlueprint.duration || '?'"></span> ·
-                                        Volume <span class="text-white" x-text="selectedAwsBlueprint.volume || '?'"></span>
-                                    </div>
+                                <div class="mt-2 text-xs text-gray-400">
+                                    <p x-text="selectedAwsBlueprint.description"></p>
+                                    <p class="mt-1">Duration: <span x-text="selectedAwsBlueprint.duration || 'not available'"></span>. Volume: <span x-text="selectedAwsBlueprint.volume || 'not available'"></span>.</p>
                                 </div>
                             </template>
                         </div>
 
+                        <div>
+                            <div class="block text-sm font-medium text-gray-300 mb-2">Select a scope</div>
+                            <div class="flex flex-wrap gap-6 text-sm text-gray-200">
+                                <label class="flex items-center gap-2 cursor-pointer" title="Collect the CloudTrail events of all identities.">
+                                    <input type="radio" name="aws-scope" value="account_wide" x-model="awsScopeMode" class="text-blue-600"> Entire account</label>
+                                <label class="flex items-center gap-2 cursor-pointer" title="Collect CloudTrail events only for the IAM identities in the list. This scan is fast. Use it when you know the compromised user.">
+                                    <input type="radio" name="aws-scope" value="targeted" x-model="awsScopeMode" class="text-blue-600"> Specific identities</label>
+                            </div>
+                            <label x-show="awsScopeMode === 'targeted'" class="block mt-3 text-xs text-gray-400">ARNs of the IAM identities (comma-separated)
+                                <input type="text" x-model="awsTargetPrincipals" placeholder="arn:aws:iam::123456789012:user/temp-user"
+                                       class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:border-blue-500 focus:outline-none font-mono"></label>
+                        </div>
+
                         <!-- Regions -->
                         <div>
-                            <label class="block text-sm font-medium text-gray-300 mb-2">Regions <span class="text-xs text-gray-500">(select one or more — saved for the next scan)</span></label>
+                            <div class="block text-sm font-medium text-gray-300 mb-2" title="Intact saves the regions when a scan starts, and uses them for the next scan.">Regions</div>
                             <div class="relative" id="aws-regions-dd" @click.outside="awsRegionsOpen = false" @keydown.escape="awsRegionsOpen = false">
                                 <div role="button" tabindex="0" aria-haspopup="listbox" :aria-expanded="awsRegionsOpen"
                                      @click="awsRegionsOpen = !awsRegionsOpen" @keydown.enter.prevent="awsRegionsOpen = !awsRegionsOpen"
@@ -299,78 +292,29 @@
                             </div>
                         </div>
 
-                        <!-- Time window: the same two date+time fields as Case Analysis (UTC) -->
-                        <div x-init="$nextTick(() => initCloudTimeWindow('aws', 89 * 24))" class="space-y-2">
-                            <div class="flex flex-wrap items-center gap-2 text-xs">
-                                <span class="text-gray-400">Last:</span>
+                        <!-- Time window: the same two date and time fields as Case Analysis (UTC) -->
+                        <div x-init="$nextTick(() => initCloudTimeWindow('aws', 89 * 24))" title="This applies to CloudTrail. Intact saves the window when a scan starts, and uses it for the next scan.">
+                            <div class="flex flex-wrap items-center gap-2 mb-2 text-xs" title="The next scan uses the same number of days, until you edit a date.">
+                                <span class="text-sm font-medium text-gray-300 mr-2">Time window</span>
                                 <template x-for="d in [1, 7, 30, 89]" :key="d">
-                                    <button type="button" @click="setCloudTimeWindow('aws', { hours: d * 24 })"
+                                    <button type="button" @click="setCloudTimeWindow('aws', { hours: d * 24 }); uiClearErrors($el.parentNode.parentNode)"
                                             class="px-2 py-0.5 rounded border border-gray-600 text-gray-300 hover:bg-gray-700"
-                                            x-text="d + (d === 1 ? ' day' : ' days')"></button>
+                                            x-text="'Last ' + d + (d === 1 ? ' day' : ' days')"></button>
                                 </template>
-                                <span class="text-gray-500">— the next scan uses the same number of days, until you edit a date</span>
                             </div>
-                            <label class="block text-sm font-medium text-gray-300">Time window — start <span class="text-xs text-gray-500">(UTC — for CloudTrail · saved when a scan starts)</span></label>
-                            <input type="text" id="aws-tw-start" data-keep placeholder="select date + time…"
-                                   class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white font-mono">
-                            <label class="block text-sm font-medium text-gray-300">Time window — end <span class="text-xs text-gray-500">(UTC, empty = up to now)</span></label>
-                            <input type="text" id="aws-tw-end" data-keep placeholder="empty = now"
-                                   class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white font-mono">
-                        </div>
-
-                        <!-- Scope + CloudTrail mode -->
-                        <div class="grid grid-cols-2 gap-3">
-                            <div>
-                                <label class="block text-sm font-medium text-gray-300 mb-2">Scope</label>
-                                <select x-model="awsScopeMode" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white">
-                                    <option value="account_wide">Account-wide (everyone)</option>
-                                    <option value="targeted">Specific IAM identity (ARN)</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block text-sm font-medium text-gray-300 mb-2">CloudTrail mode</label>
-                                <select x-model="awsCloudTrailMode" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white">
-                                    <option value="light">Light (console + IAM)</option>
-                                    <option value="full">Full (every event)</option>
-                                </select>
+                            <div class="grid grid-cols-2 gap-3 text-xs text-gray-400">
+                                <label class="block">Start (UTC)
+                                    <input type="text" id="aws-tw-start" data-keep placeholder="YYYY-MM-DDTHH:MM"
+                                           class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:border-blue-500 focus:outline-none font-mono"></label>
+                                <label class="block">End (UTC)
+                                    <input type="text" id="aws-tw-end" data-keep placeholder="now"
+                                           class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:border-blue-500 focus:outline-none font-mono"></label>
                             </div>
                         </div>
-                        <!-- Targeted-mode panel: IAM ARN input + explanatory help -->
-                        <div x-show="awsScopeMode === 'targeted'" class="p-3 bg-blue-900/20 border border-blue-700/40 rounded-lg space-y-2">
-                            <div class="text-xs text-blue-300/90 flex items-start gap-2">
-                                <svg class="w-4 h-4 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                <span>This fast scan collects CloudTrail events only for the IAM principals in the list. Use it when you already know the compromised user.</span>
-                            </div>
-                            <label class="block text-sm font-medium text-gray-300">Target IAM principal ARNs <span class="text-xs text-gray-500">(comma-separated)</span></label>
-                            <input type="text" x-model="awsTargetPrincipals" placeholder="arn:aws:iam::123456789012:user/temp-user"
-                                   class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white font-mono text-xs">
-                        </div>
 
-                        <!-- DFIR age filters now run automatically with the
-                             backend defaults (30d fresh-admin, 7d fresh-key).
-                             The previous UI knobs were noise — see
-                             routes/aws_routes.py:245-246 + iam_runner.py for
-                             where the thresholds live and how fresh-admin
-                             gets bumped to critical. -->
-
-                        <!-- CloudTrail per-region cap (advanced) -->
                         <div>
-                            <label class="block text-sm font-medium text-gray-300 mb-2">
-                                Max CloudTrail events per region
-                                <span class="text-xs text-gray-500">(default from the blueprint; increase it to get more events)</span>
-                            </label>
-                            <input type="number" min="50" step="50"
-                                   x-model="awsMaxEventsPerRegion"
-                                   @input="awsMaxEventsUserEdited = true"
-                                   :placeholder="selectedAwsBlueprint?.settings?.max_events_per_region || 500"
-                                   class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white font-mono">
-                            <p class="text-xs text-gray-500 mt-1" x-text="awsScanTimeEstimate"></p>
-                        </div>
-
-                        <!-- Min severity (findings filter — analysis happens at the case level) -->
-                        <div>
-                            <label class="block text-sm font-medium text-gray-300 mb-2">Minimum severity</label>
-                            <select x-model="awsMinSeverity" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white">
+                            <label for="aws-min-severity" class="block text-sm font-medium text-gray-300 mb-2">Minimum severity</label>
+                            <select id="aws-min-severity" x-model="awsMinSeverity" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:border-blue-500 focus:outline-none">
                                 <option value="informational">Informational</option>
                                 <option value="low">Low</option>
                                 <option value="medium">Medium</option>
@@ -379,30 +323,57 @@
                             </select>
                         </div>
 
-                        <button @click="startAwsScan()" :disabled="awsRunning || awsNoAccount"
-                                class="w-full py-3 rounded-lg font-medium transition-colors"
-                                :class="awsRunning || awsNoAccount ? 'bg-gray-700 text-gray-500 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 text-white'">
-                            <span x-show="!awsRunning">Start AWS scan</span>
-                            <span x-show="awsRunning">In progress…</span>
-                        </button>
+                        <!-- The age filters (30 days for a new admin, 7 days for a new key) use the
+                             backend defaults: see routes/aws_routes.py and iam_runner.py. -->
+                        <details>
+                            <summary class="text-sm text-gray-300 cursor-pointer">Advanced settings</summary>
+                            <div class="grid grid-cols-2 gap-3 mt-2 text-xs text-gray-400">
+                                <label class="block">CloudTrail mode
+                                    <select x-model="awsCloudTrailMode" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:border-blue-500 focus:outline-none">
+                                        <option value="light">Light (console and IAM)</option>
+                                        <option value="full">Full (all events)</option>
+                                    </select></label>
+                                <label class="block" title="If a region has more events, Intact does not collect them.">Maximum events for each region
+                                    <input type="number" min="50" step="50" id="aws-max-events"
+                                           x-model="awsMaxEventsPerRegion"
+                                           @input="awsMaxEventsUserEdited = true"
+                                           :placeholder="selectedAwsBlueprint?.settings?.max_events_per_region || 500"
+                                           class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white text-sm focus:border-blue-500 focus:outline-none"></label>
+                            </div>
+                        </details>
 
-                        <p x-show="awsNoAccount" class="text-yellow-400 text-sm">
-                            To use Online Collection, configure AWS in Settings → Cloud.
-                        </p>
-                    </div>
-
-                    <!-- Offline mode -->
-                    <div x-show="awsMode === 'offline'" class="space-y-4">
                         <div>
-                            <label class="block text-sm font-medium text-gray-300 mb-2">Upload AWS logs</label>
-                            <p class="text-xs text-gray-500 mb-2">CloudTrail JSON, GuardDuty exports, AccessAnalyzer findings, or a ZIP from a previous scan.</p>
-                            <input type="file" @change="uploadAwsLogs($event)" multiple :disabled="awsRunning"
-                                   accept=".json,.jsonl,.csv,.zip"
-                                   class="w-full text-sm text-gray-300 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:bg-orange-600 file:text-white hover:file:bg-orange-700">
+                        <p class="text-xs text-gray-400 mb-2" x-text="awsScanTimeEstimate"></p>
+                        <button id="aws-start-btn" @click="startAwsScan()" :disabled="awsRunning || awsNoAccount"
+                                class="w-full px-4 py-3 rounded-lg font-medium transition-colors bg-blue-600 hover:bg-blue-700 text-white disabled:bg-gray-700 disabled:cursor-not-allowed">
+                            <span x-text="awsRunning ? 'In progress…' : 'Start AWS scan'"></span>
+                        </button>
                         </div>
-                        <p class="text-xs text-gray-500">After the upload, the analysis starts and Intact opens the Workflows tab.</p>
                     </div>
 
+                    <!-- Upload logs -->
+                    <div x-show="awsMode === 'offline'" class="flex flex-col" style="gap:24px">
+                        <div>
+                            <div id="aws-dropzone" role="button" tabindex="0" aria-labelledby="aws-dropzone-text"
+                                 @keydown.enter.prevent="$el.click()" @keydown.space.prevent="$el.click()"
+                                 :class="awsRunning ? 'opacity-60 pointer-events-none' : ''"
+                                 class="border-2 border-dashed border-gray-600 rounded-lg p-8 text-center hover:border-blue-500 transition-colors cursor-pointer">
+                                <input type="file" id="aws-upload" multiple accept=".json,.jsonl,.csv,.zip" class="hidden" :disabled="awsRunning">
+                                <svg class="mx-auto h-12 w-12 mb-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                                </svg>
+                                <p id="aws-dropzone-text" class="text-sm break-all" :class="awsFiles.length ? 'text-blue-400 font-medium' : 'text-gray-400'"
+                                   x-text="awsFiles.join(', ') || 'Click to select files, or drag them here'"></p>
+                                <p class="text-xs text-gray-400 mt-1">CloudTrail, GuardDuty or Access Analyzer files (.json, .jsonl, .csv), or a ZIP from an earlier scan</p>
+                            </div>
+                            <p class="text-xs text-gray-400 mt-2">Intact runs the SIGMA rules and adds the findings to the case.</p>
+                        </div>
+                        <button type="button" @click="uploadAwsLogs({ target: document.getElementById('aws-upload') })"
+                                :disabled="!awsFiles.length || awsRunning"
+                                class="w-full px-4 py-3 rounded-lg font-medium transition-colors bg-blue-600 hover:bg-blue-700 text-white disabled:bg-gray-700 disabled:cursor-not-allowed">
+                            <span x-text="awsRunning ? 'In progress…' : 'Upload and analyze'"></span>
+                        </button>
                     </div>
+                </div>
                 </div>
             </div>

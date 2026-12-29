@@ -352,7 +352,7 @@ const fs = require('fs');
 let store = null, init = null;
 global.Alpine = { store: (name, obj) => { if (name === 'settings') store = obj; } };
 global.document = { addEventListener: (ev, fn) => { if (ev === 'alpine:init') init = fn; } };
-global.window = { dispatchEvent: () => {} }; global.CustomEvent = function () {};
+global.window = { dispatchEvent: () => {} }; global.CustomEvent = function () {}; global.uiNotice = () => {};
 global.localStorage = { getItem: () => null, setItem: () => {} };
 eval(fs.readFileSync(process.argv[1], 'utf8'));
 if (init) init();

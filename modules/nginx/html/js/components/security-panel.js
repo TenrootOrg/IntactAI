@@ -27,7 +27,7 @@
   window.securityPanel = function () {
     return {
       cfg: { enabled: false, protocol: 'udp', host: '', port: 514 },
-      st: null, alerts: [], unackedOnly: false,
+      st: null, alerts: [], showAcked: false, alertsShown: 10,
       busy: false, err: '', msg: '', msgOk: true,
 
       init() {
@@ -57,7 +57,7 @@
 
       async loadAlerts() {
         try {
-          const a = await api('/api/security/alerts' + (this.unackedOnly ? '?unacked=1' : ''));
+          const a = await api('/api/security/alerts' + (this.showAcked ? '' : '?unacked=1'));
           if (a.ok) this.alerts = a.d.alerts || [];
           else this.err = a.d.message || 'Intact could not load the security alerts.';
         } catch (e) { this.err = 'The browser could not connect to Intact.'; }
@@ -320,7 +320,7 @@
           ? 'Install Sysmon on ' + who + '?\n\nIf a machine has Sysmon, Intact replaces its configuration.'
             + (systems.includes('windows') && !this.st.sysmon.ready ? '\n\nThe Sysmon file is not available. The installation will fail on machines without Sysmon in Windows, for example Windows 10 and Windows Server 2022.' : '')
           : 'Remove Sysmon from ' + who + '?\n\nIntact removes Sysmon also if a different team installed it. On Windows, Intact first saves the Sysmon event log in C:\\ProgramData.';
-        if (!confirm(text)) return;
+        if (!await uiAsk(text, { ok: action === 'enable' ? 'Install' : 'Remove', danger: action !== 'enable' })) return;
         this.busy = true; this.say('In progress.', true);
         try {
           const r = await api('/api/nextron/sysmon/deploy', 'POST',
@@ -387,7 +387,7 @@
   window.auditLog = function () {
     const PERIODS = { '24h': 1, '7d': 7, '30d': 30, '90d': 90, '365d': 365 };
     return {
-      rows: [], more: false, offset: 0, limit: 100, oldest: null, chainOk: null,
+      rows: [], more: false, offset: 0, limit: 25, oldest: null, chainOk: null,
       categories: [], period: '7d', from: '', to: '', user: '', category: '', result: '', q: '',
       open: {}, busy: false, err: '',
 

@@ -465,19 +465,19 @@ function initDropzone(dropzoneId, fileInputId, onFileSelected) {
     dropzone.addEventListener('dragover', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        dropzone.classList.add('border-purple-500', 'bg-purple-500/10');
+        dropzone.classList.add('border-blue-500', 'bg-blue-500/10');
     });
 
     dropzone.addEventListener('dragleave', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        dropzone.classList.remove('border-purple-500', 'bg-purple-500/10');
+        dropzone.classList.remove('border-blue-500', 'bg-blue-500/10');
     });
 
     dropzone.addEventListener('drop', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        dropzone.classList.remove('border-purple-500', 'bg-purple-500/10');
+        dropzone.classList.remove('border-blue-500', 'bg-blue-500/10');
 
         const files = e.dataTransfer.files;
         if (files.length > 0) {

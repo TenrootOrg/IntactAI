@@ -13,6 +13,100 @@ document.addEventListener('alpine:init', () => {
         currentRunId: null,
         rerunning: null,        // run_id currently being relaunched
 
+        // One name for each workflow type: the filter, the Type column and the log window.
+        // The first group is what the filter offers: every type that a case's list holds
+        // (B-033). The rest are system workflows, and old names that the server no longer writes.
+        FILTER_TYPES: {
+            velociraptor_collection: 'Velociraptor Collection',
+            velociraptor_hunt: 'Velociraptor Hunt',
+            velociraptor_upload: 'Velociraptor Upload',
+            velociraptor_offline_collector: 'Offline Collector',
+            velociraptor_offline_import: 'Offline Import',
+            velociraptor_adopt: 'Adopted Collection',
+            memory: 'Volatile Memory',
+            memory_batch: 'Volatile Memory (batch)',
+            timesketch: 'Timesketch',
+            timesketch_upload: 'Timesketch Upload',
+            aws_scan: 'AWS Scan',
+            azure_scan: 'Microsoft 365 Scan',
+            external_log: 'External Log',
+            case_export: 'Case Export',
+            case_import: 'Case Import',
+        },
+        OTHER_TYPES: {
+            agentic: 'Velociraptor Collection',
+            hunt: 'Velociraptor Hunt',
+            offline_collector: 'Offline Collector',
+            offline_import: 'Offline Import',
+            prepare_package: 'Upgrade package',
+            decision_relevance: 'Decision model',
+            jev_relevance: 'Decision model',
+            memory_symbols_upload: 'Symbol table upload',
+        },
+        typeName(type) {
+            const t = type || 'system';
+            return this.FILTER_TYPES[t] || this.OTHER_TYPES[t]
+                || (t.charAt(0).toUpperCase() + t.slice(1)).replace(/_/g, ' ');
+        },
+
+        statusName(status) {
+            const names = { completed: 'Completed', failed: 'Failed', cancelled: 'Stopped', running: 'Running', pending: 'Pending' };
+            return names[status] || status || 'Unknown';
+        },
+        // A color only for a status that needs a look.
+        statusText(status) {
+            const colors = { failed: 'text-red-400 font-semibold', cancelled: 'text-orange-400 font-semibold', running: 'text-blue-400 font-semibold' };
+            return colors[status] || 'text-gray-300';
+        },
+        // "Running, 40%" in the log window. A stopped or failed workflow has no percent:
+        // the number is only how far it got.
+        runState(run) {
+            if (!run || !run.status) return '';
+            const s = this.statusName(run.status);
+            if (run.is_system_log) return `${s}, last ${(run.logs || []).length} lines`;
+            return ['running', 'pending'].includes(run.status) ? `${s}, ${run.progress || 0}%` : s;
+        },
+
+        // A click on the row opens the log, but not a click on a button or a text selection.
+        rowClick(run, ev) {
+            if (ev.target.closest('a, button, .row-menu') || String(window.getSelection())) return;
+            this.viewLogs(run.id);
+        },
+        // The "..." menu is a popover: in the top layer, so the table cannot cut it.
+        placeMenu(ev) {
+            if (ev.newState !== 'open') return;
+            const menu = ev.target, r = menu.previousElementSibling.getBoundingClientRect(), low = r.bottom > window.innerHeight - 160;
+            Object.assign(menu.style, { inset: 'auto', right: (document.documentElement.clientWidth - r.right) + 'px',
+                [low ? 'bottom' : 'top']: (low ? window.innerHeight - r.top : r.bottom) + 4 + 'px' });
+            window.addEventListener('scroll', () => menu.hidePopover(), { once: true, capture: true });
+        },
+        async copyId(ev) {
+            const btn = ev.currentTarget, id = this.selectedRun?.id || '';
+            // Plain http has no clipboard API: select the ID, so Ctrl+C works.
+            try { await navigator.clipboard.writeText(id); btn.textContent = 'Copied'; }
+            catch (e) { window.getSelection().selectAllChildren(btn.previousElementSibling); return; }
+            setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
+        },
+
+        // The filter in the address: #workflows/memory, or #workflows/all/text for a search.
+        enter() {
+            const app = Alpine.store('app'), sub = app.sub('workflows'), cut = sub.indexOf('/');
+            const type = cut < 0 ? sub : sub.slice(0, cut);
+            if (type === 'all' || Object.hasOwn(this.FILTER_TYPES, type)) {
+                const text = cut < 0 ? '' : sub.slice(cut + 1), filter = type === 'all' ? '' : type;
+                if (filter !== this.typeFilter || text !== this.searchText) {
+                    this.typeFilter = filter;
+                    this.searchText = text;
+                    this.limit = this.PAGE_SIZE;
+                }
+            } else this._writeFilter();
+            return this.load();
+        },
+        _writeFilter() {
+            const q = this.searchText.trim();
+            Alpine.store('app').setSub('workflows', q ? (this.typeFilter || 'all') + '/' + q : this.typeFilter);
+        },
+
         // An upgrade signs the operator out halfway through: the backend
         // restarts to load the new code, every session dies with it, and on a
         // pre-auth box the auth migration lands them on the SETUP page as well.
@@ -106,6 +200,7 @@ document.addEventListener('alpine:init', () => {
         // The type filter is applied server-side now; start again from page one.
         applyFilter() {
             this.limit = this.PAGE_SIZE;
+            this._writeFilter();
             this.load();
         },
 
@@ -136,12 +231,12 @@ document.addEventListener('alpine:init', () => {
                 const specRes = await fetch(`/api/dashboard/automation/${runId}/rerun-spec`);
                 const spec = await specRes.json();
                 if (!spec || !spec.supported) {
-                    alert(spec?.reason || spec?.error || 'Intact cannot run this workflow again.');
+                    uiNotice(spec?.reason || spec?.error || 'Intact cannot run this workflow again.', 'error');
                     return;
                 }
                 const what = (spec.payload || {}).dump_path ? 'Intact analyzes the same memory image again.'
                                                              : 'Intact starts the same work on the same machines.';
-                if (!confirm('Run this workflow again?\n\n' + what)) return;
+                if (!await uiAsk(`Run the workflow "${this._nameOf(runId)}" again?\n\n` + what, { ok: 'Run again' })) return;
                 if (spec.endpoint === '/api/memory/run' && !await confirmOtherModule('memory')) return;
                 const res = await fetch(spec.endpoint, {
                     method: 'POST',
@@ -150,12 +245,12 @@ document.addEventListener('alpine:init', () => {
                 });
                 const d = await res.json();
                 if (!res.ok || d.error) {
-                    alert('Intact could not run the workflow again: ' + (d.error || res.status));
+                    uiNotice('Intact could not run the workflow again: ' + (d.error || res.status), 'error');
                     return;
                 }
                 await this.load();
             } catch (e) {
-                alert('Intact could not run the workflow again: ' + e.message);
+                uiNotice('Intact could not run the workflow again: ' + e.message, 'error');
             } finally {
                 this.rerunning = null;
             }
@@ -181,7 +276,7 @@ document.addEventListener('alpine:init', () => {
                                         { method: 'POST' });
                 const d = await res.json();
                 if (!res.ok || d.error) {
-                    alert(d.error || `Fetch results failed (${res.status})`);
+                    uiNotice(d.error || `Intact could not fetch the results (${res.status}).`, 'error');
                     return;
                 }
                 // The fetch runs in the background and logs into this same run,
@@ -189,7 +284,7 @@ document.addEventListener('alpine:init', () => {
                 // button that looks like it did nothing.
                 this.viewLogs(runId, { follow: true });
             } catch (e) {
-                alert('Fetch results failed: ' + e.message);
+                uiNotice('Intact could not fetch the results: ' + e.message, 'error');
             } finally {
                 this.recollecting = null;
             }
@@ -216,7 +311,7 @@ document.addEventListener('alpine:init', () => {
             this.stopAutoRefresh();
             const gen = ++this._logGen;
             const url = `/api/dashboard/automation/${encodeURIComponent(runId)}/logs`;
-            this.selectedRun = { id: runId, name: 'Workflow Logs', logs: [] };
+            this.selectedRun = { id: runId, name: 'Workflow log', logs: [] };
             this.modalOpen = true;
             this.currentRunId = runId;
             // Tolerate TRANSIENT failures. An offline upgrade RECREATES the
@@ -229,8 +324,7 @@ document.addEventListener('alpine:init', () => {
             let cursor = null, busy = false, failures = 0, idle = 0;
             const fail = (msg) => {
                 // A failed FIRST read (404, bad id) is an answer, not a blip: say
-                // so instead of the modal's default "UNKNOWN | 0% Complete" /
-                // "No logs available yet.".
+                // so instead of the window's default "No log lines yet.".
                 if (cursor === null || ++failures >= MAX_CONSECUTIVE_FAILURES) {
                     this.selectedRun = { ...this.selectedRun, reconnecting: false, fetchError: msg };
                     this.stopAutoRefresh();
@@ -297,7 +391,7 @@ document.addEventListener('alpine:init', () => {
             this.stopAutoRefresh();
             const gen = ++this._logGen;    // one poller per window, see viewLogs()
             const url = `/api/system/logs/${encodeURIComponent(name)}`;
-            this.selectedRun = { id: name, name, type: 'container log', is_system_log: true, logs: [] };
+            this.selectedRun = { id: name, name, type: 'container_log', is_system_log: true, logs: [] };
             this.modalOpen = true;
             this.currentRunId = name;
             let cursor = '', busy = false, failures = 0;
@@ -379,7 +473,7 @@ document.addEventListener('alpine:init', () => {
                 } catch (e) { /* the lines on screen beat no file at all */ }
             }
 
-            const header = `# ${run.name || run.id} — workflow log\n# All times in UTC+00:00\n\n`;
+            const header = `# ${run.name || run.id} — workflow log\n# All times are in UTC.\n\n`;
             const content = header + logs.map(log =>
                 `[${this.utcIso(log.timestamp)}] [${log.level.toUpperCase()}] ${log.message}`
             ).join('\n');
@@ -404,22 +498,29 @@ document.addEventListener('alpine:init', () => {
         // Generated offline collectors only (C-038): the server removes the
         // ZIP and the run, and refuses one that is still being generated.
         async deleteCollector(runId) {
-            if (!confirm('Delete this offline collector? Intact deletes its file and removes the workflow from this list. Downloaded copies continue to operate.')) return;
+            if (!await uiAsk(`Delete the offline collector "${this._nameOf(runId)}"?\n\nIntact deletes its file and removes the workflow from this list. Downloaded copies continue to operate.`,
+                             { ok: 'Delete', danger: true })) return;
             try {
                 const response = await fetch(`/api/dashboard/automation/${runId}`, { method: 'DELETE' });
                 if (!response.ok) {
                     const data = await response.json().catch(() => ({}));
-                    alert('Failed to delete: ' + (data.error || data.message || response.status));
+                    uiNotice('Intact could not delete the collector: ' + (data.error || data.message || response.status), 'error');
                     return;
                 }
                 await this.load();
             } catch (e) {
-                alert('Failed to delete: ' + e.message);
+                uiNotice('Intact could not delete the collector: ' + e.message, 'error');
             }
         },
 
+        _nameOf(runId) {
+            const run = [this.selectedRun, ...this.runs].find(r => r && (r.id || r.run_id) === runId);
+            return (run && run.name) || runId;
+        },
+
         async stopWorkflow(runId) {
-            if (!confirm('Stop this workflow? Intact also stops the operations that are in progress.')) return;
+            if (!await uiAsk(`Stop the workflow "${this._nameOf(runId)}"?\n\nIntact also stops the operations that are in progress.`,
+                             { ok: 'Stop', danger: true })) return;
             try {
                 // Stop the UPLOAD too, when this run still has one streaming.
                 // Stopping only the row leaves the browser sending chunks: the
@@ -442,63 +543,16 @@ document.addEventListener('alpine:init', () => {
                     }
                 } else {
                     const data = await response.json();
-                    alert('Failed to stop: ' + (data.error || 'Unknown error'));
+                    uiNotice('Intact could not stop the workflow: ' + (data.error || response.status), 'error');
                 }
             } catch (e) {
-                alert('Failed to stop: ' + e.message);
+                uiNotice('Intact could not stop the workflow: ' + e.message, 'error');
             }
         },
 
         getStatusColor(status) {
             const colors = { running: 'bg-blue-600', completed: 'bg-green-600', failed: 'bg-red-600', cancelled: 'bg-orange-600' };
             return colors[status] || 'bg-gray-600';
-        },
-
-        getTypeColor(type) {
-            // Module-themed palette so each chip reflects which module produced
-            // the run. Velociraptor family (collection) = green;
-            // Timesketch = purple (avoids blue since Azure owns blue);
-            // Settings / system actions = red; AWS = orange; Azure = blue.
-            // Fallback is slate-700 — never gray-600, which reads black-on-dark.
-            const colors = {
-                // Velociraptor (collection + offline collectors)
-                velociraptor_collection: 'bg-green-600',
-                agentic: 'bg-green-600', // legacy alias for pre-migration rows
-                velociraptor_hunt: 'bg-green-700',
-                velociraptor_upload: 'bg-green-700',
-                velociraptor_offline_collector: 'bg-green-700',
-                velociraptor_offline_import: 'bg-green-700',
-                velociraptor_adopt: 'bg-green-700',
-                offline_collector: 'bg-green-700',
-                offline_import: 'bg-green-700',
-                hunt: 'bg-green-700',
-                artifact: 'bg-green-600',
-                // Timesketch (and IRIS, when its runs get a workflow row)
-                timesketch: 'bg-purple-600',
-                timesketch_upload: 'bg-purple-700',
-                iris: 'bg-purple-600',
-                // AWS / Azure cloud scans
-                aws_scan: 'bg-orange-600',
-                azure_scan: 'bg-blue-600',
-                // Settings + system-level actions (all red — destructive or
-                // platform-affecting in nature)
-                settings: 'bg-red-600',
-                system_purge: 'bg-red-700',
-                prepare_package: 'bg-red-700',
-                upgrade: 'bg-red-700',
-                support_bundle: 'bg-red-700',
-                maintenance: 'bg-red-700',
-                // Decision-model relevance scoring (reads data, changes nothing) — not red.
-                // jev_relevance: the same runs, stored before the 2026-10 rename.
-                decision_relevance: 'bg-indigo-600',
-                jev_relevance: 'bg-indigo-600',
-                // a case's portable bundle (Operators run them from Case Management)
-                case_export: 'bg-indigo-600',
-                case_import: 'bg-indigo-600',
-                // a symbol table / pack added to the memory module's library
-                memory_symbols_upload: 'bg-indigo-600',
-            };
-            return colors[type] || 'bg-slate-700';
         },
 
         getLogColor(level) {
@@ -527,17 +581,16 @@ document.addEventListener('alpine:init', () => {
             if (urlMatch) {
                 const escapedUrl = escapeHtml(urlMatch[1]);
                 if (escaped.includes(escapedUrl)) {
-                    return escaped.replace(escapedUrl, `<a href="${escapedUrl}" class="text-purple-400 hover:text-purple-300 underline" download>Download Collector</a>`);
+                    return escaped.replace(escapedUrl, `<a href="${escapedUrl}" class="text-purple-400 hover:text-purple-300 underline" download>Download collector</a>`);
                 }
             }
             return escaped;
         },
 
         formatTime(timestamp) {
-            // Naive UTC from the backend: new Date() read it as LOCAL, so a UTC+2
-            // browser showed 12:37 for a run started 14:37 local (B-036).
+            // UTC, like the log of the workflow and the Scheduler: the columns say so.
             const d = this._asUtc(timestamp);
-            return isNaN(d) ? 'Unknown' : d.toLocaleString();
+            return isNaN(d) ? 'Unknown' : d.toISOString().slice(0, 16).replace('T', ' ');
         },
 
         // Workflow log timestamps are stored NAIVE but in UTC (the backend runs

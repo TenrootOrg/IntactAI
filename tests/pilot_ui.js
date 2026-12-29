@@ -26,6 +26,7 @@ w.fetch=async (url,opt={})=>{
 };
 const script=html.split('<script>\n').at(-1).split('</script>')[0];
 new Function(script);
+w.eval(fs.readFileSync(root+'js/components/dialogs.js','utf8')); w.uiAsk=async m=>w.confirm(m);
 w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async function init(){')[0]+
   "\nwindow.p=Pilot;window.swap=()=>{sel='b'};sel='a';tab='chat';render({case_id:'a',name:'Sample',counts:{}},'',{});");
 (async()=>{
@@ -67,7 +68,7 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   assert.equal(bigSent[0][1].body.get('file_name'),'export.json');
   // the disk is too full: nothing is sent, and the file stays in the draft with its message
   const real=w.fetch, before=calls.length; let said='';
-  w.alert=m=>{said=m;};
+  w.uiNotice=m=>{said=m;};
   w.fetch=async(url,opt)=>url.endsWith('/files/identify')?{ok:true,json:async()=>({files:[{kind:'log',type:'log',needs:2**33}],disk:{total:2**36,used:2**36-2**32,free:2**32,waiting:0,keep:2**31,warn_pct:80}})}:real(url,opt);
   w.p.stage('a',[new w.File(['x'],'big.json')]); $('#q').value='from the firewall';
   assert.ok(w.p.send('a')); await tick();

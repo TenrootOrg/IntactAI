@@ -46,6 +46,34 @@
         return snap;
     }
 
+    /** The error text of the automation pages: what failed, the reason, the next step. */
+    window.automationError = (work, reason) =>
+        `Intact could not ${work}. ${String(reason || 'The server gave no reason').replace(/[.\s]+$/, '')}. Try again.`;
+
+    /** An error of a field in "Advanced settings": open the section, or nobody sees it. */
+    window.uiSettingError = (id, text) => {
+        const field = document.getElementById(id), section = field && field.closest('details');
+        if (section) section.open = true;
+        uiFieldError(field, text);
+    };
+
+    /**
+     * The upload area of AWS, Azure and Memory (initDropzone in upload.js). `onFiles`
+     * gets the selected files as an array; the request reads them from the input. A file
+     * that is dropped does not go through the "accept" list of the browser: check it here.
+     */
+    window.initUploadArea = (zoneId, inputId, onFiles) => initDropzone(zoneId, inputId, () => {
+        const zone = document.getElementById(zoneId), input = document.getElementById(inputId);
+        const types = input.accept.split(',');
+        const files = [...input.files].slice(0, input.multiple ? undefined : 1);
+        const bad = files.find(f => !types.some(t => f.name.toLowerCase().endsWith(t)));
+        uiClearErrors(zone.parentNode);
+        if (bad) input.value = '';
+        onFiles(bad ? [] : files);
+        // Later: the change event of the input still goes up to the area, and it clears the error.
+        if (bad) setTimeout(() => uiFieldError(zone, `Intact cannot use the file "${bad.name}". Select a ${types.join(', ')} file.`));
+    });
+
     window.TabReset = {
         /**
          * Take the defaults now, and restore them whenever `tab` is entered.
@@ -65,6 +93,29 @@
                         ? v : JSON.parse(JSON.stringify(v));
                 }
             });
+        },
+
+        /**
+         * Keep the tab of a page in the address (#page/tab): a reload, a link and
+         * back/forward open the same tab. `get` returns the open tab, `open(name)`
+         * opens one. The page calls $store.app.setSub(page, name) on a tab change.
+         */
+        address(page, tabs, get, open) {
+            const sync = () => {
+                const app = Alpine.store('app');
+                if (!app || !app.sub || app.currentTab !== page) return;
+                const name = app.sub(page);
+                if (!tabs.includes(name)) app.setSub(page, get());      // no tab, or an unknown one
+                else if (name !== get()) open(name);
+            };
+            // Entry to the page (after arm() restored the defaults) and a typed address.
+            window.addEventListener('automation-tab-entered', ev => {
+                if (ev.detail !== page) return;
+                if (window.uiClearErrors) uiClearErrors(document.querySelector(`[data-automation-tab="${page}"]`));
+                sync();
+            });
+            window.addEventListener('hashchange', sync);
+            sync();
         },
     };
 })();

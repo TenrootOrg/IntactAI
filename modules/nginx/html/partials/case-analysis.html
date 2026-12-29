@@ -1,12 +1,10 @@
             <!-- The frame loads on the first visit to this tab, not with the dashboard:
                  hidden, it fetched the active case's report, cost and scopes and
-                 a live model probe on every page load (QA B-014/C-002/F-032). -->
+                 a live model probe on every page load (QA B-014/C-002/F-032). location.replace
+                 and not src: a new src adds a history entry, and Back then showed an empty frame. -->
             <div x-show="$store.app.currentTab === 'case-analysis'" x-transition class="tab-panel"
-                 x-data="{ seen: false }" x-effect="if ($store.app.currentTab === 'case-analysis') seen = true">
-                <div class="mb-4">
-                    <h2 class="text-3xl font-bold text-white">Case Analysis</h2>
-                    <p class="text-gray-400 mt-1 text-sm">Fused report, advisory, timeline &amp; chat for the active case.</p>
-                </div>
-                <iframe id="analysis-frame" :src="seen ? 'cases.html?embed=1&view=analysis&v=305' : 'about:blank'" allow="fullscreen; display-capture 'self'"
-                        style="width:100%;height:calc(100vh - 210px);border:1px solid #2a323c;border-radius:8px;background:#0d1117"></iframe>
+                 x-data="{ seen: false }" x-effect="if ($store.app.currentTab === 'case-analysis' && !seen) { seen = true; document.getElementById('analysis-frame').contentWindow.location.replace('cases.html?embed=1&view=analysis&v=306') }">
+                <h2 class="text-2xl font-bold text-white mb-2">Case Analysis</h2>
+                <iframe id="analysis-frame" src="about:blank" allow="fullscreen; display-capture 'self'"
+                        style="display:block;width:100%;height:calc(100vh - 150px);border:0;background:#0d1117"></iframe>
             </div>

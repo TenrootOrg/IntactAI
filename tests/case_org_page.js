@@ -64,7 +64,7 @@ const tick = () => new Promise(r => setTimeout(r, 120));
   // a module page: read-only, never a picker
   const slot = w.document.querySelector('.velo-org-slot');
   assert.ok(!slot.querySelector('select'), 'no org dropdown on a module page');
-  assert.match(slot.textContent, /Velociraptor org: Acme /);
+  assert.match(slot.textContent, /Velociraptor org: Acme/);
   assert.match(slot.textContent, /Imports land here\./);
   assert.ok(!('set' in w.VeloOrg), 'nothing can pick an org any more');
 

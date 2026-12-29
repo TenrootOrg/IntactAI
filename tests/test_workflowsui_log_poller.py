@@ -27,7 +27,7 @@ global.window = global;
 global.document = { hidden: false, addEventListener: (t, f) => { handlers[t] = f; }, getElementById: () => null,
                     createElement: () => ({}) };
 global.Alpine = { store: (n, o) => (o ? (stores[n] = o) : stores[n]) };
-global.confirm = () => true;
+global.uiAsk = async () => true;
 const timers = [];
 global.setInterval = (f) => { timers.push(f); return timers.length; };
 global.clearInterval = (i) => { if (i) timers[i - 1] = null; };

@@ -142,7 +142,7 @@ class Box(unittest.TestCase):
 NODE = r"""
 const fs=require('fs'); let S,init;
 global.Alpine={store:(n,o)=>{ if(o) S=o; }}; global.document={addEventListener:(e,f)=>{ if(e==='alpine:init') init=f; }};
-global.window={dispatchEvent(){}}; global.CustomEvent=function(){}; global.localStorage={getItem:()=>null,setItem(){}};
+global.window={dispatchEvent(){}}; global.uiNotice=()=>{}; global.CustomEvent=function(){}; global.localStorage={getItem:()=>null,setItem(){}};
 eval(fs.readFileSync(process.argv[1],'utf8')); init();
 const puts=[]; let dk='';
 global.fetch=async(u,o)=>{ if(o&&o.method==='PUT') puts.push(JSON.parse(o.body).agentic);

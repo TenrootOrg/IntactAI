@@ -13,7 +13,7 @@
  *
  * Also the shared helpers the fetch hook in active-case.js calls: toast() for a
  * 403 forbidden, reauth() for a 403 reauth_required, and logout(); mfaOff()
- * for the user menu. A role that requires two-step login and has not set it up
+ * for the user menu. A role that requires two-step sign-in and has not set it up
  * (status must_enroll) is sent to the setup screen from any page.
  * Load right after active-case.js, in <head>.
  */
@@ -77,7 +77,7 @@
     } catch (e) { /* headless */ }
   };
 
-  // A password (and, with two-step login on, a code) dialog that POSTs them to
+  // A password (and, with two-step sign-in on, a code) dialog that POSTs them to
   // o.url; resolves true on success, false on Cancel. A wrong entry keeps it open.
   function ask(o) {
     return new Promise(function (resolve) {
@@ -168,7 +168,7 @@
   A.mfaOff = function () {
     return ask({
       id: 'mfa-off-dialog', url: '/api/auth/mfa/disable', code: true, button: 'Turn off',
-      title: 'Turn off two-step login',
+      title: 'Turn off two-step sign-in',
       text: 'Enter your password and a code from your authenticator app (or a recovery code). After this, you need only your password to sign in.'
     }).then(function (ok) { if (ok) location.reload(); return ok; });
   };

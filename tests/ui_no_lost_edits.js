@@ -22,14 +22,15 @@ async function caseForm() {
   const run = async (dirty, accessReply) => {
     const calls = [], toasts = [];
     const val = { 'cdf-status': 'open', 'cdf-owner': 'o', 'cdf-desc': '', 'cdf-collect': '2026-01-02', 'cdf-mode': 'ir', 'cdf-aibudget': '' };
-    const ctx = new Function('document', 'fetch', 'toast', 'confirm', `
+    const ctx = new Function('document', 'fetch', 'toast', 'uiAsk', 'uiFormError', `
+      const uiClearErrors=()=>{};
       let _cdEdit='c1', _cdDraft={}, _cdBase=4, curInfo=null, drawn=0, _cdAccess={case_id:'c1',restricted:true,allowed_users:['rita'],dirty:${dirty}};
       const loadCases=()=>{}, refreshSelector=()=>{}, orgLabel=s=>s, drawCaseAccess=()=>{drawn++;};
       ${grab(cases, 'saveCaseAccess')} ${grab(cases, 'saveCaseDetails')} ${grab(cases, 'cdDraft')}
       return { save: saveCaseDetails, draft: () => { cdDraft(); return _cdDraft; }, st: () => ({ edit: _cdEdit, base: _cdBase, access: _cdAccess, drawn }) };`)
-      ({ getElementById: k => k in val ? { value: val[k], dataset: {} } : null },
+      ({ querySelector: () => null, getElementById: k => k in val ? { value: val[k], dataset: {} } : null },
        (u, o) => { calls.push([o.method, u, JSON.parse(o.body)]); return u.endsWith('/access') ? accessReply() : res({ version: 5 }); },
-       m => toasts.push(m), () => true);
+       m => toasts.push(m), async () => true, (row, m) => toasts.push(m));
     if (!dirty) assert.strictEqual(ctx.draft()['cdf-collect'], '2026-01-02', 'a list redraw loses the "Collect from" date');
     ctx.save('c1'); await flush();
     return { calls, toasts, ...ctx.st() };
@@ -50,7 +51,7 @@ function configTab() {
   const bar = { style: {} };
   const ctx = new Function('document', '$', `
     let tab='config', _cfgDirty=true, curInfo={case_id:'c1'}, drawn=[];
-    const window={}, jsa=s=>s, drawTab=()=>drawn.push(tab), refreshLlmReachability=()=>({then(){}});
+    const window={}, jsa=s=>s, drawTab=()=>drawn.push(tab), _routeWrite=()=>{}, refreshLlmReachability=()=>({then(){}});
     ${grab(cases, 'skipConfigRedraw')} ${grab(cases, '_cfgLeaveAsk')} ${grab(cases, 'setTab')}
     return { setTab, clean: () => { _cfgDirty=false; }, st: () => ({ tab, drawn }) };`)
     ({ getElementById: () => bar, querySelectorAll: () => [] }, () => ({}));
@@ -111,7 +112,7 @@ async function workflows() {
   let reply = () => Promise.reject(new Error('down')), asked = [], yes = false, posts = [];
   const s = store('js/stores/workflows.js', 'workflows', {
     fetch: (u, o) => { if (o && o.method === 'POST') posts.push(u); return reply(u, o); },
-    confirm: m => { asked.push(m); return yes; }, alert: m => { throw new Error('alert: ' + m); } });
+    uiAsk: async m => { asked.push(m); return yes; }, uiNotice: m => { throw new Error('notice: ' + m); } });
   s.reattachToActiveRun = () => {};
   await s.load(); assert.ok(s.loadError && !s.loading, 'a failed request must not read as an empty list');
   const p = s.load(); assert.strictEqual(s.loading, false, 'the page changes between two texts every 5 s'); await p;
@@ -139,7 +140,7 @@ async function security() {
     calls.push(u); return res(/alerts/.test(u) ? { alerts: [{ id: 1 }] } : { config: { enabled: true, protocol: 'udp', host: 'siem.example', port: 514 }, status: null }); });
   const p = w.securityPanel(); await p.load(); assert.strictEqual(p.cfg.host, 'siem.example');
   p.cfg.host = 'typed.example'; await p.load(); assert.strictEqual(p.cfg.host, 'typed.example', 'a load deletes the typed text');
-  calls.length = 0; await p.loadAlerts(); assert.deepStrictEqual(calls, ['/api/security/alerts']);
+  calls.length = 0; await p.loadAlerts(); assert.deepStrictEqual(calls, ['/api/security/alerts?unacked=1']);     // acknowledged alerts only on request
 }
 
 (async () => {

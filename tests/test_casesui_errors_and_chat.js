@@ -60,7 +60,7 @@ const clearInterval = () => {};
 let chatHist = [], _pendingQ = null, _asking = false, _askCase = null, _chatCase = null;
 // one thread per analyst (stage 2): the old {messages} reply reads as My chat
 let _chatThreads = [], _chatMe = '', _chatSel = null, _chatVer = '', _askThread = null, _chatPoll = null;
-const EARLIER_CHAT = '__earlier__', esc = s => String(s), jsa = s => String(s), _hhmm = s => s;
+const EARLIER_CHAT = '__earlier__', ICON = {clip: ''}, esc = s => String(s), jsa = s => String(s), _hhmm = s => s;
 const _hereSet = () => {}, _caseChangedTick = () => false;   // the version tick: case_chat_threads.js
 const SHOW_INVESTIGATE = false;
 const _acInit = () => {};   // the chat autocomplete: tests/case_chat_autocomplete.js
@@ -76,7 +76,7 @@ for (const f of ['doRefusion', 'regenReport', 'stopReportGenPoll', 'pollReportGe
                  'renderChat', 'reattachPendingTurn', 'ask', 'drawMsgs',
                  '_chatThread', '_chatAdopt', '_chatDrawTabs', '_chatStartPoll',
                  '_actCards', '_actCard', '_actState', '_actCanWrite', 'loadActs'])
-  eval((f === 'doRefusion' ? 'async ' : '') + grab(f));
+  eval((['doRefusion', 'regenReport'].includes(f) ? 'async ' : '') + grab(f));
 // the chat's action cards (case_actions_cards.js tests them)
 let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
 
@@ -102,7 +102,7 @@ let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
   apiImpl = () => Promise.resolve({status: 'rescanned', entities: 3});
   await doRefusion('A');
   check('a good rescan still says complete', lastToast(),
-        'Refusion complete. Data, risk and timeline are up to date.');
+        'Refusion complete. Data, risk and Timeline are up to date.');
 
   // The proxy gave up after 5 minutes (503) while the server went on: never "failed".
   // Follow the Log past the mark to its real end (2026-12-17).
@@ -117,7 +117,7 @@ let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
   await doRefusion('A');
   check('a gateway timeout says still running, then complete from the Log',
         [toasts.some(t => t.startsWith('Refusion is still in progress on the server')), lastToast()],
-        [true, 'Refusion complete. Data, risk and timeline are up to date.']);
+        [true, 'Refusion complete. Data, risk and Timeline are up to date.']);
   rows = [old]; apiImpl = gateway(rows, {ts: '2026-12-17T08:31:00Z', action: 'Refusion failed', status: 'error',
                                           detail: 'failed during mapping — MemoryError'});
   await doRefusion('A');

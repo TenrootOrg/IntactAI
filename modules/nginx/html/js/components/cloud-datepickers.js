@@ -72,6 +72,30 @@ function cloudTimeWindowToSave(prefix) {
 
 const _CLOUD_TW_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 
+/* Show the error of cloudTimeFilter() below the field that it is about. */
+function cloudTimeError(prefix, error) {
+    uiFieldError(document.getElementById(prefix + (/^The end/.test(error) ? '-tw-end' : '-tw-start')), error);
+}
+
+/* The yellow line of the AWS and Microsoft 365 pages: what is missing and the next step.
+   '' = all is ready, or the status is not known yet. */
+function cloudSetupNote(status, name) {
+    if (!status) return '';
+    if (status.status === 'error') return `Intact could not read the ${name} configuration. ${status.error || ''} Reload the page.`;
+    if (status.status === 'disabled') {
+        return `${name} is not installed on the Intact server. To install it, set modules.o365rc.enabled: true in config.yaml and run install.sh again.`;
+    }
+    const notes = [];
+    if (status.sigma_rules && !status.sigma_rules.available) {
+        notes.push('The SIGMA rules are not available. To install them, run install.sh on the Intact server again.');
+    }
+    const keys = status.aws_credentials || status.azure_credentials;
+    if (keys && !keys.configured && !status.demo_fixtures) {
+        notes.push(`${name} is not configured. To use online collection, configure ${name} in Settings → Cloud.`);
+    }
+    return notes.join(' ');
+}
+
 /* {filter} for the scan request, or {error} to show the operator. */
 function cloudTimeFilter(prefix) {
     const v = id => ((document.getElementById(prefix + id) || {}).value || '').trim().replace(/Z$/, '');

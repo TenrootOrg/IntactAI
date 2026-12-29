@@ -205,7 +205,7 @@ const unauth = skew => [200, { mode: 'login', authenticated: false, server_time:
     assert.ok(p.shown('setupBox') && !p.shown('loginForm'), 'must_enroll opens the setup screen');
     assert.strictEqual(setups, 1);
     assert.ok(p.shown('mustEnroll'));
-    assert.strictEqual(p.$('mustEnroll').textContent.trim(), 'Your role requires two-step login. Set it up to continue.');
+    assert.strictEqual(p.$('mustEnroll').textContent.trim(), 'Your role requires two-step sign-in. Set it up to continue.');
     assert.ok(p.shown('setupLogout') && !p.shown('setupCancel'), 'forced: Log out, no Cancel');
     const svg = p.d.querySelector('#qr svg');
     assert.ok(svg, 'a QR <svg> is drawn locally');
@@ -213,7 +213,7 @@ const unauth = skew => [200, { mode: 'login', authenticated: false, server_time:
     assert.strictEqual(p.$('mfaSecret').textContent, 'JBSW Y3DP EHPK 3PXP', 'the secret in groups of 4');
     assert.strictEqual(p.$('mfaAccount').textContent, 'alice');
     assert.ok(p.shown('clockWarn'), 'the clock warning shows on the setup screen at 120 s skew');
-    assert.ok(/without internet/.test(p.$('setupStep').textContent) && /Aegis/.test(p.$('setupStep').textContent));
+    assert.ok(/any authenticator app, also without internet/.test(p.$('setupStep').querySelector('p').title), 'which apps work: in the tooltip');
 
     p.$('confirmCode').value = '111111';
     await p.submit('confirmBtn');
@@ -298,15 +298,15 @@ const unauth = skew => [200, { mode: 'login', authenticated: false, server_time:
   {
     const g = await dash({ user: 'olga', role: 'operator', role_label: 'Operator', mfa_enabled: false, mfa_required: false },
                          () => [403, { error: 'mfa_enroll_required', message: 'Set up two-step login first.' }]);
-    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step login', 'API tokens', 'Sign out'], 'off: the setup link');
-    assert.strictEqual(g.d.querySelector('a[href="/login.html?mfa=setup"]').textContent, 'Two-step login');
+    assert.deepStrictEqual(g.items(), ['Change password', 'Turn on two-step sign-in', 'Sign out'], 'off: the setup link');
+    assert.strictEqual(g.d.querySelector('a[href="/login.html?mfa=setup"]').textContent, 'Turn on two-step sign-in');
     await g.w.fetch('/api/cases');
     await sleep(30);
     assert.deepStrictEqual(g.nav, ['/login.html?mfa=setup'], '403 mfa_enroll_required goes to the setup screen');
   }
   {
     const g = await dash({ user: 'root', role: 'superadmin', role_label: 'Super-admin', mfa_enabled: true, mfa_required: true });
-    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step login: on', 'API tokens', 'Sign out'], 'required: no Turn off');
+    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step sign-in: on', 'Sign out'], 'required: no Turn off');
   }
   {
     let reauthed = false;
@@ -322,7 +322,7 @@ const unauth = skew => [200, { mode: 'login', authenticated: false, server_time:
         if (url === '/api/auth/mfa/disable') return b.code === '222222' ? [200, { success: true }] : [401, { error: 'invalid_code' }];
         return [404, {}];
       });
-    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step login: on', 'Turn off two-step login', 'API tokens', 'Sign out']);
+    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step sign-in: on', 'Turn off two-step sign-in', 'Sign out']);
 
     const done = g.w.fetch('/api/thing', { method: 'POST' });
     await sleep(30);

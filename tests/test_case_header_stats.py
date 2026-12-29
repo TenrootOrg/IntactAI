@@ -1,4 +1,6 @@
-"""The case header strip shows facts about the INVESTIGATION, not the graph.
+"""The counts on the tabs of a case are facts about the INVESTIGATION, not the graph.
+
+The strip of numbers under the case name is gone: the tabs carry the counts.
 
 `entities` and `links` were removed from it. They were not wrong, they were
 unanswerable: measured on a real case, 416 entities is 374 events + 20
@@ -30,26 +32,26 @@ class TestTheStatStrip(unittest.TestCase):
 
     def setUp(self):
         s = _read("cases.html")
-        m = re.search(r"function statSpans\(c\)\{(.*?)\n\}", s, re.S)
-        self.assertIsNotNone(m, "statSpans() is gone or was reshaped")
+        m = re.search(r"function tabCounts\(c\)\{(.*?)\n\}", s, re.S)
+        self.assertIsNotNone(m, "tabCounts() is gone or was reshaped")
         self.body = m.group(1)
 
     def test_it_still_shows_what_an_operator_acts_on(self):
-        for field in ("hosts", "findings", "cross_host"):
+        for field in ("hosts", "findings"):
             self.assertIn(f"c.{field}", self.body,
-                          f"{field} disappeared from the header")
+                          f"{field} disappeared from the tabs")
 
     def test_entities_and_links_are_not_in_the_strip(self):
         for field in ("entities", "links"):
             self.assertNotIn(f"c.{field}", self.body,
-                             f"{field} is back in the header strip — it is a fact "
+                             f"{field} is back on the tabs — it is a fact "
                              "about the graph, and nothing in the UI can show it")
 
     def test_the_reason_is_written_down_where_it_will_be_read(self):
         """Not decoration: without it the next person reads the removal as an
         oversight and puts the counts back."""
         s = _read("cases.html")
-        head = s[:s.index("function statSpans")]
+        head = s[:s.index("function tabCounts")]
         self.assertIn("DELIBERATELY not shown", head)
 
 

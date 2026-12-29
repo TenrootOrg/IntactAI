@@ -9,15 +9,15 @@
     <link rel="stylesheet" href="css/tailwind.css?v=12">
     <!-- Alpine is started by js/bootstrap/partial-loader.js AFTER partials are
          injected (not auto-started here), so it walks the fully-assembled DOM. -->
-    <link rel="stylesheet" href="css/styles.css?v=13">
+    <link rel="stylesheet" href="css/styles.css?v=14">
     <!-- Flatpickr date picker (local) -->
     <link rel="stylesheet" href="vendor/flatpickr/flatpickr.min.css">
     <link rel="stylesheet" href="vendor/flatpickr/dark.css">
     <script src="vendor/flatpickr/flatpickr.min.js"></script>
     <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-    <script src="js/active-case.js?v=25"></script>
+    <script src="js/active-case.js?v=26"></script>
     <!-- Role-based hiding + the 403 toast / re-auth prompt the fetch hook uses -->
-    <script src="js/access.js?v=6"></script>
+    <script src="js/access.js?v=7"></script>
 </head>
 <body class="bg-gray-900 text-white" x-data x-cloak>
     <!-- Load splash — covers the brief window while partials inject + Alpine
@@ -31,51 +31,6 @@
         </div>
     </div>
 
-    <!-- Toast Notifications -->
-    <div x-data="{ toasts: [] }" x-on:show-toast.window="toasts.push($event.detail); setTimeout(() => toasts.shift(), 5000)" class="fixed top-4 right-4 z-[100] space-y-2">
-        <template x-for="(toast, index) in toasts" :key="index">
-            <div class="bg-gray-800 border border-gray-600 rounded-lg shadow-lg p-4 max-w-sm" :class="{ 'border-red-500': toast.type === 'error', 'border-yellow-500': toast.type === 'warning', 'border-green-500': toast.type === 'success' }">
-                <div class="flex items-start gap-3">
-                    <div class="flex-1">
-                        <p class="font-medium" :class="{ 'text-red-400': toast.type === 'error', 'text-yellow-400': toast.type === 'warning', 'text-green-400': toast.type === 'success' }" x-text="toast.title"></p>
-                        <p class="text-sm text-gray-400 mt-1" x-text="toast.message"></p>
-                    </div>
-                    <button @click="toasts.splice(index, 1)" class="text-gray-500 hover:text-gray-300">&times;</button>
-                </div>
-            </div>
-        </template>
-    </div>
-
-    <!-- Top-of-screen toast for upgrade-modal errors + quota warnings.
-         Distinct from the right-corner stack above: this one sits dead-
-         center at the top so it can't be missed when the operator is
-         scrolled inside a modal. Driven by $store.settings.topToast. -->
-    <div x-data
-         x-show="$store.settings.topToast.show"
-         x-transition:enter="transition ease-out duration-200"
-         x-transition:enter-start="opacity-0 -translate-y-2"
-         x-transition:enter-end="opacity-100 translate-y-0"
-         x-transition:leave="transition ease-in duration-150"
-         x-transition:leave-start="opacity-100"
-         x-transition:leave-end="opacity-0"
-         class="fixed top-4 right-4 z-[200] max-w-md w-[28rem]"
-         style="display:none">
-        <div class="rounded-lg shadow-2xl border-2 px-4 py-3 text-sm flex items-start gap-3"
-             :class="$store.settings.topToast.type === 'error' ? 'bg-red-950 border-red-500 text-red-100'
-                     : $store.settings.topToast.type === 'success' ? 'bg-green-950 border-green-500 text-green-100'
-                     : 'bg-blue-950 border-blue-500 text-blue-100'">
-            <svg x-show="$store.settings.topToast.type === 'error'" class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-            </svg>
-            <svg x-show="$store.settings.topToast.type !== 'error'" class="w-5 h-5 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-            </svg>
-            <span class="flex-1" x-text="$store.settings.topToast.msg"></span>
-            <button @click="$store.settings.topToast = { ...$store.settings.topToast, show: false }"
-                    class="text-current opacity-60 hover:opacity-100 flex-shrink-0">&times;</button>
-        </div>
-    </div>
-
     <div class="flex">
         <!-- Left Sidebar -->
         <aside class="sidebar bg-gray-800 overflow-y-auto border-r border-gray-700 transition-all duration-300 flex flex-col"
@@ -85,11 +40,10 @@
                 <div class="flex items-start justify-between" x-show="!$store.app.sidebarCollapsed">
                     <div>
                         <img src="img/tenroot-logo.png" alt="TenRoot" class="sidebar-logo">
-                        <p class="text-xs text-gray-400 mt-2">Digital Forensic Operations Center</p>
                     </div>
                     <button @click="$store.app.toggleSidebar()"
                             class="w-8 h-8 bg-gray-700 hover:bg-red-600 border border-gray-600 hover:border-red-500 rounded flex items-center justify-center transition-colors flex-shrink-0"
-                            title="Hide the sidebar">
+                            title="Hide the sidebar" aria-label="Hide the sidebar">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"></path>
                         </svg>
@@ -97,12 +51,10 @@
                 </div>
                 <!-- Collapsed state: icon + expand button -->
                 <div x-show="$store.app.sidebarCollapsed" class="flex flex-col items-center gap-2" x-cloak>
-                    <div class="w-10 h-10 bg-gradient-to-br from-red-600 to-red-800 rounded-lg flex items-center justify-center shadow-lg">
-                        <span class="text-white font-bold text-lg">T</span>
-                    </div>
+                    <img src="img/tenroot-logo.png" alt="TenRoot" style="width:52px;height:auto">
                     <button @click="$store.app.toggleSidebar()"
                             class="w-10 h-8 bg-gray-700 hover:bg-red-600 border border-gray-600 hover:border-red-500 rounded flex items-center justify-center transition-colors"
-                            title="Show the sidebar">
+                            title="Show the sidebar" aria-label="Show the sidebar">
                         <svg class="w-4 h-4 rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"></path>
                         </svg>
@@ -128,15 +80,15 @@
                 <!-- Automation (collapsible parent) — hides entirely when
                      ALL its sub-modules are not_installed. Without this the
                      header would float over an empty space on a bare VM. -->
-                <div data-needs="write" x-data="{ automationOpen: true, onpremOpen: true, cloudOpen: false }"
+                <div data-needs="write" x-data="{ automationOpen: true, get inside() { return ['modules-forensics', 'modules-timesketch', 'modules-memory', 'cloud-azure', 'cloud-aws'].includes($store.app.currentTab) } }"
                      x-show="$store.services.statuses['velociraptor'] !== 'not_installed' ||
                              $store.services.statuses['timesketch'] !== 'not_installed' ||
                              $store.services.statuses['volweb'] !== 'not_installed' ||
                              $store.services.statuses['o365rc'] !== 'not_installed' ||
                              $store.services.statuses['aws_sigma'] !== 'not_installed'">
-                    <!-- Parent item -->
+                    <!-- Parent item: shown as the current page only while its pages are hidden. -->
                     <div class="nav-item flex items-center gap-3"
-                         :class="{ 'justify-center': $store.app.sidebarCollapsed, 'bg-gray-800/50': ($store.app.currentTab === 'modules-forensics' || $store.app.currentTab === 'modules-timesketch' || $store.app.currentTab === 'cloud-aws' || $store.app.currentTab === 'cloud-azure') && !automationOpen }"
+                         :class="{ 'justify-center': $store.app.sidebarCollapsed, 'active': inside && (!automationOpen || $store.app.sidebarCollapsed) }"
                          @click="if ($store.app.sidebarCollapsed) { $store.app.toggleSidebar(); automationOpen = true; } else automationOpen = !automationOpen"
                          :title="$store.app.sidebarCollapsed ? 'Automation' : ''">
                         <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -150,107 +102,54 @@
                         </svg>
                     </div>
 
-                    <!-- Child items (indented) -->
-                    <div x-show="automationOpen && !$store.app.sidebarCollapsed" x-transition class="ml-4 border-l border-gray-700 pl-2 mt-1">
-
-                        <!-- On-Prem Section — collapses entirely when none of its
-                             children are installed (velo/timesketch/volweb all
-                             missing means there's nothing to put under here). -->
-                        <div x-show="$store.services.statuses['velociraptor'] !== 'not_installed' ||
-                                     $store.services.statuses['timesketch'] !== 'not_installed' ||
-                                     $store.services.statuses['volweb'] !== 'not_installed'">
-                            <div class="nav-item flex items-center gap-3 py-2 text-sm cursor-pointer"
-                                 :class="{ 'text-blue-400': onpremOpen }"
-                                 @click.stop="onpremOpen = !onpremOpen">
-                                <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2"></path>
-                                </svg>
-                                <span class="flex-1">On-Prem</span>
-                                <svg class="w-3 h-3 transition-transform duration-200" :class="{ 'rotate-180': onpremOpen }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                                </svg>
-                            </div>
-                            <!-- Sub-nav items hide when their backing module's container has
-                                 never been created on this host (status === 'not_installed').
-                                 Memory keys on VolWeb (the analysis engine). Stopped containers
-                                 keep their nav entry so the operator can spot the page and act,
-                                 with a banner inside warning that the backing container is down. -->
-                            <div x-show="onpremOpen" x-transition class="ml-4 border-l border-gray-700 pl-2">
-                                <!-- Velociraptor -->
-                                <div x-show="$store.services.statuses['velociraptor'] !== 'not_installed'"
-                                     class="nav-item flex items-center gap-3 py-2 text-sm"
-                                     :class="{ 'active': $store.app.currentTab === 'modules-forensics' }"
-                                     @click.stop="$store.app.switchTab('modules-forensics')">
-                                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
-                                    </svg>
-                                    <span>Velociraptor</span>
-                                </div>
-                                <!-- TimeSketch -->
-                                <div x-show="$store.services.statuses['timesketch'] !== 'not_installed'"
-                                     class="nav-item flex items-center gap-3 py-2 text-sm"
-                                     :class="{ 'active': $store.app.currentTab === 'modules-timesketch' }"
-                                     @click.stop="$store.app.switchTab('modules-timesketch')">
-                                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                                    </svg>
-                                    <span>TimeSketch</span>
-                                </div>
-                                <!-- Memory Forensics — Velociraptor memory acquisition → VolWeb (Volatility 3
-                                     + yarascan) → extracted findings (fed to the case). Three modes:
-                                     layered (default) / yara-only / plugin-only. -->
-                                <div x-show="$store.services.statuses['volweb'] !== 'not_installed'"
-                                     class="nav-item flex items-center gap-3 py-2 text-sm"
-                                     :class="{ 'active': $store.app.currentTab === 'modules-memory' }"
-                                     @click.stop="$store.app.switchTab('modules-memory')">
-                                    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>
-                                    </svg>
-                                    <span>Volatile Memory</span>
-                                </div>
-                            </div>
+                    <!-- The pages. One is hidden when its module was never installed here ('not_installed');
+                         a stopped module keeps its page, with a banner in it. Volatile Memory needs
+                         VolWeb; Microsoft 365 and AWS follow config.yaml. -->
+                    <div x-show="automationOpen && !$store.app.sidebarCollapsed" x-transition class="ml-4 mt-1">
+                        <div x-show="$store.services.statuses['velociraptor'] !== 'not_installed'"
+                             class="nav-item flex items-center gap-3 py-2 text-sm"
+                             :class="{ 'active': $store.app.currentTab === 'modules-forensics' }"
+                             @click.stop="$store.app.switchTab('modules-forensics')">
+                            <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                            </svg>
+                            <span>Velociraptor</span>
                         </div>
-
-                        <!-- Cloud Section — collapses entirely when neither
-                             Microsoft 365 (o365rc) nor AWS is
-                             enabled in config.yaml. These modules have no
-                             persistent container — install state comes from
-                             the opt-in flag via /api/system/containers. -->
-                        <div x-show="$store.services.statuses['o365rc'] !== 'not_installed' ||
-                                     $store.services.statuses['aws_sigma'] !== 'not_installed'">
-                            <div class="nav-item flex items-center gap-3 py-2 text-sm cursor-pointer"
-                                 :class="{ 'text-blue-400': cloudOpen }"
-                                 @click.stop="cloudOpen = !cloudOpen">
-                                <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"></path>
-                                </svg>
-                                <span class="flex-1">Cloud</span>
-                                <svg class="w-3 h-3 transition-transform duration-200" :class="{ 'rotate-180': cloudOpen }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                                </svg>
-                            </div>
-                            <div x-show="cloudOpen" x-transition class="ml-4 border-l border-gray-700 pl-2">
-                                <!-- Azure / Microsoft 365 -->
-                                <div x-show="$store.services.statuses['o365rc'] !== 'not_installed'"
-                                     class="nav-item flex items-center gap-3 py-2 text-sm"
-                                     :class="{ 'active': $store.app.currentTab === 'cloud-azure' }"
-                                     @click.stop="$store.app.switchTab('cloud-azure')">
-                                    <svg class="w-4 h-4 flex-shrink-0 text-blue-400" fill="currentColor" viewBox="0 0 24 24">
-                                        <path d="M13.05 4.24L6.56 18.05a.5.5 0 00.46.7h8.48l-2.45 5.01h-8.6a2.5 2.5 0 01-2.3-3.48L9.95 4.24h3.1z"/>
-                                    </svg>
-                                    <span>Microsoft 365</span>
-                                </div>
-                                <!-- AWS -->
-                                <div x-show="$store.services.statuses['aws_sigma'] !== 'not_installed'"
-                                     class="nav-item flex items-center gap-3 py-2 text-sm"
-                                     :class="{ 'active': $store.app.currentTab === 'cloud-aws' }"
-                                     @click.stop="$store.app.switchTab('cloud-aws')">
-                                    <svg class="w-4 h-4 flex-shrink-0 text-orange-400" fill="currentColor" viewBox="0 0 24 24">
-                                        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93z"/>
-                                    </svg>
-                                    <span>AWS</span>
-                                </div>
-                            </div>
+                        <div x-show="$store.services.statuses['timesketch'] !== 'not_installed'"
+                             class="nav-item flex items-center gap-3 py-2 text-sm"
+                             :class="{ 'active': $store.app.currentTab === 'modules-timesketch' }"
+                             @click.stop="$store.app.switchTab('modules-timesketch')">
+                            <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                            </svg>
+                            <span>Timesketch</span>
+                        </div>
+                        <div x-show="$store.services.statuses['volweb'] !== 'not_installed'"
+                             class="nav-item flex items-center gap-3 py-2 text-sm"
+                             :class="{ 'active': $store.app.currentTab === 'modules-memory' }"
+                             @click.stop="$store.app.switchTab('modules-memory')">
+                            <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>
+                            </svg>
+                            <span>Volatile Memory</span>
+                        </div>
+                        <div x-show="$store.services.statuses['o365rc'] !== 'not_installed'"
+                             class="nav-item flex items-center gap-3 py-2 text-sm"
+                             :class="{ 'active': $store.app.currentTab === 'cloud-azure' }"
+                             @click.stop="$store.app.switchTab('cloud-azure')">
+                            <svg class="w-4 h-4 flex-shrink-0 text-blue-400" fill="currentColor" viewBox="0 0 24 24">
+                                <path d="M13.05 4.24L6.56 18.05a.5.5 0 00.46.7h8.48l-2.45 5.01h-8.6a2.5 2.5 0 01-2.3-3.48L9.95 4.24h3.1z"/>
+                            </svg>
+                            <span>Microsoft 365</span>
+                        </div>
+                        <div x-show="$store.services.statuses['aws_sigma'] !== 'not_installed'"
+                             class="nav-item flex items-center gap-3 py-2 text-sm"
+                             :class="{ 'active': $store.app.currentTab === 'cloud-aws' }"
+                             @click.stop="$store.app.switchTab('cloud-aws')">
+                            <svg class="w-4 h-4 flex-shrink-0 text-orange-400" fill="currentColor" viewBox="0 0 24 24">
+                                <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93z"/>
+                            </svg>
+                            <span>AWS</span>
                         </div>
                     </div>
                 </div>
@@ -331,15 +230,15 @@
                      style="bottom:100%;left:8px;min-width:11rem">
                     <a role="menuitem" href="/login.html?change=1"
                        class="block px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Change password</a>
-                    <!-- Two-step login. mfa_enabled === false, not falsy: a backend without
-                         two-step login sends no field, and must not get a dead link. -->
+                    <!-- Two-step sign-in. mfa_enabled === false, not falsy: a backend without
+                         two-step sign-in sends no field, and must not get a dead link. -->
                     <a x-show="me && me.mfa_enabled === false" role="menuitem" href="/login.html?mfa=setup"
-                       class="block px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Two-step login</a>
-                    <div x-show="me && me.mfa_enabled" class="px-3 py-2 text-sm text-gray-400">Two-step login: on</div>
+                       class="block px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Turn on two-step sign-in</a>
+                    <div x-show="me && me.mfa_enabled" class="px-3 py-2 text-sm text-gray-400">Two-step sign-in: on</div>
                     <!-- Not for a role that requires it (mfa_required): the backend refuses that. -->
                     <button x-show="me && me.mfa_enabled && !me.mfa_required" type="button" role="menuitem"
                             @click="open = false; IntactAccess.mfaOff()"
-                            class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Turn off two-step login</button>
+                            class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Turn off two-step sign-in</button>
                     <!-- API tokens are not in this menu (2026-12-06): they are for wiring up a
                          SIEM/SOAR or script, an Admin job, so they live in Settings -> Security only. -->
                     <button type="button" role="menuitem" @click="IntactAccess.logout()"
@@ -361,7 +260,7 @@
                 <div x-show="intactVersion" class="text-xs font-semibold text-gray-200 mb-2">
                     Version: <span x-text="intactVersion"></span>
                 </div>
-                <div class="text-[10px] text-gray-500">
+                <div class="text-xs text-gray-500">
                     Licensed under
                     <a href="https://github.com/TenrootOrg/IntactAI/blob/main/LICENSE"
                        target="_blank" rel="noopener"
@@ -386,7 +285,7 @@
                  x-init="fetch('/api/security/default-passwords').then(r => r.ok ? r.json() : {}).then(d => { mods = (d && d.modules) || []; rotated = (d && d.rotated) || [] }).catch(() => {})">
                 <div x-show="mods.length" x-cloak role="alert"
                      class="mb-5 px-3 py-2 rounded-lg bg-red-950 border border-red-500 text-red-100 text-sm font-medium">
-                    These services use a default password: <span x-text="mods.join(', ')"></span>. To change the passwords, run: <code>sudo scripts/apply-passwords.sh</code>
+                    These modules use a default password: <span x-text="mods.join(', ')"></span>. To change the passwords, run: <code>sudo scripts/apply-passwords.sh</code>
                 </div>
                 <div x-show="rotated.length" x-cloak role="status"
                      class="mb-5 px-3 py-2 rounded-lg bg-yellow-900 border border-yellow-500 text-yellow-100 text-sm font-medium">
@@ -417,7 +316,7 @@
             <!-- Velociraptor Tab -->
             <div data-partial="velociraptor"></div>
 
-            <!-- TimeSketch Tab -->
+            <!-- Timesketch Tab -->
             <div data-partial="timesketch"></div>
 
 
@@ -433,11 +332,13 @@
             <div data-partial="scheduler"></div>
 
             <!-- New/Edit Schedule Modal -->
-            <div id="schedule-modal" class="hidden fixed inset-0 bg-black/90 backdrop-blur-sm flex items-center justify-center z-50">
+            <div id="schedule-modal" role="dialog" aria-modal="true" aria-labelledby="schedule-modal-title"
+                 oninput="markFormChanged(event)" onchange="markFormChanged(event)" onclick="markFormChanged(event)"
+                 class="hidden fixed inset-0 bg-black/90 backdrop-blur-sm flex items-center justify-center z-50">
                 <div class="rounded-xl border border-gray-700 w-full max-w-2xl max-h-[90vh] overflow-y-auto" style="background:#161b22;">
                     <div class="p-6 border-b border-gray-700 flex items-center justify-between">
                         <h3 id="schedule-modal-title" class="text-xl font-semibold text-white">New Schedule</h3>
-                        <button onclick="closeScheduleModal()" class="text-gray-400 hover:text-white">
+                        <button onclick="cancelScheduleModal()" class="text-gray-400 hover:text-white" aria-label="Close" title="Close">
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
                             </svg>
@@ -449,7 +350,7 @@
                         <!-- Job Name -->
                         <div>
                             <label class="block text-sm text-gray-400 mb-1">Name</label>
-                            <input type="text" id="schedule-name" placeholder="e.g., Weekly Security Scan" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
+                            <input type="text" id="schedule-name" placeholder="For example: Weekly security scan" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                         </div>
 
                         <!-- Description -->
@@ -459,20 +360,19 @@
                         </div>
 
                         <!-- Case: a scheduled run has no browser of its own, so the case is chosen here -->
-                        <div>
+                        <div title="All workflows of this schedule go into this case and run in its Velociraptor org. Timelines go into the sketch of the case.">
                             <label class="block text-sm text-gray-400 mb-1">Case</label>
                             <select id="schedule-case" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2"></select>
-                            <p class="text-xs text-gray-500 mt-1">All workflows of this schedule go into this case and run in its Velociraptor org.</p>
                         </div>
 
                         <!-- Blueprint Selection -->
                         <div class="grid grid-cols-2 gap-4">
                             <div>
-                                <label class="block text-sm text-gray-400 mb-1">Blueprint Type</label>
+                                <label class="block text-sm text-gray-400 mb-1">Blueprint type</label>
                                 <select id="schedule-blueprint-type" onchange="onScheduleBlueprintTypeChange()" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
-                                    <option value="agentic">Velociraptor Collector</option>
+                                    <option value="agentic">Velociraptor Collection</option>
                                     <option value="velociraptor">Velociraptor Hunt</option>
-                                    <option value="timesketch">Timesketch (Triage + Timeline)</option>
+                                    <option value="timesketch">Timesketch (triage and timeline)</option>
                                     <option value="memory">Volatile Memory</option>
                                     <option value="aws">AWS (CloudTrail)</option>
                                 </select>
@@ -487,16 +387,16 @@
                         <!-- This schedule's CPU on the endpoint: the blueprint's value is the
                              default, the blueprint itself is not changed. AWS has none. -->
                         <div id="schedule-cpu-row" class="mt-3 flex items-center gap-3 text-sm text-gray-400">
-                            <label class="flex items-center gap-2">CPU (%)
+                            <label class="flex flex-wrap items-center gap-2">CPU (%)
                                 <input type="number" id="schedule-cpu" min="1" max="100" step="1" class="w-20 bg-gray-800 text-white border border-gray-700 rounded-lg px-2 py-1"></label>
-                            <button type="button" onclick="resetScheduleCpu()" class="text-[11px] text-blue-400 hover:text-blue-300">Reset to blueprint default</button>
+                            <button type="button" onclick="resetScheduleCpu()" class="text-xs text-blue-400 hover:text-blue-300">Reset to blueprint default</button>
                         </div>
 
                         <!-- Interval Settings -->
                         <div class="grid grid-cols-2 gap-4">
-                            <div>
-                                <label class="block text-sm text-gray-400 mb-1">Run Every</label>
-                                <div class="flex items-center gap-2">
+                            <div title="The schedule runs at the start date and time, then again after each interval.">
+                                <label class="block text-sm text-gray-400 mb-1">Run every</label>
+                                <div class="flex flex-wrap items-center gap-2">
                                     <input type="number" id="schedule-interval-value" min="1" value="1" class="w-20 bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                                     <select id="schedule-interval-unit" class="flex-1 bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                                         <option value="days">Day(s)</option>
@@ -506,31 +406,15 @@
                                     </select>
                                 </div>
                             </div>
-                            <div>
-                                <label class="block text-sm text-gray-400 mb-1">Start date</label>
+                            <div onpointerenter="this.title = 'Current UTC time: ' + new Date().toISOString().slice(0, 16).replace('T', ' ')">
+                                <label class="block text-sm text-gray-400 mb-1">Start date (UTC)</label>
                                 <input type="date" id="schedule-start-date" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                             </div>
                         </div>
                         <div class="grid grid-cols-2 gap-4">
-                            <div>
-                                <label class="block text-sm text-gray-400 mb-1">Time of day</label>
+                            <div onpointerenter="this.title = 'Current UTC time: ' + new Date().toISOString().slice(0, 16).replace('T', ' ')">
+                                <label class="block text-sm text-gray-400 mb-1">Time (UTC)</label>
                                 <input type="time" id="schedule-run-time" value="02:00" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
-                            </div>
-                            <div class="flex items-end">
-                                <p class="text-xs text-gray-500 mb-2">The schedule runs at the start date and time, then again after each interval.</p>
-                            </div>
-                        </div>
-
-                        <!-- UTC Time Notice -->
-                        <div class="bg-blue-900/30 border border-blue-700/50 rounded-lg p-3">
-                            <div class="flex items-center gap-2 text-blue-300 text-sm">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                                </svg>
-                                <span class="font-medium">All times are in UTC (Coordinated Universal Time)</span>
-                            </div>
-                            <div class="mt-2 text-xs text-blue-400/80">
-                                Current UTC: <span id="schedule-utc-clock" class="font-mono">--:--:--</span>
                             </div>
                         </div>
 
@@ -539,33 +423,25 @@
                             <div class="flex items-center justify-between mb-2">
                                 <label class="block text-sm font-medium text-gray-300">Machines</label>
                                 <div class="flex gap-2">
-                                    <button type="button" onclick="schedulerClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">↻ Refresh</button>
+                                    <button type="button" onclick="schedulerClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">Refresh</button>
                                 </div>
                             </div>
-                            <input type="text" id="schedule-client-search" placeholder="Filter by name, OS, or label..."
-                                oninput="filterScheduleClients(this.value)"
+                            <input type="text" id="schedule-client-search" placeholder="Filter by name, OS or label"
+                                data-view-only oninput="filterScheduleClients(this.value)"
                                 class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white mb-2 focus:border-blue-500 focus:outline-none">
-                            <div id="schedule-client-list" class="bg-gray-800 border border-gray-700 rounded-lg p-3 max-h-48 overflow-y-auto space-y-2">
+                            <div id="schedule-client-list" tabindex="0" class="bg-gray-800 border border-gray-700 rounded-lg p-3 max-h-48 overflow-y-auto space-y-2">
                                 <p class="text-sm text-gray-500">Intact gets the machine list…</p>
                             </div>
                         </div>
 
-                        <!-- Timesketch: the blueprint above carries the KAPE target and every
-                             collection setting; the sketch is the schedule's case's. -->
-                        <div id="schedule-timesketch-options" class="hidden space-y-4 border-t border-gray-700 pt-4">
-                            <div class="text-sm text-gray-400">Timesketch Options</div>
-                            <p class="text-xs text-gray-500">The timelines go into the sketch of the case that you select above.</p>
-                        </div>
-
                         <!-- Memory options -->
                         <div id="schedule-memory-options" class="hidden space-y-4 border-t border-gray-700 pt-4">
-                            <div class="text-sm text-gray-400">Volatile Memory Options</div>
                             <label class="flex items-center gap-2 text-sm text-gray-300">
                                 <input type="checkbox" id="schedule-memory-yara" checked class="rounded bg-gray-800 border-gray-600">
-                                Include a YARA scan (adds a yarascan layer to the workflow)
+                                Include a YARA scan
                             </label>
                             <div>
-                                <label class="block text-sm text-gray-400 mb-1">Case name</label>
+                                <label class="block text-sm text-gray-400 mb-1">Investigation name</label>
                                 <input type="text" id="schedule-memory-case" placeholder="Default: the name of the schedule" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                             </div>
                             <div class="grid grid-cols-3 gap-3">
@@ -585,29 +461,25 @@
                             <p class="text-xs text-gray-500">If a timeout is empty, Intact uses the blueprint value or the default.</p>
                         </div>
 
-                        <!-- Velociraptor Collector options -->
+                        <!-- Velociraptor Collection options -->
                         <div id="schedule-collector-options" class="hidden space-y-4 border-t border-gray-700 pt-4">
-                            <div class="text-sm text-gray-400">Collector Options</div>
-                            <div>
+                            <div title="The time that the collection stays open for each machine (1–1440).">
                                 <label class="block text-sm text-gray-400 mb-1">Collection window (minutes)</label>
                                 <input type="number" id="schedule-collector-minutes" min="1" max="1440" value="30" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
-                                <p class="text-xs text-gray-500 mt-1">The time that the collection stays open for each machine (1–1440).</p>
                             </div>
                         </div>
 
                         <!-- Velociraptor Hunt options -->
                         <div id="schedule-hunt-options" class="hidden space-y-4 border-t border-gray-700 pt-4">
-                            <div class="text-sm text-gray-400">Hunt Options</div>
-                            <div>
+                            <div title="The hunt runs only on machines with these Velociraptor labels.">
                                 <label class="block text-sm text-gray-400 mb-1">By label (optional)</label>
-                                <input type="text" id="schedule-hunt-labels" placeholder="e.g. servers, dmz (put a comma between labels)" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
-                                <p class="text-xs text-gray-500 mt-1">The hunt runs only on machines with these Velociraptor labels. Empty = the entire fleet.</p>
+                                <input type="text" id="schedule-hunt-labels" placeholder="For example: servers, dmz" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
+                                <p class="text-xs text-gray-500 mt-1">Put a comma between labels. Empty = the entire fleet.</p>
                             </div>
                         </div>
 
                         <!-- AWS (CloudTrail) options -->
                         <div id="schedule-aws-options" class="hidden space-y-4 border-t border-gray-700 pt-4">
-                            <div class="text-sm text-gray-400">AWS Options</div>
                             <div class="grid grid-cols-2 gap-4">
                                 <div>
                                     <label class="block text-sm text-gray-400 mb-1">Scope</label>
@@ -617,19 +489,21 @@
                                     </select>
                                 </div>
                                 <div>
-                                    <label class="block text-sm text-gray-400 mb-1">Max events / region</label>
-                                    <input type="number" id="schedule-aws-max-events" min="0" placeholder="blueprint default" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
+                                    <label class="block text-sm text-gray-400 mb-1">Maximum events for each region</label>
+                                    <input type="number" id="schedule-aws-max-events" min="0" placeholder="Blueprint default" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                                 </div>
                             </div>
                             <div>
                                 <label class="block text-sm text-gray-400 mb-1">Regions (optional)</label>
-                                <input type="text" id="schedule-aws-regions" placeholder="e.g. us-east-1, eu-west-1 (empty = configured default)" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
+                                <input type="text" id="schedule-aws-regions" placeholder="For example: us-east-1, eu-west-1. Empty = the default from Settings" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                             </div>
                         </div>
                     </div>
-                    <div class="p-6 border-t border-gray-700 flex justify-end gap-3">
-                        <button onclick="closeScheduleModal()" class="px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm">Cancel</button>
-                        <button onclick="saveScheduleFromModal()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm font-medium">Save Schedule</button>
+                    <div class="p-6 border-t border-gray-700">
+                        <div id="schedule-buttons" class="flex justify-end gap-3">
+                            <button onclick="cancelScheduleModal()" class="px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm">Cancel</button>
+                            <button onclick="saveScheduleFromModal()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg text-sm font-medium">Save schedule</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -648,37 +522,38 @@
     <!-- JavaScript - Alpine app + module-specific scripts -->
     <script src="js/api-client.js"></script>
     <!-- App stores (split from the former monolithic app.js) -->
-    <script src="js/stores/app.js?v=18"></script>
-    <script src="js/stores/services.js?v=7"></script>
-    <script src="js/stores/workflows.js?v=20"></script>
-    <script src="js/stores/settings.js?v=101"></script>
+    <script src="js/stores/app.js?v=19"></script>
+    <script src="js/stores/services.js?v=8"></script>
+    <script src="js/stores/workflows.js?v=21"></script>
+    <script src="js/stores/settings.js?v=102"></script>
     <script src="js/legacy/handlers.js?v=1"></script>
-    <script src="js/velociraptor.js?v=16"></script>
-    <script src="js/blueprints.js?v=11"></script>
+    <script src="js/velociraptor.js?v=17"></script>
+    <script src="js/blueprints.js?v=12"></script>
     <!-- Shared client picker — must load BEFORE any module that instantiates
          ClientManager at script scope (blueprints-forensics, scheduler, ...). -->
-    <script src="js/utils/client-manager.js?v=16"></script>
-    <script src="js/blueprints-forensics.js?v=16"></script>
+    <script src="js/utils/client-manager.js?v=17"></script>
+    <script src="js/blueprints-forensics.js?v=17"></script>
     <!-- tus resumable upload protocol (local) -->
     <script src="vendor/tus/tus.min.js"></script>
-    <script src="js/upload.js?v=12"></script>
-    <script src="js/timesketch.js?v=16"></script>
+    <script src="js/upload.js?v=13"></script>
+    <script src="js/timesketch.js?v=17"></script>
     <!-- Must load before the stores/partials that call TabReset.arm(). -->
-    <script src="js/components/tab-reset.js?v=1"></script>
-    <script src="js/memory.js?v=34"></script>
-    <script src="js/scheduler.js?v=19"></script>
+    <script src="js/components/dialogs.js?v=1"></script>
+    <script src="js/components/tab-reset.js?v=2"></script>
+    <script src="js/memory.js?v=35"></script>
+    <script src="js/scheduler.js?v=20"></script>
     <!-- Extracted inline helpers (Phase C): downloads copy/availability,
          active-case bar, AWS/Azure flatpickr pickers. -->
-    <script src="js/components/downloads.js?v=3"></script>
-    <script src="js/components/workspace-bar.js?v=11"></script>
-    <script src="js/components/cloud-datepickers.js?v=10"></script>
+    <script src="js/components/downloads.js?v=4"></script>
+    <script src="js/components/workspace-bar.js?v=12"></script>
+    <script src="js/components/cloud-datepickers.js?v=11"></script>
     <!-- MUST be last: injects partials/*.html then starts Alpine over the full DOM. -->
-    <script src="js/components/users-card.js?v=9"></script>
-    <script src="js/components/api-tokens.js?v=5"></script>
-    <script src="js/components/security-panel.js?v=19"></script>
-    <script src="js/components/velo-tools.js?v=3"></script>
-    <script src="js/components/upgrade-lock.js?v=1"></script>
-    <script src="js/bootstrap/partial-loader.js?v=442"></script>
+    <script src="js/components/users-card.js?v=10"></script>
+    <script src="js/components/api-tokens.js?v=6"></script>
+    <script src="js/components/security-panel.js?v=20"></script>
+    <script src="js/components/velo-tools.js?v=4"></script>
+    <script src="js/components/upgrade-lock.js?v=2"></script>
+    <script src="js/bootstrap/partial-loader.js?v=445"></script>
 
     <!-- Locked while an upgrade is being applied (js/components/upgrade-lock.js). Before the
          log viewer: same z-index, so the upgrade's log opens on top of it. -->
@@ -718,23 +593,23 @@
             <div class="flex justify-between items-center gap-4 p-6 border-b border-gray-700">
                 <div class="min-w-0 flex-1">
                     <h3 class="text-2xl font-bold text-white truncate"
-                        :title="$store.workflows.selectedRun?.name || 'Workflow Logs'"
-                        x-text="$store.workflows.selectedRun?.name || 'Workflow Logs'"></h3>
-                    <p class="text-gray-400 text-sm mt-1"
-                       x-text="($store.workflows.selectedRun?.type || 'unknown').toUpperCase() + ' | ' + ($store.workflows.selectedRun?.status || 'unknown').toUpperCase() + (['cancelled', 'failed'].includes($store.workflows.selectedRun?.status) ? '' : ' | ' + ($store.workflows.selectedRun?.is_system_log ? 'live — last ' + ($store.workflows.selectedRun?.logs || []).length + ' lines' : ($store.workflows.selectedRun?.progress || 0) + '% completed'))"></p>
+                        :title="$store.workflows.selectedRun?.name || 'Workflow log'"
+                        x-text="$store.workflows.selectedRun?.name || 'Workflow log'"></h3>
+                    <div class="flex flex-wrap items-center gap-3 text-sm mt-1">
+                        <span x-show="$store.workflows.selectedRun?.type" class="text-gray-400" x-text="$store.workflows.typeName($store.workflows.selectedRun?.type)"></span>
+                        <span :class="$store.workflows.statusText($store.workflows.selectedRun?.status)" x-text="$store.workflows.runState($store.workflows.selectedRun)"></span>
+                        <span x-show="!$store.workflows.selectedRun?.is_system_log" class="text-gray-400">ID: <code class="break-all" x-text="$store.workflows.selectedRun?.id"></code>
+                            <button type="button" @click="$store.workflows.copyId($event)" aria-label="Copy the workflow ID" class="ml-1 text-blue-400 hover:underline">Copy</button></span>
+                    </div>
                 </div>
                 <div class="flex items-center gap-4 flex-shrink-0">
-                    <button @click="$store.workflows.toggleAutoScroll()"
-                            :class="$store.workflows.autoScroll ? 'bg-green-600 hover:bg-green-700' : 'bg-gray-600 hover:bg-gray-500'"
-                            class="px-3 py-2 h-10 w-40 rounded-lg text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap">
-                        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path>
-                        </svg>
-                        <span x-text="$store.workflows.autoScroll ? 'Auto-scroll ON' : 'Auto-scroll OFF'"></span>
-                    </button>
+                    <label class="flex items-center gap-2 text-sm text-gray-300 whitespace-nowrap cursor-pointer">
+                        <input type="checkbox" class="rounded bg-gray-800 border-gray-600" :checked="$store.workflows.autoScroll" @change="$store.workflows.toggleAutoScroll()">
+                        Follow new lines
+                    </label>
                     <template x-if="!$store.workflows.selectedRun?.is_system_log && ($store.workflows.selectedRun?.status === 'running' || $store.workflows.selectedRun?.status === 'pending')">
                         <button @click="$store.workflows.stopWorkflow($store.workflows.selectedRun?.id)"
-                                class="bg-red-600 hover:bg-red-700 px-3 py-2 h-10 w-40 rounded-lg text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap">
+                                class="bg-red-600 hover:bg-red-700 px-3 py-2 rounded-lg text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap">
                             <svg class="w-4 h-4 flex-shrink-0" fill="currentColor" viewBox="0 0 24 24">
                                 <rect x="6" y="6" width="12" height="12" rx="1"></rect>
                             </svg>
@@ -742,13 +617,13 @@
                         </button>
                     </template>
                     <button @click="$store.workflows.downloadLogs()"
-                            class="bg-gray-600 hover:bg-gray-500 px-3 py-2 h-10 w-40 rounded-lg text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap">
+                            class="bg-gray-700 hover:bg-gray-600 px-3 py-2 rounded-lg text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap">
                         <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
                         </svg>
-                        Download Log
+                        Download log
                     </button>
-                    <button @click="$store.workflows.closeModal()" class="text-gray-400 hover:text-white">
+                    <button @click="$store.workflows.closeModal()" class="text-gray-400 hover:text-white" aria-label="Close" title="Close">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
                         </svg>
@@ -759,9 +634,9 @@
             <!-- Modal Body -->
             <div id="workflow-logs-container" class="flex-1 overflow-y-auto p-6">
                 <div class="font-mono text-sm space-y-2">
-                    <p class="text-gray-500 text-xs mb-1">All times in UTC+00:00</p>
+                    <p class="text-gray-500 text-xs mb-1">All times are in UTC.</p>
                     <template x-if="!$store.workflows.selectedRun?.is_system_log && $store.workflows.selectedRun?.truncated">
-                        <p class="text-gray-500 text-xs mb-1">This window shows only the latest lines. To get the full log, use Download Log.</p>
+                        <p class="text-gray-500 text-xs mb-1">This window shows only the latest lines. To get the full log, use Download log.</p>
                     </template>
                     <template x-if="$store.workflows.selectedRun?.fetchError">
                         <p class="text-red-400">Cannot open this log: <span x-text="$store.workflows.selectedRun.fetchError"></span></p>
@@ -783,11 +658,6 @@
                         <p class="text-yellow-400 py-1">Intact is locked until the upgrade finishes.</p>
                     </template>
                 </div>
-            </div>
-
-            <!-- Modal Footer -->
-            <div class="p-6 border-t border-gray-700 flex justify-end">
-                <button @click="$store.workflows.closeModal()" class="bg-gray-700 hover:bg-gray-600 px-6 py-2 rounded-lg">Close</button>
             </div>
         </div>
     </div>

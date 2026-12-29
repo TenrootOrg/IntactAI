@@ -59,9 +59,9 @@ const Pilot = (()=>{
         }
         const label=document.createElement('span');
         const big=file.size>100*1024*1024, pct=d.files[i].pct;
-        label.textContent=file.name+(big?(pct!=null?` · upload ${pct}%`:` · ${file.size>=1073741824?(file.size/1073741824).toFixed(1)+' GB':Math.round(file.size/1048576)+' MB'}, sent in parts`):'');
+        label.textContent=file.name+(big?(pct!=null?`: upload ${pct}%`:` (${file.size>=1073741824?(file.size/1073741824).toFixed(1)+' GB':Math.round(file.size/1048576)+' MB'}, sent in parts)`):'');
         const rm=document.createElement('button');
-        rm.type='button';rm.className='ghost';rm.textContent='×';
+        rm.type='button';rm.className='ghost';rm.textContent='Remove';
         rm.setAttribute('aria-label','Remove '+file.name);rm.disabled=d.sending;
         rm.onclick=()=>{if(url) URL.revokeObjectURL(url);d.files.splice(i,1);paint(id);};
         item.append(label,rm);row.append(item);
@@ -119,7 +119,7 @@ const Pilot = (()=>{
             if(!res.files?.[i]||res.files[i].status==='failed') failed.push(item);
             else if(item.url) URL.revokeObjectURL(item.url);
           });
-        }catch(e){ failed.push(...small); if(here(id)) toast('Intact did not confirm the upload. Before you try again, look for the files in Evidence. '+e.message); }
+        }catch(e){ failed.push(...small); if(here(id)) toast('Intact did not confirm the upload. Before you try again, look for the files in Evidence. '+e.message,'error'); }
       }
       for(const item of big){
         try{
@@ -130,14 +130,14 @@ const Pilot = (()=>{
           if(!small.length && item===big[0]) fd.append('note',d.note);
           const res=await request(path(id)+'/chat/files',{method:'POST',body:fd});
           if(!res.files?.[0]||res.files[0].status==='failed') failed.push(item);
-        }catch(e){ failed.push(item); if(here(id)) toast('Not sent: '+item.file.name+' — '+e.message); }
+        }catch(e){ failed.push(item); if(here(id)) toast('Intact could not send '+item.file.name+': '+e.message,'error'); }
         delete item.pct;
       }
       d.files=failed;
       if(!failed.length) d.note='';
       if(!here(id)) return;
       $('#q').value=d.note;
-      if(failed.length) toast('Files that were not sent stay in the draft.');
+      if(failed.length) toast('Files that were not sent stay in the draft. Click Send to try again.','error');
       try{
         const chat=await request(path(id)+'/chat');
         if(here(id)){_chatAdopt(chat,false);refresh(id);}
@@ -153,7 +153,7 @@ const Pilot = (()=>{
       stream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'browser'},audio:false,
         selfBrowserSurface:'exclude',surfaceSwitching:'exclude',monitorTypeSurfaces:'exclude'});
       const track=stream.getVideoTracks()[0];
-      if(track.getSettings().displaySurface!=='browser') throw Error('Choose a browser tab only.');
+      if(track.getSettings().displaySurface!=='browser') throw Error('Select a browser tab only.');
       video=document.createElement('video');
       video.muted=true;video.srcObject=stream;
       await video.play();
@@ -167,7 +167,7 @@ const Pilot = (()=>{
       if(sel===id && window._fdFid===fid && target===$('#ev-attach')){
         evPasteConfirm(fid,new File([blob],'tab-capture-'+Date.now()+'.png',{type:'image/png'}));   // local-clock-ok: a file name, not a duration
       }
-    }catch(e){if(e.name!=='NotAllowedError') toast('Intact could not capture the tab. Select a tab or paste a screenshot.');}
+    }catch(e){if(e.name!=='NotAllowedError') toast('Intact could not capture the tab. Select a tab or paste a screenshot.','error');}
     finally{stream?.getTracks().forEach(t=>t.stop());if(video) video.srcObject=null;}
   }
   async function refresh(id){
@@ -181,7 +181,7 @@ const Pilot = (()=>{
       const card=d.cards?.[0], q=d.runs?.at(-1)?.questions?.[0];
       const prompt=card?.title||q||'';
       const html=`${prompt?`<div dir="auto">${esc(prompt)}</div>`:''}
-        <button class="quiet" onclick="Pilot.review()">${card?'Review decision & questionnaire':'Questionnaire'}</button>`;
+        <button class="quiet" onclick="Pilot.review()">${card?'Review decision and questionnaire':'Questionnaire'}</button>`;
       if(box.dataset.content!==html||!box.childNodes.length){box.innerHTML=html;box.dataset.content=html;}
     }
     try{
@@ -227,13 +227,13 @@ const Pilot = (()=>{
       const findings=(d.runs||[]).slice().reverse().find(r=>(r.answer||'').trim());
       const collect=a=>['hunt','collect'].includes(a.kind)||/^run_/.test(a.action);
       // A verdict card: the person's own call, or the organisation's (2026-12-21). Autopilot
-      // proposes; the analyst picks attack, false positive or expected, or sends it to them.
+      // proposes; the analyst picks true positive, false positive or expected activity, or sends it to them.
       const verdict=a=>['set_verdict_many','set_verdict'].includes(a.action);
-      const WORD={true_positive:'attack (true positive)',false_positive:'false positive',known:'expected activity'};
+      const WORD={true_positive:'True positive',false_positive:'False positive',known:'Expected activity'};
       function buttons(a,i){
         if(!a.can_decide) return 'An authorised analyst must decide';
         if(a.status==='applied') return `<button class="ghost" data-index="${i}" data-do="undo">Undo</button>`;
-        if(verdict(a)) return `<button data-index="${i}" data-do="apply" data-verdict="true_positive">Attack</button>
+        if(verdict(a)) return `<button data-index="${i}" data-do="apply" data-verdict="true_positive">True positive</button>
             <button class="ghost" data-index="${i}" data-do="apply" data-verdict="false_positive">False positive</button>
             <button class="ghost" data-index="${i}" data-do="apply" data-verdict="known">Expected activity</button>
             ${a.status==='asked'?'':`<button class="ghost" data-index="${i}" data-do="ask">Ask the organisation</button>`}`;
@@ -241,13 +241,13 @@ const Pilot = (()=>{
             <button class="ghost" data-index="${i}" data-do="reject">Reject</button>`;
       }
       function group(label,rows){
-        return `<h2>${label} · ${rows.length}</h2>`+rows.map(a=>{
+        return `<h2>${label} (${rows.length})</h2>`+rows.map(a=>{
           const i=list.actions.indexOf(a);
           const proposed=verdict(a)&&a.status!=='applied'&&WORD[a.args?.status]?`<p class="proposed">${a.origin==='autopilot'?'Autopilot':'Proposed'}: <b>${esc(WORD[a.args.status])}</b></p>`:'';
           return `<article class="${a.status==='asked'?'asked':''}"><strong>${esc(a.title)}</strong>${proposed}
-            <p>${esc(a.why)}</p>${a.status==='asked'?`<p class="proposed">Sent to the organisation${a.asked_at?' · '+esc(String(a.asked_at).slice(0,16).replace('T',' ')):''}: their answer decides it.</p>`:''}
+            <p>${esc(a.why)}</p>${a.status==='asked'?`<p class="proposed">Sent to the organisation${a.asked_at?' on '+esc(String(a.asked_at).slice(0,16).replace('T',' '))+' UTC':''}. Their answer decides it.</p>`:''}
             ${a.status!=='applied'?`<div class="ev" data-ev="${esc(a.id)}"></div>`:''}
-            ${(a.preview||[]).map(r=>`<div>${esc(r.label)} · ${r.before?esc(r.before)+' → ':''}${esc(r.after)}</div>`).join('')}
+            ${(a.preview||[]).map(r=>`<div>${esc(r.label)}: ${r.before?esc(r.before)+' → ':''}${esc(r.after)}</div>`).join('')}
             <div class="row">${buttons(a,i)}</div></article>`;
         }).join('');
       }
@@ -261,20 +261,20 @@ const Pilot = (()=>{
           const c=await request(path(id)+'/actions/'+encodeURIComponent(slot.dataset.ev)+'/evidence');
           if(!here(id)) return;
           slot.innerHTML=(c.pictures?.length?`<div class="evpics">${c.pictures.map(p=>`<figure><img src="${esc(p.src)}" alt="${esc(p.caption)}"><figcaption>${esc(p.caption)}</figcaption></figure>`).join('')}</div>`:'')
-            +(c.rows?.length?`<ul class="evrows">${c.rows.map(r=>`<li><b>${esc(r.detection)}</b> · ${esc(r.time)} · ${esc(r.host)} · <i>${esc(r.decided)}</i>`
-              +(r.fields?.length?`<div>${r.fields.map(([k,v])=>esc(k)+': '+esc(v)).join(' · ')}</div>`:'')
-              +(r.source?`<div class="evsrc">${esc(r.source)}</div>`:'')+`</li>`).join('')}${c.more_rows?`<li>… and ${c.more_rows} more row(s)</li>`:''}</ul>`:'')
+            +(c.rows?.length?`<ul class="evrows">${c.rows.map(r=>`<li><b>${esc(r.detection)}</b><div>Time: ${esc(r.time)}</div><div>Host: ${esc(r.host)}</div><div>Verdict: ${esc(r.decided)}</div>`
+              +(r.fields?.length?r.fields.map(([k,v])=>`<div>${esc(k)}: ${esc(v)}</div>`).join(''):'')
+              +(r.source?`<div class="evsrc">${esc(r.source)}</div>`:'')+`</li>`).join('')}${c.more_rows?`<li>and ${c.more_rows} more row(s)</li>`:''}</ul>`:'')
             +(c.against?.length?`<div class="against"><b>Against it</b><ul>${c.against.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'');
         }catch(err){slot.textContent='Evidence is not available: '+err.message;}
       }
       box.innerHTML=`<div class="row"><b>Questions for the organisation</b>
-        <p>With an AI model, Intact reviews the full case and asks who did or approved specific activity. Large cases take several minutes and several AI requests. Without a model, the questions come from the Timeline, and Yes / No answers update it.</p>
-        <button id="pilotAnswer" data-needs="write">Generate & answer here</button>
+        <p>Intact asks who did or approved specific activity. With an AI model, a large case takes several minutes and several AI requests.</p>
+        <button id="pilotAnswer" data-needs="write" title="Without a model, the questions come from the Timeline. Yes and No answers change the Timeline.">Create questions</button>
         <details><summary>Share or import</summary>
         <button class="ghost" id="pilotImport" data-needs="write">Import answers</button>
         <input hidden type="file" accept=".html,.htm" id="pilotFile">
         ${['en','he'].map((l,i)=>`<a class="dlbtn" href="${path(id)}/timeline/questions?lang=${l}" onclick="return qDownload(event,this.href)">${i?'עברית':'Export English'}</a>`).join('')}</details></div>
-        ${findings?`<details open><summary>Latest AI findings · ${esc(findings.finished_at||'')}</summary><article dir="auto" class="md">${typeof mdToHtml==='function'?mdToHtml(findings.answer):esc(findings.answer)}</article></details>`:''}
+        ${findings?`<details open><summary>Latest AI findings${findings.finished_at?` (${esc(findings.finished_at)})`:''}</summary><article dir="auto" class="md">${typeof mdToHtml==='function'?mdToHtml(findings.answer):esc(findings.answer)}</article></details>`:''}
         ${group('Decisions',cards.filter(a=>!collect(a)))}
         ${(()=>{const asked=list.actions.filter(a=>a.status==='asked');return asked.length?`<details><summary>Waiting for the organisation (${asked.length})</summary>${group('Sent to the organisation',asked)}</details>`:'';})()}
         ${group('Evidence requests',cards.filter(collect))}
@@ -323,7 +323,8 @@ const Pilot = (()=>{
         const btn=e.target.closest('[data-do]');
         if(!btn||!here(id)) return;
         const a=list.actions[Number(btn.dataset.index)], decision=btn.dataset.do, chosen=btn.dataset.verdict;
-        if((decision==='undo'||(decision==='apply'&&collect(a)))&&!confirm(btn.textContent+' — '+a.title+'?')) return;
+        if((decision==='undo'||(decision==='apply'&&collect(a)))&&!await uiAsk(btn.textContent.trim()+': '+a.title+'?',{ok:btn.textContent.trim()})) return;
+        if(!here(id)||!el.open) return;
         const row=btn.closest('article');
         row.querySelectorAll('button').forEach(b=>b.disabled=true);
         try{
@@ -337,6 +338,17 @@ const Pilot = (()=>{
       };
     }catch(e){box.textContent='The review is not available. '+e.message;}
   }
+  // What an import changes, one fact on each line; the machines that become compromised are first.
+  function importLines(p){
+    return [
+      p.compromised_hosts?.length&&'Intact marks these machines as compromised: '+p.compromised_hosts.join(', '),
+      `${p.answered} answer(s)`,
+      `${p.rows} Timeline event(s) get a new verdict`+(p.true_positive_rows?`, ${p.true_positive_rows} of them True positive`:''),
+      p.kept_yours&&`${p.kept_yours} earlier verdict(s) stay as they are`,
+      p.changed_since&&`${p.changed_since} event(s) changed after the export`,
+      p.checking&&`${p.checking} question(s) stay open, because the organisation examines them again`   // "I'll check"
+    ].filter(Boolean);
+  }
   async function submit(id,el,page){
     if(!here(id)||!el.open||el.dataset.busy) return;
     if(new Blob([page]).size>5000000){el.querySelector('footer').textContent='The file is larger than the 5 MB import limit.';return;}
@@ -346,14 +358,13 @@ const Pilot = (()=>{
       const url=path(id)+'/timeline/questions/import';
       note.textContent='Intact examines the answers…';
       const plan=await request(url+'?dry=1',{method:'POST',body:page});
-      note.textContent=`${plan.answered} answered · ${plan.rows} timeline updates · ${plan.kept_yours} previous decisions kept · ${plan.changed_since} changed since export`;
-      if(plan.true_positive_rows) note.textContent+=` · ${plan.true_positive_rows} marked true positive`;
-      if(plan.checking) note.textContent+=` · ${plan.checking} to examine again`;   // "I'll check" -- left open, re-asked next round
-      if(plan.compromised_hosts?.length) note.textContent+=' · Intact marks as compromised: '+plan.compromised_hosts.join(', ');
-      if(!here(id)||!el.open||!confirm(note.textContent+'\nSave these answers to this case?')) return;
+      const lines=importLines(plan);
+      note.textContent=lines.join('. ')+'.';
+      if(!here(id)||!el.open||!await uiAsk('Save these answers to this case?\n\n'+lines.join('\n'),{ok:'Save the answers'})) return;
+      if(!here(id)||!el.open) return;
       const result=await request(url,{method:'POST',body:page});
       el.close();
-      if(here(id)){toast(result.rows?`Saved answers · ${result.rows} timeline updates`:'Answers saved as case notes');refresh(id);}
+      if(here(id)){toast(result.rows?`Answers saved. ${result.rows} Timeline event(s) have a new verdict.`:'Answers saved as case notes.');refresh(id);}
     }catch(e){note.textContent=e.message;}
     finally{delete el.dataset.busy;}
   }
@@ -378,14 +389,14 @@ const Pilot = (()=>{
       }
       if(!qs.length) throw Error('No open questions.');
       box.innerHTML=(files.length?`<details><summary>Evidence to request (${files.length})</summary>${files.map(q=>`<p>${esc(q.question)}</p>`).join('')}</details>`:'')+qs.map((q,k)=>`<article class="orgPage" hidden>
-        <span class="step">Question ${k+1} of ${qs.length} · ${esc(q.who||'Organisation')}</span>
+        <span class="step">Question ${k+1} of ${qs.length}, for: ${esc(q.who||'Organisation')}</span>
         <div class="prompt" dir="auto">${esc(q.question||q.title)}</div>
-        <p dir="auto">${esc([q.host,q.when].filter(Boolean).join(' · '))}</p>
-        ${q.times?.length>1?`<details><summary>Show recorded times (${q.times.length})</summary><div dir="ltr" style="max-height:180px;overflow:auto">${esc(q.times.join(' · '))}</div></details>`:''}
+        ${q.host?`<p dir="auto">Host: ${esc(q.host)}</p>`:''}${q.when?`<p dir="auto">Time: ${esc(q.when)}</p>`:''}
+        ${q.times?.length>1?`<details><summary>Show recorded times (${q.times.length})</summary><div dir="ltr" style="max-height:180px;overflow:auto">${q.times.map(t=>`<div>${esc(t)}</div>`).join('')}</div></details>`:''}
         ${q.why_it_matters?`<details><summary>Why this matters</summary>${esc(q.why_it_matters)}</details>`:''}
         ${q.kind==='yes_no'?['yes','no','unknown'].map((a,i)=>`<label class="choice">
           <input name="org${k}" type="radio" value="${a}">${['Yes','No','I do not know'][i]}
-          ${q.finding_ids?.length?[' · mark known',' · mark true positive',' · leave open'][i]:''}</label>`).join(''):''}
+          ${q.finding_ids?.length?['(expected activity)','(true positive)','(stays open)'][i]:''}</label>`).join(''):''}
         <input id="note${k}" dir="auto" maxlength="2000" placeholder="${q.kind==='yes_no'?'Optional context':'Your answer'}" aria-label="Context">
         </article>`).join('')+`<div class="row">
         <button class="quiet" id="orgBack">Back</button><button id="orgNext">Next</button>
@@ -421,5 +432,5 @@ const Pilot = (()=>{
     }catch(e){box.textContent=e.message;}
   }
   function clearNote(id){draft(id).note='';}
-  return {open,stage,send,refresh,answers,review,capture,capability,clearNote};
+  return {importLines,open,stage,send,refresh,answers,review,capture,capability,clearNote};
 })();

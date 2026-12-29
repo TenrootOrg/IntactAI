@@ -49,10 +49,9 @@ async function initForensicsTab(mode = 'ai') {
     await loadForensicsHuntLabels();
 }
 
-// Hunt label-target dropdown (raw/hunt mode). Single-line trigger shows a
+// Hunt label-target dropdown (scope "By label"). Single-line trigger shows a
 // selection summary; clicking reveals a checkbox list of the available labels.
-// No selection => all clients. When Velociraptor reports no labels, the dropdown
-// is hidden and a "runs on all clients" note is shown.
+// No label selected = the hunt does not start (it used to mean the entire fleet).
 const _forensicsSelectedLabels = new Set();
 
 async function loadForensicsHuntLabels() {
@@ -83,6 +82,7 @@ async function loadForensicsHuntLabels() {
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.value = l;
+        cb.setAttribute('data-keep', '');      // the page reset must not untick a label that is still selected
         cb.className = 'w-4 h-4 rounded border-gray-600 bg-gray-700 text-blue-600 focus:ring-blue-500';
         cb.addEventListener('change', () => onForensicsLabelToggle(l, cb.checked));
         const span = document.createElement('span');
@@ -104,7 +104,7 @@ function updateForensicsLabelsSummary() {
     const el = document.getElementById('forensics-hunt-labels-summary');
     if (!el) return;
     const n = _forensicsSelectedLabels.size;
-    el.textContent = n === 0 ? 'Entire fleet'
+    el.textContent = n === 0 ? 'Select a label'
         : n === 1 ? Array.from(_forensicsSelectedLabels)[0]
         : `${n} labels selected`;
 }
@@ -125,9 +125,9 @@ if (!window._forensicsLabelsOutsideBound) {
     });
 }
 
-// Currently-selected hunt labels; [] means "all clients".
-function getSelectedForensicsLabels() {
-    return Array.from(_forensicsSelectedLabels);
+/** The scope of the hunt: 'fleet', 'label' or '' (nothing selected). */
+function forensicsHuntScope() {
+    return document.querySelector('input[name="forensics-hunt-scope"]:checked')?.value || '';
 }
 
 // Set default blueprint based on mode
@@ -165,6 +165,12 @@ const _FORENSICS_RANGES = {
     cpu_limit: [1, 100, 'CPU (%)', 'forensics-bp-cpu'],
 };
 
+/** "Reset to blueprint defaults" shows only while a field holds a value. */
+function showForensicsReset() {
+    const changed = Object.values(_FORENSICS_RANGES).some(([, , , id]) => document.getElementById(id)?.value);
+    document.getElementById('forensics-bp-reset')?.classList.toggle('hidden', !changed);
+}
+
 // The blueprint's value shows as the field's placeholder; an empty field means it.
 function resetForensicsRunSettings() {
     for (const [key, [, , , id]] of Object.entries(_FORENSICS_RANGES)) {
@@ -173,9 +179,10 @@ function resetForensicsRunSettings() {
         el.value = '';
         el.placeholder = 'default ' + _forensicsDefaults[key];
     }
+    showForensicsReset();
 }
 
-/** Read and validate the run settings. Returns {values} or {error}. */
+/** Read and validate the run settings. Returns {values} or {error, id}. */
 function readForensicsRunSettings(keys) {
     const values = {};
     for (const key of keys) {
@@ -183,7 +190,7 @@ function readForensicsRunSettings(keys) {
         const raw = (document.getElementById(id)?.value ?? '').toString().trim();
         const n = raw === '' ? _forensicsDefaults[key] : Number(raw);
         if (!Number.isInteger(n) || n < lo || n > hi) {
-            return { error: `${label} must be a whole number between ${lo} and ${hi}.` };
+            return { id, error: `${label} must be a whole number between ${lo} and ${hi}.` };
         }
         values[key] = n;
     }
@@ -221,7 +228,7 @@ async function onForensicsBlueprintChange(blueprintId) {
 
 // Re-entry guard: neither /api/agentic/run nor /api/velociraptor/bestpractice
 // rejects duplicates, so a double-click started two collections (or two hunts,
-// which with no label filter go to every client).
+// which on the entire fleet go to every client).
 let _forensicsStarting = false;
 
 // `mode` is the panel's Alpine forensicsMode ('ai' | 'raw'), passed by the
@@ -229,7 +236,7 @@ let _forensicsStarting = false;
 // restyle would silently turn a Collection click into an all-clients hunt.
 async function startForensicsCollection(mode) {
     if (mode !== 'ai' && mode !== 'raw') {
-        alert('Select Collection or Hunt first.');
+        uiNotice('Select Collection or Hunt first.', 'error');
         return;
     }
     if (_forensicsStarting) return;
@@ -245,10 +252,12 @@ async function startForensicsCollection(mode) {
 }
 
 async function _startForensics(isAiMode) {
-
-    const blueprintId = document.getElementById('forensics-blueprint-select')?.value;
+    const el = id => document.getElementById(id);
+    const btn = el('forensics-start-btn');
+    if (btn && btn.parentNode) uiClearErrors(btn.parentNode);
+    const blueprintId = el('forensics-blueprint-select')?.value;
     if (!blueprintId) {
-        alert('Select a blueprint.');
+        uiFieldError(el('forensics-blueprint-select'), 'Select a blueprint.');
         return;
     }
 
@@ -256,17 +265,16 @@ async function _startForensics(isAiMode) {
     if (isAiMode) {
         const selectedClients = forensicsClientManager.getSelected();
         if (selectedClients.length === 0) {
-            alert('Select at least one machine.');
+            uiFieldError(el('forensics-client-list'), 'Select at least one machine.');
             return;
         }
-        if (!forensicsClientManager.confirmMany('Start the collection')) return;
     }
 
     // A collection uses timeout + CPU; a hunt also uses expiry.
     const runSettings = readForensicsRunSettings(
         isAiMode ? ['timeout_seconds', 'cpu_limit'] : ['expire_minutes', 'timeout_seconds', 'cpu_limit']);
     if (runSettings.error) {
-        alert(runSettings.error);
+        uiSettingError(runSettings.id, runSettings.error);
         return;
     }
 
@@ -277,29 +285,46 @@ async function _startForensics(isAiMode) {
         const raw = String(document.getElementById('forensics-collection-time')?.value ?? '').trim();
         collectionTime = raw === '' ? 30 : Number(raw);
         if (!Number.isInteger(collectionTime) || collectionTime < 1 || collectionTime > 1440) {
-            alert('Collection Time must be a whole number of minutes between 1 and 1440.');
+            uiSettingError('forensics-collection-time', 'Collection time must be a whole number of minutes between 1 and 1440.');
             return;
         }
+        if (!await forensicsClientManager.confirmMany('Start the collection')) return;
     }
 
-    // A hunt with no target label goes to EVERY client of the org. Collection
-    // asks above 10 clients; Hunt sent it on one click (GUI audit C-022/D-039).
-    if (!isAiMode && getSelectedForensicsLabels().length === 0) {
+    // The scope of a hunt is a selection: nothing selected, or "By label" without a
+    // label, must not start on the fleet. The fleet asks first: Hunt sent it on one
+    // click (GUI audit C-022/D-039).
+    const scope = isAiMode ? '' : forensicsHuntScope();
+    const huntLabels = scope === 'label' ? Array.from(_forensicsSelectedLabels) : [];
+    if (!isAiMode && scope !== 'fleet' && scope !== 'label') {
+        uiFieldError(el('forensics-hunt-scope'), 'Select a scope: the entire fleet, or machines by label.');
+        return;
+    }
+    if (scope === 'label' && huntLabels.length === 0) {
+        uiFieldError(el('forensics-hunt-labels-dd'), 'Select at least one label.');
+        return;
+    }
+    if (scope === 'fleet') {
         const sel = document.getElementById('forensics-blueprint-select');
         const bpLabel = sel?.options?.[sel.selectedIndex]?.textContent || blueprintId;
         const total = forensicsClientManager.totalClients;
         const who = total ? `the ENTIRE FLEET (${total} machines)` : 'the ENTIRE FLEET';
-        if (!window.confirm(`Run the hunt "${bpLabel}" on ${who} of this Velociraptor org? No label is selected.\n\nTo select labels first, select Cancel.`)) return;
+        if (!await uiAsk(`Run the hunt "${bpLabel}" on ${who} of this Velociraptor org?\n\nTo use only some machines, select Cancel. Then select "By label".`,
+                         { ok: 'Run hunt' })) return;
     }
 
     const statusEl = document.getElementById('forensics-status');
     statusEl?.classList.remove('hidden');
-    statusEl.textContent = 'Intact starts the collection…';
+    statusEl.textContent = isAiMode ? 'Intact starts the collection…' : 'Intact starts the hunt…';
+    const failed = reason => {
+        statusEl.classList.add('hidden');
+        uiFormError(btn, automationError(isAiMode ? 'start the collection' : 'start the hunt', reason));
+    };
 
     // Get blueprint details
     const blueprint = await getBlueprintById(blueprintId, 'forensics');
     if (!blueprint) {
-        statusEl.innerHTML = `<span class="text-red-400">Error: Blueprint not found</span>`;
+        failed('The blueprint does not exist');
         return;
     }
 
@@ -333,7 +358,7 @@ async function _startForensics(isAiMode) {
                     }
                 }, 1000);
             } else {
-                statusEl.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(data.error)}</span>`;
+                failed(data.error);
             }
         } else {
             // Raw Velociraptor mode - use bestpractice endpoint with artifacts from blueprint
@@ -351,8 +376,8 @@ async function _startForensics(isAiMode) {
                     timeout_seconds: runSettings.values.timeout_seconds,
                     cpu_limit: runSettings.values.cpu_limit,
                     per_artifact: perArtifact,
-                    // Label targeting: [] => run on all clients.
-                    include_labels: getSelectedForensicsLabels(),
+                    // [] = the entire fleet, selected and confirmed above.
+                    include_labels: huntLabels,
                 })
             });
 
@@ -370,11 +395,11 @@ async function _startForensics(isAiMode) {
                     }
                 }, 1000);
             } else {
-                statusEl.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(data.error)}</span>`;
+                failed(data.error);
             }
         }
     } catch (error) {
-        statusEl.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(error.message)}</span>`;
+        failed(error.message);
     }
 }
 

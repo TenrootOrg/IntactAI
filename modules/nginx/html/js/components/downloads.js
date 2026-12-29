@@ -90,7 +90,7 @@ if (!window.toggleCmd) {
         if (existing && existing.hasAttribute && existing.hasAttribute('data-cmd-full')) {
             existing.remove();
             btn.setAttribute('aria-expanded', 'false');
-            btn.title = 'Show full command';
+            btn.title = btn.ariaLabel = 'Show full command';
             btn.innerHTML = '&#9662;';   // ▾
             return;
         }
@@ -102,7 +102,7 @@ if (!window.toggleCmd) {
         pre.textContent = _dlDecodeTpl(tpl);
         row.parentNode.insertBefore(pre, row.nextSibling);
         btn.setAttribute('aria-expanded', 'true');
-        btn.title = 'Hide full command';
+        btn.title = btn.ariaLabel = 'Hide full command';
         btn.innerHTML = '&#9652;';       // ▴
     };
 }
@@ -133,7 +133,10 @@ if (!window.toggleCmd) {
                 if (!ready) {
                     btn.classList.add('opacity-50', 'cursor-not-allowed');
                     btn.removeAttribute('href');
-                    btn.title = 'The file is not available. Run install.sh again.';
+                    const why = document.createElement('p');
+                    why.className = 'text-xs text-yellow-400 mb-3';
+                    why.textContent = 'This file is not available. To get it, run install.sh on the Intact server again.';
+                    btn.before(why);
                 }
             };
             grey(document.getElementById('dl-legacy-btn'), s.binaries?.['windows-amd64']?.available);

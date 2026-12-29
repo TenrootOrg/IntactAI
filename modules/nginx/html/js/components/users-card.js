@@ -13,7 +13,7 @@ window.usersCard = function () {
     users: [], roles: [], me: '', myRole: '',
     loading: false, busy: false, err: '',
     addName: '', addRole: '',
-    addRequireMfa: true,        // Add user > "Require two-step login": on by default
+    addRequireMfa: true,        // Add user > "Require two-step sign-in": on by default
     otp: null, copied: false,
     transferTo: '', transferPw: '',
     // Tool accounts per user (GET /api/users/tool-accounts, decision 11): a new
@@ -77,9 +77,9 @@ window.usersCard = function () {
       return (l.user || '(setup page)') + ' from ' + l.address;
     },
     lockState(l) {
-      if (l.locked_seconds) return 'locked, ' + Math.max(1, Math.round(l.locked_seconds / 60)) + ' min left';
-      if (l.slowed) return 'slowed';
-      return 'counting';
+      if (l.locked_seconds) return 'Locked, ' + Math.max(1, Math.round(l.locked_seconds / 60)) + ' min left';
+      if (l.slowed) return 'One try each 30 s';
+      return 'Not locked';
     },
     async unlock(l) {
       this.busy = true;
@@ -118,7 +118,7 @@ window.usersCard = function () {
     canManage(u) {
       return u.username !== this.me && u.role !== 'superadmin' && this.grantable().some(r => r.role === u.role);
     },
-    // Mirrors the backend's rule (admin and up must use two-step login) for the hint only.
+    // Mirrors the backend's rule (admin and up must use two-step sign-in) for the hint only.
     // The backend says (users.MFA_REQUIRED_ROLES); the role list is the fallback for an older one.
     roleNeedsMfa(role) { return role === 'admin' || role === 'superadmin'; },
     mfaRequired(u) { return 'mfa_required' in u ? !!u.mfa_required : (u.role === 'admin' || u.role === 'superadmin'); },
@@ -173,13 +173,13 @@ window.usersCard = function () {
     },
 
     async setEnabled(u, enabled) {
-      if (!enabled && !confirm('Disable ' + u.username + '?\n\nIntact signs them out immediately. They cannot sign in until an Admin enables them again.')) return;
+      if (!enabled && !await uiAsk('Disable ' + u.username + '?\n\nIntact signs them out immediately. They cannot sign in until an Admin enables them again.', { ok: 'Disable', danger: true })) return;
       await this.send('/api/users/' + encodeURIComponent(u.username), 'PATCH', { enabled });
       this.load();
     },
 
     async reset(u) {
-      if (!confirm('Reset the password of ' + u.username + '?\n\nTheir current password will not work. You get a one-time password to give them.')) return;
+      if (!await uiAsk('Reset the password of ' + u.username + '?\n\nTheir current password will not work. You get a one-time password to give them.', { ok: 'Reset password', danger: true })) return;
       const d = await this.send('/api/users/' + encodeURIComponent(u.username) + '/reset-password', 'POST', {});
       if (!d) return;
       this.showOtp(d);
@@ -187,7 +187,7 @@ window.usersCard = function () {
     },
 
     async resetMfa(u) {
-      if (!confirm('Reset two-step login for ' + u.username + '?\n\nTheir authenticator app and recovery codes will not work here. If two-step login is necessary for their role, they set it up again at their next sign-in.')) return;
+      if (!await uiAsk('Reset two-step sign-in for ' + u.username + '?\n\nTheir authenticator app and recovery codes will not work here. If two-step sign-in is necessary for their role, they set it up again at their next sign-in.', { ok: 'Reset', danger: true })) return;
       await this.send('/api/users/' + encodeURIComponent(u.username) + '/reset-mfa', 'POST', {});
       this.load();
     },
@@ -195,7 +195,7 @@ window.usersCard = function () {
     async transfer() {
       const to = this.transferTo;
       if (!to || !this.transferPw) return;
-      if (!confirm('Make ' + to + ' the Super-admin?\n\nYou become an Admin. Then you cannot do upgrades, restores or data moves, or use Portainer. Only ' + to + ' can give the role back.')) return;
+      if (!await uiAsk('Make ' + to + ' the Super-admin?\n\nYou become an Admin. Then you cannot do upgrades, restores or data moves, or use Portainer. Only ' + to + ' can give the role back.', { ok: 'Transfer', danger: true })) return;
       const d = await this.send('/api/users/transfer-superadmin', 'POST', { to, current_password: this.transferPw });
       this.transferPw = '';
       if (d) location.reload();   // the role changed: every page must redraw for it

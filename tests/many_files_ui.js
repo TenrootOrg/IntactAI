@@ -31,6 +31,7 @@ w.fetch=async(url,opt={})=>{
 w.TusUploader=class{ constructor(o){this.o=o;} upload(f){ ups.push([this.o.purpose,f.name,this.o.metadata]);
   setTimeout(()=>f.name==='broken.csv'?this.o.onError(new Error('connection lost')):this.o.onSuccess({url:'/files/up1'}),5); } };
 const script=html.split('<script>\n').at(-1).split('</script>')[0];
+w.eval(fs.readFileSync(root+'js/components/dialogs.js','utf8')); w.uiAsk=async m=>w.confirm(m); w.uiNotice=m=>alerts.push(m);
 w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async function init(){')[0]+
   "\nwindow.setCase=(id,model)=>{if(!$('#tabc'))document.body.insertAdjacentHTML('beforeend','<div id=tabc></div>');curInfo={case_id:id,name:'Sample',counts:{},case_files:[],model_window:{model}};sel=id;tab='data';renderData(curInfo);};"+
   "window.showFiles=L=>{curInfo.case_files=L;tab='data';renderData(curInfo);};"+
@@ -90,7 +91,7 @@ const reset=()=>{ w._dtQ=undefined; posts.length=ups.length=stored.length=identi
   await until(()=>w._dtDir&&!w._dtDir.busy,'the folder is examined');
   assert.deepEqual(identified,['case/a.csv','case/n.txt','case/sub/a.csv','case/sub/x.cap','case/sub/h.zip']);
   assert.ok($('#dtn-picked').textContent.includes('3 of 5 files')); assert.ok($('#dtn-picked').textContent.includes('network capture'));
-  w.evSubmit('dtn',''); assert.equal(posts.length,0,'a description is necessary'); assert.ok(said.includes('description'));
+  w.evSubmit('dtn',''); assert.equal(posts.length,0,'a description is necessary'); assert.equal($('.ui-error').textContent,'Enter a description.');
   $('#dtn-desc').value='the customer folder'; w.evSubmit('dtn',''); await until(()=>w._dtQ===null&&posts.length===2,'the folder is sent');
   assert.equal(asked,1); assert.deepEqual(posts.map(([,f])=>f.name),['case/a.csv','case/sub/a.csv']);
   assert.deepEqual(ups.map(u=>[u[0],u[2].ext_name]),[['velociraptor','case/sub/h.zip']]);
@@ -118,13 +119,13 @@ const reset=()=>{ w._dtQ=undefined; posts.length=ups.length=stored.length=identi
     item('f1',evil+'/a.log','a.log',{status:'completed',rows:5,alerts:2,via:'parser'}), item('f2',evil+'/sub/b.log','b.log',{status:'failed',error:'damaged file'}),
     item('s1','Call 1/2','call.txt',{status:'completed',rows:1,via:'parser'})];
   w.showFiles(files);
-  assert.ok(text().includes('Intact reads file 2 of 3 · 42% completed…')); assert.ok(!text().includes('inner.log')); assert.ok(!text().includes('sub/b.log'));
+  assert.ok(text().includes('Intact reads file 2 of 3, 42% completed…')); assert.ok(!text().includes('inner.log')); assert.ok(!text().includes('sub/b.log'));
   assert.ok(text().includes('Call 1/2'),'a name with a slash is not a folder');
   insideAnswer={total:1500,files:[{file:'inner.log',state:'read',rows:1234,alerts:7},{file:'two.log',state:'reading'},{file:'three.log',state:'waiting'},{file:'<i>x</i>.bin',state:'not read',why:'it has a password'}]};
   press('3 file(s) inside'); await until(()=>text().includes('inner.log'),'the files inside');
-  for(const t of ['1,234 row(s) · 7 alert(s)','not read yet','not read: it has a password','<i>x</i>.bin','4 of 1,500 files']) assert.ok(text().includes(t),t);
+  for(const t of ['1,234 row(s), 7 alert(s)','not read yet','not read: it has a password','<i>x</i>.bin','4 of 1,500 files']) assert.ok(text().includes(t),t);
   assert.equal(btn('3 file(s) inside').getAttribute('aria-expanded'),'true');
-  assert.ok(text().replace(/\s+/g,' ').includes(evil+' folder · 2 file(s) · 1 not read · 5 row(s) · 2 alert(s)'),'the folder line');
+  assert.ok(text().replace(/\s+/g,' ').includes(evil+' Folder with 2 file(s), 1 not read, 2 alert(s), 5 row(s)'),'the folder line');
   press("it's"); assert.ok(text().includes('sub/b.log')&&text().includes('damaged file'));
   w.showFiles(files); assert.ok(text().includes('inner.log')&&text().includes('sub/b.log'),'both stay open');
   press("it's"); press('3 file(s) inside'); assert.ok(!text().includes('inner.log')&&!text().includes('sub/b.log'));

@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const src = fs.readFileSync(path.join(process.argv[2], 'modules/nginx/html/js/blueprints-forensics.js'), 'utf8');
 
-function page(confirmAnswer = true) {
+function page(confirmAnswer = true, scope = 'fleet') {
   const els = {};
   const el = (id, extra = {}) => (els[id] = Object.assign({ id, value: '', textContent: '', innerHTML: '', className: '',
     classList: { add() {}, remove() {} }, checked: false }, extra));
@@ -14,12 +14,15 @@ function page(confirmAnswer = true) {
   const sent = [], alerts = [], confirms = [];
   const blueprint = { id: 'bp1', name: 'QuickWins', artifacts: ['A.B'], settings: { hunt_expiry: 720, timeout: 3600, cpu_limit: 50 } };
   const ctx = {
-    document: { getElementById: id => els[id] || null, querySelectorAll: () => [], addEventListener() {}, querySelector: () => null },
+    document: { getElementById: id => els[id] || null, querySelectorAll: () => [], addEventListener() {},
+                querySelector: s => (/forensics-hunt-scope/.test(s) && scope ? { value: scope } : null) },
+    uiAsk: async m => { confirms.push(m); return confirmAnswer; }, uiClearErrors() {},
+    uiNotice: m => alerts.push(m), uiFieldError: (f, m) => alerts.push(m), uiFormError: (f, m) => alerts.push(m), uiSettingError: (id, m) => alerts.push(m),
     ClientManager: class { constructor() {} getSelected() { return ['C.1']; } confirmMany() { return true; } load() { return Promise.resolve(); } },
     getBlueprintById: async () => blueprint, loadBlueprints: async () => [blueprint],
     fetch: async (url, opt) => { sent.push({ url, body: JSON.parse(opt.body) }); return { ok: true, json: async () => ({ run_id: 'r1' }) }; },
-    alert: m => alerts.push(m), setTimeout: () => 0, Alpine: undefined, console,
-    window: { addEventListener() {}, confirm: m => { confirms.push(m); return confirmAnswer; } },
+    setTimeout: () => 0, Alpine: undefined, console,
+    window: { addEventListener() {} },
     escapeHtml: v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`),
   };
   const names = Object.keys(ctx);
@@ -82,7 +85,7 @@ function page(confirmAnswer = true) {
     assert.strictEqual(p.els['forensics-bp-cpu'].value, '');
     assert.strictEqual(p.els['forensics-bp-cpu'].placeholder, 'default 50');
   }
-  // 7. a hunt with no label targets every client: it asks first, Cancel sends nothing,
+  // 7. a hunt on the entire fleet asks first, Cancel sends nothing,
   //    and the hunt carries the blueprint id (so its flow caps apply)
   {
     const p = page(false);
@@ -96,6 +99,13 @@ function page(confirmAnswer = true) {
     await q.api.startForensicsCollection('raw');
     assert.strictEqual(q.sent[0].body.blueprint_id, 'bp1');
     assert.deepStrictEqual(q.sent[0].body.include_labels, []);
+  }
+  // 7b. no scope, or "By label" without a label, never starts and never means the fleet
+  for (const scope of ['', 'label']) {
+    const p = page(true, scope);
+    await p.api.onForensicsBlueprintChange('bp1');
+    await p.api.startForensicsCollection('raw');
+    assert.deepStrictEqual([p.sent.length, p.confirms.length, p.alerts.length], [0, 0, 1], `scope "${scope}"`);
   }
   // 8. a collection does not ask (it confirms by client count), an empty Collection
   //    Time means 30 and a bad one is refused
@@ -111,7 +121,7 @@ function page(confirmAnswer = true) {
     q.els['forensics-collection-time'].value = '0';
     await q.api.startForensicsCollection('ai');
     assert.strictEqual(q.sent.length, 0);
-    assert.ok(/Collection Time/.test(q.alerts[0]));
+    assert.ok(/Collection time/.test(q.alerts[0]));
   }
   console.log('forensics run settings: all checks pass');
 })().catch(e => { console.error('FAIL:', e.message); process.exit(1); });
