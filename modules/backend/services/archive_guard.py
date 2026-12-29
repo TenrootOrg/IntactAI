@@ -195,3 +195,13 @@ def _gb(n):
         if n < 1024 or unit == "TB":
             return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} B"
         n /= 1024
+
+
+def read_small(zf, name, limit=16 * 1024 * 1024) -> bytes:
+    """One metadata member (client_info.json, hunt_info.json), never more than `limit`
+    bytes of it in memory: ZipFile.read() unpacks whatever the archive holds."""
+    with zf.open(name) as fh:
+        data = fh.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{name} is larger than {limit} bytes")
+    return data

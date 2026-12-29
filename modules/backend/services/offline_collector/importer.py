@@ -12,6 +12,7 @@ import subprocess
 import uuid
 import zipfile
 
+from services import archive_guard
 from services.offline_collector.constants import VELOCIRAPTOR_CONTAINER, get_velo_client_path
 
 
@@ -234,7 +235,7 @@ def _hostname_from_zip(zf):
     """The endpoint's own name from client_info.json (FQDN, else Hostname), or None."""
     try:
         name = next((n for n in zf.namelist() if n.rsplit("/", 1)[-1] == "client_info.json"), None)
-        info = json.loads(zf.read(name)) if name else {}
+        info = json.loads(archive_guard.read_small(zf, name)) if name else {}
     except Exception:  # noqa: BLE001 -- a missing/odd file just means "use the file name"
         return None
     host = str(info.get("Fqdn") or info.get("Hostname") or "")

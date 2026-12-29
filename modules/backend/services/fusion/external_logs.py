@@ -27,6 +27,8 @@ import re
 import threading
 from urllib.parse import unquote
 
+from services import archive_guard
+
 from . import native
 
 DATA_TYPES = {"siem": "SIEM", "firewall": "Firewall", "edr": "EDR", "idp": "Identity provider",
@@ -139,7 +141,7 @@ def _ingest_hunt(run_id, path, entries, data_type, log) -> dict:
     spec_of = {a: _GROUPED_SPEC.get(a.split("/")[0].lower()) for a in entries}
     with zipfile.ZipFile(path) as zf:
         try:
-            info = json.loads(zf.read("hunt_info.json"))
+            info = json.loads(archive_guard.read_small(zf, "hunt_info.json"))
         except (KeyError, ValueError):
             info = {}
         # The rows are kept unzipped, like a live hunt's: a 367 MB summary is 8.4 GB.
