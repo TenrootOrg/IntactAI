@@ -22,10 +22,12 @@ _pkg() {
 
 test_a_musl_only_package_stages_its_linux_binary() {
     _pkg; echo musl > "$WORK/binaries/velociraptor-v0.77.3-linux-amd64-musl"
+    echo template > "$WORK/binaries/velociraptor-collector"
     _pkg_stage_velociraptor_build "$WORK"
     assert_eq "$(cat "$SCRIPT_DIR/modules/velociraptor/clients/linux/velociraptor")" "musl"
     assert_eq "$(cat "$SCRIPT_DIR/modules/velociraptor/clients/linux/velociraptor.version")" "0.77.3"
     assert_eq "$(cat "$SCRIPT_DIR/modules/velociraptor/clients/windows/velociraptor_client.msi")" "windows-amd64.msi"
+    assert_eq "$(cat "$SCRIPT_DIR/data/tools/velociraptor-collector")" "template" "offline collectors work without internet"
 }
 
 test_an_older_package_with_the_plain_binary_still_works() {

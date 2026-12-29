@@ -64,6 +64,7 @@ _IMAGE_PROGRESS_SECONDS = 30
 # build-release-assets.yml's `docker run intact-backend:ci-packager`), never
 # on the bare `resolve` runner -- order.py exists precisely so the bare-runner
 # path never needs to reach this far.
+from services.velociraptor_collector_tool import velociraptor_collector_urls  # noqa: E402
 from services.image_map import (
     PRIMARY_IMAGES, TRANSITIVE_IMAGES,
     module_image_repos, image_owner_prefixes, images_by_module,
@@ -1891,16 +1892,18 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                 # via _ensure_velociraptor_collector_tool.
                 collector_fname = "velociraptor-collector"
                 collector_pkg_path = f"{package_dir}/binaries/{collector_fname}"
-                collector_url = f"{base_url}/{collector_fname}"
-                log(f"  Downloading: {collector_fname} (for Hunt-collector generation)", "info")
-                dl = run_command(
-                    f"curl -L -f --retry 5 --retry-delay 5 "
-                    f"--retry-max-time 300 --connect-timeout 30 "
-                    f"-o {collector_pkg_path} {collector_url}",
-                    timeout=600, logger=None, run_id=run_id,
-                )
-                if dl.get("cancelled"):
-                    return {"success": False, "error": "cancelled", "cancelled": True}
+                for collector_url in velociraptor_collector_urls(clean_version):
+                    log(f"  Downloading: {collector_url} (for Hunt-collector generation)", "info")
+                    dl = run_command(
+                        f"curl -L -f --retry 5 --retry-delay 5 "
+                        f"--retry-max-time 300 --connect-timeout 30 "
+                        f"-o {collector_pkg_path} {collector_url}",
+                        timeout=600, logger=None, run_id=run_id,
+                    )
+                    if dl.get("cancelled"):
+                        return {"success": False, "error": "cancelled", "cancelled": True}
+                    if dl["success"]:
+                        break
                 collector_ok = (
                     dl['success']
                     and os.path.exists(collector_pkg_path)
@@ -1912,12 +1915,11 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                         "success")
                     manifest["contents"]["binaries"].append(collector_fname)
                 else:
-                    if os.path.exists(collector_pkg_path):
-                        os.remove(collector_pkg_path)
-                    log(f"  {collector_fname} unavailable from upstream — "
-                        f"apply will fall back to fetching at runtime (requires "
-                        f"internet on apply host) or Hunt-collector generation "
-                        f"will fail until file manually placed.", "warning")
+                    # This only warned, and intact-20261229 shipped without the file:
+                    # an air-gapped box has no other way to get it.
+                    return {"success": False, "error":
+                            f"velociraptor: no {collector_fname} for {clean_version} — "
+                            "an offline box could not create offline collectors"}
 
                 manifest["versions"]["velociraptor"] = clean_version
 
