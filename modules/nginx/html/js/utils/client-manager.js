@@ -3,15 +3,15 @@
  * target-client picker: scheduler, timesketch, velociraptor-collection, memory).
  *
  * Faceted filter: narrow the fleet by OS + Velociraptor label + online state +
- * name, then include/exclude the *filtered* set ("Select all matching (N)" /
- * "Deselect matching"). Selection is a Set model (source of truth) so a client
+ * name, then include/exclude the *filtered* set ("Select matching (N)" /
+ * "Select entire fleet (N)" / "Remove selection"). Selection is a Set model (source of truth) so a client
  * stays selected even while a facet hides its row or it was never loaded.
  *
  * Paged from the server, with no fleet cap (2026-11-25: a 1,000-row cap hid
  * every client past the thousandth). The browser holds one page of RENDER_PAGE
  * matches at a time ("Show more" fetches the next); /api/clients filters,
  * counts and sorts from its fleet cache, so a 20,000-client org never travels
- * whole. "Select all (matching)" asks the server for just the matching ids.
+ * whole. "Select matching" asks the server for just the matching ids.
  *
  * Usage (multi-select):
  *   const m = new ClientManager('schedule-client-list', 'schedule-client-cb');
@@ -232,7 +232,7 @@ class ClientManager {
         if (!container) return;
         this._refreshing = true;
         this._refreshError = '';
-        // The button lives in the module's header beside Select All / None, so it
+        // The button lives in the module's header, so it
         // is visible before the list has loaded. Show progress ON it.
         const label = button ? button.textContent : null;
         if (button) { button.disabled = true; button.textContent = 'In progress…'; }
@@ -342,7 +342,7 @@ class ClientManager {
         const notListed = this._filtered - this._items.length;
         if (notListed > 0) {
             const next = Math.min(notListed, ClientManager.RENDER_PAGE);
-            html += `<button type="button" data-act="show-more" class="w-full text-xs text-blue-400 hover:text-blue-300 py-2">Show ${next} more (${notListed} not listed. Filter more, or use Select all matching)</button>`;
+            html += `<button type="button" data-act="show-more" class="w-full text-xs text-blue-400 hover:text-blue-300 py-2">Show ${next} more (${notListed} not listed. Filter more, or use Select matching)</button>`;
         }
 
         container.innerHTML = html;
@@ -363,13 +363,14 @@ class ClientManager {
         container.parentNode.insertBefore(bar, container);
         this._facetBar = bar;
 
-        // Delegated click: OS/label/online chips + Select/Deselect shown.
+        // Delegated click: OS/label/online chips + the select buttons.
         bar.addEventListener('click', (e) => {
             const el = e.target.closest('[data-facet],[data-act]');
             if (!el) return;
             e.preventDefault();
             if (el.dataset.act === 'select-shown') return this.selectFiltered(true);
-            if (el.dataset.act === 'deselect-shown') return this.selectFiltered(false);
+            if (el.dataset.act === 'select-fleet') return this.selectAll(true);
+            if (el.dataset.act === 'select-none') return this.selectAll(false);
             if (el.dataset.facet === 'online') return this.setOnlineOnly(!this.onlineOnly);
             if (el.dataset.facet === 'os') return this.setOsFacet(el.dataset.val);
             if (el.dataset.facet === 'label') return this.setLabelFacet(el.dataset.val);
@@ -411,13 +412,14 @@ class ClientManager {
         const chipRow = `<div class="flex flex-wrap items-center gap-1.5">${groups.join('<span class="mx-1 text-gray-700">·</span>')}</div>`;
 
         // Row 2: include/exclude (multi-select only) + counts. The ↻ Refresh button
-        // is in each module's header, beside Select All / None.
+        // is in each module's header.
         const counts = this._countsText();
         const selectBtns = this.singleSelect ? '' : `
-                <button type="button" data-act="select-shown" class="text-[11px] bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Select all matching (${this._filtered})</button>
-                <button type="button" data-act="deselect-shown" class="text-[11px] bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Deselect matching</button>`;
-        const actions = `<div class="flex gap-2 items-center">${selectBtns}${this._refreshError ? `<span class="text-[11px] text-red-400">${escapeHtml(this._refreshError)}</span>` : ''}</div>`;
-        const actionRow = `<div class="flex items-center justify-between">${actions}<span class="text-[11px] text-gray-500">${counts}</span></div>`;
+                <button type="button" data-act="select-shown" class="text-[11px] bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Select matching (${this._filtered})</button>
+                <button type="button" data-act="select-fleet" title="Also selects machines that are offline or that the filter hides" class="text-[11px] bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Select entire fleet (${this.totalClients})</button>
+                <button type="button" data-act="select-none" class="text-[11px] bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Remove selection</button>`;
+        const actions = `<div class="flex flex-wrap gap-2 items-center whitespace-nowrap">${selectBtns}${this._refreshError ? `<span class="text-[11px] text-red-400">${escapeHtml(this._refreshError)}</span>` : ''}</div>`;
+        const actionRow = `<div class="flex items-center justify-between flex-wrap gap-2">${actions}<span class="text-[11px] text-gray-500">${counts}</span></div>`;
 
         bar.innerHTML = chipRow + actionRow;
     }
@@ -486,7 +488,7 @@ class ClientManager {
 
     /**
      * Name filter (kept as `filter` for the existing oninput handlers). The
-     * term is stored at once, so a submit or "Select all matching" acts on what
+     * term is stored at once, so a submit or "Select matching" acts on what
      * was typed; only the request is debounced, so typing a hostname is one
      * request, not one per keystroke.
      */
@@ -536,7 +538,7 @@ class ClientManager {
         return Array.from(this.selected);
     }
 
-    /** Ask before acting on many clients: "Select all matching" puts the whole
+    /** Ask before acting on many clients: "Select entire fleet" puts the whole
      *  fleet one click away. */
     confirmMany(action) {
         if (this.selected.size <= ClientManager.CONFIRM_ABOVE) return true;

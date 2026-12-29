@@ -130,8 +130,6 @@ function getTimesketchBlueprintSettings() {
 // Backwards-compatible wrapper functions for client management
 function populateTimeSketchClients() { timesketchClientManager.load(); }
 function filterTimesketchClients(searchTerm) { timesketchClientManager.filter(searchTerm); }
-function selectAllTimeSketchClients() { timesketchClientManager.selectAll(true); }
-function deselectAllTimeSketchClients() { timesketchClientManager.selectAll(false); }
 
 // Sketch mode toggle
 function toggleSketchMode() {
@@ -411,16 +409,10 @@ async function uploadKapeToTimesketch() {
 
     const sketchName = (document.querySelector('.ts-case-sketch')?.textContent || '').trim();   // display only, as above
 
-    // Show progress UI
-    const progressDiv = document.getElementById('ts-upload-progress');
-    const progressBar = document.getElementById('ts-upload-bar');
-    const progressPercent = document.getElementById('ts-upload-percent');
-    const progressStatus = document.getElementById('ts-upload-status');
-    const filenameEl = document.getElementById('ts-upload-filename');
+    // The button says that it works until the server took the file; Workflows
+    // shows the progress of the upload.
     const uploadBtn = document.getElementById('ts-upload-btn');
-
-    progressDiv.classList.remove('hidden');
-    filenameEl.textContent = tsSelectedFile.name;
+    document.getElementById('ts-upload-label').textContent = 'In progress…';
     uploadBtn.disabled = true;
     uploadBtn.classList.add('opacity-50', 'cursor-not-allowed');
 
@@ -437,15 +429,14 @@ async function uploadKapeToTimesketch() {
         onProgress: (info) => {
             // Progress is tracked in workflow logs, no need to update UI here
         },
-        onSuccess: () => {
-            // Upload complete - workflow will continue in background
-            resetTimesketchUpload();
-        },
+        // The form was reset when the server took the file; it can hold the next one now.
+        onSuccess: () => {},
         onError: (error) => {
             // Error will be logged in workflow, but show alert for immediate feedback
             alert(`Upload failed: ${error.message}`);
             resetTimesketchUpload();
         },
+        onCancel: () => resetTimesketchUpload(),   // the System-workspace guard, or Stop
         // Switch to Workflows to watch progress once the server took the file:
         // a refusal then shows here, not after the page has moved on (C-071).
         onAccepted: () => {
@@ -459,8 +450,7 @@ async function uploadKapeToTimesketch() {
 
 // Reset upload UI
 function resetTimesketchUpload() {
-    const progressDiv = document.getElementById('ts-upload-progress');
-    const progressBar = document.getElementById('ts-upload-bar');
+    const label = document.getElementById('ts-upload-label');
     const dropzoneText = document.getElementById('ts-dropzone-text');
     const fileInput = document.getElementById('ts-kape-file');
     const uploadBtn = document.getElementById('ts-upload-btn');
@@ -472,8 +462,7 @@ function resetTimesketchUpload() {
         uploadBtn.disabled = false;
         uploadBtn.classList.remove('opacity-50', 'cursor-not-allowed');
     }
-    progressDiv.classList.add('hidden');
-    progressBar.style.width = '0%';
+    if (label) label.textContent = 'Upload & Import to TimeSketch';
     dropzoneText.textContent = 'Click to select a ZIP file, or drag it here';
     if (fileInput) fileInput.value = '';
 }

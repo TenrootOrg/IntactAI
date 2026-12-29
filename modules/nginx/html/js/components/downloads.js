@@ -107,6 +107,21 @@ if (!window.toggleCmd) {
     };
 }
 
+// An installer of a non-root org has the org in its file name; the commands below
+// it name root's files. Say so only then.
+(function orgFileNameNote() {
+    const show = () => {
+        const note = document.getElementById('dl-org-note');
+        if (!note) return;
+        const org = (window.VeloOrg && window.VeloOrg.get()) || 'root';
+        document.getElementById('dl-org-suffix').textContent = '-' + org;
+        note.classList.toggle('hidden', org === 'root');
+    };
+    document.addEventListener('partials:ready', show);
+    window.addEventListener('velo-org-changed', show);
+    show();
+})();
+
 // Grey out + disable each button whose bundled binary isn't on disk yet
 // (re-run install.sh to fix).
 (function checkLegacyBinaries() {

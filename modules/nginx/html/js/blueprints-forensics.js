@@ -154,7 +154,6 @@ function setForensicsDefaultBlueprint(mode, blueprints = null) {
 }
 
 // Backwards-compatible wrappers → shared faceted ClientManager.
-function selectAllForensicsClients(select) { forensicsClientManager.selectAll(select); }
 function filterForensicsClients(query) { forensicsClientManager.filter(query); }
 
 // Per-run expiry / timeout / CPU. Defaults are the selected blueprint's settings;

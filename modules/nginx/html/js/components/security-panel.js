@@ -36,19 +36,31 @@
         acc.ready.then(s => { if (isAdmin(s)) this.load(); });
       },
 
-      async load() {
+      load() {
         this.err = '';
+        return Promise.all([this.loadForward(), this.loadAlerts()]);
+      },
+
+      // The form as the server has it: what differs from it is typed and not saved.
+      _saved: null,
+
+      async loadForward() {
         try {
-          const [f, a] = await Promise.all([
-            api('/api/security/audit-forward'),
-            api('/api/security/alerts' + (this.unackedOnly ? '?unacked=1' : '')),
-          ]);
-          if (f.ok) { this.cfg = Object.assign(this.cfg, f.d.config || {}); this.st = f.d.status || null; }
+          const f = await api('/api/security/audit-forward');
+          if (!f.ok) { this.err = f.d.message || 'Intact could not load the security settings.'; return; }
+          this.st = f.d.status || null;
+          if (this._saved && this._saved !== JSON.stringify(this.form())) return;
+          this.cfg = Object.assign(this.cfg, f.d.config || {});
+          this._saved = JSON.stringify(this.form());
+        } catch (e) { this.err = 'The browser could not connect to Intact.'; }
+      },
+
+      async loadAlerts() {
+        try {
+          const a = await api('/api/security/alerts' + (this.unackedOnly ? '?unacked=1' : ''));
           if (a.ok) this.alerts = a.d.alerts || [];
-          if (!f.ok || !a.ok) this.err = (f.d.message || a.d.message || 'Intact could not load the security settings.');
-        } catch (e) {
-          this.err = 'The browser could not connect to Intact.';
-        }
+          else this.err = a.d.message || 'Intact could not load the security alerts.';
+        } catch (e) { this.err = 'The browser could not connect to Intact.'; }
       },
 
       form() {
@@ -62,7 +74,7 @@
         this.busy = true; this.say('', true);
         try {
           const r = await api('/api/security/audit-forward', 'PUT', this.form());
-          if (r.ok) { this.cfg = Object.assign(this.cfg, r.d.config); this.st = r.d.status; this.say('Saved.', true); }
+          if (r.ok) { this.cfg = Object.assign(this.cfg, r.d.config); this._saved = JSON.stringify(this.form()); this.st = r.d.status; this.say('Saved.', true); }
           else if (!(r.status === 403 && r.d.error === 'forbidden')) this.say(r.d.message || ('Error ' + r.status), false);
         } catch (e) { this.say('The browser could not connect to Intact.', false); }
         this.busy = false;
@@ -104,7 +116,7 @@
         } catch (e) { this.err = 'The browser could not connect to Intact.'; }
         this.busy = false;
         window.dispatchEvent(new CustomEvent('security-alerts-changed'));
-        this.load();
+        this.loadAlerts();
       },
     };
   };

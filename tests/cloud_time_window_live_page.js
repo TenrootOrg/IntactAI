@@ -98,7 +98,7 @@ async function start(label) {
 
 (async () => {
   await waitFor(() => w.Alpine && w.Alpine.store('app'));
-  for (const [p, label, tab] of [['aws', 'Start AWS scan', 'cloud-aws'], ['azure', 'Start Microsoft 365 Scan', 'cloud-azure']]) {
+  for (const [p, label, tab] of [['aws', 'Start AWS scan', 'cloud-aws'], ['azure', 'Start Microsoft 365 scan', 'cloud-azure']]) {
     console.log(`--- ${p}`);
     w.Alpine.store('app').currentTab = tab;
     // Azure opens on "targeted", which needs a user or IP: pick tenant-wide, as an operator would.

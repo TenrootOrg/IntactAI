@@ -44,10 +44,11 @@ document.addEventListener('alpine:init', () => {
         limit: 200,
         total: 0,
         _sig: '',
+        loadError: false,        // the last request failed: say so, an empty list looks like lost data
 
         async load() {
             // Only show loading spinner on initial load
-            if (this.initialLoad) this.loading = true;
+            if (this.initialLoad && !this.loadError) this.loading = true;
 
             const query = this._query();
             try {
@@ -57,6 +58,7 @@ document.addEventListener('alpine:init', () => {
                 // The filter or page size changed while this was in flight: a
                 // newer load() owns the list.
                 if (this._query() !== query) return;
+                this.loadError = false;
                 const newRuns = data.runs || [];
                 this.total = data.total || newRuns.length;
 
@@ -76,6 +78,7 @@ document.addEventListener('alpine:init', () => {
                 if (wasFirst) this.reattachToActiveRun();
             } catch (e) {
                 console.error('Failed to load workflows:', e);
+                this.loadError = true;
                 // Only blank the list on the very first load. On a transient poll
                 // error keep the last-known-good list rather than flashing empty.
                 if (this.initialLoad) { this.runs = []; this._sig = ''; }
@@ -136,6 +139,9 @@ document.addEventListener('alpine:init', () => {
                     alert(spec?.reason || spec?.error || 'Intact cannot run this workflow again.');
                     return;
                 }
+                const what = (spec.payload || {}).dump_path ? 'Intact analyzes the same memory image again.'
+                                                             : 'Intact starts the same work on the same machines.';
+                if (!confirm('Run this workflow again?\n\n' + what)) return;
                 if (spec.endpoint === '/api/memory/run' && !await confirmOtherModule('memory')) return;
                 const res = await fetch(spec.endpoint, {
                     method: 'POST',
@@ -144,12 +150,12 @@ document.addEventListener('alpine:init', () => {
                 });
                 const d = await res.json();
                 if (!res.ok || d.error) {
-                    alert('Rerun failed: ' + (d.error || res.status));
+                    alert('Intact could not run the workflow again: ' + (d.error || res.status));
                     return;
                 }
                 await this.load();
             } catch (e) {
-                alert('Rerun failed: ' + e.message);
+                alert('Intact could not run the workflow again: ' + e.message);
             } finally {
                 this.rerunning = null;
             }

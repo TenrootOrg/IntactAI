@@ -66,10 +66,13 @@
                                 <template x-if="$store.workflows.loading">
                                     <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">Intact gets the workflow list…</td></tr>
                                 </template>
-                                <template x-if="!$store.workflows.loading && $store.workflows.runs.length === 0 && !$store.workflows.typeFilter && !$store.workflows.searchText.trim()">
+                                <template x-if="$store.workflows.loadError && $store.workflows.runs.length === 0">
+                                    <tr><td colspan="6" class="px-6 py-8 text-center text-red-400">Intact could not get the workflow list. It tries again in some seconds.</td></tr>
+                                </template>
+                                <template x-if="!$store.workflows.loading && !$store.workflows.loadError && $store.workflows.runs.length === 0 && !$store.workflows.typeFilter && !$store.workflows.searchText.trim()">
                                     <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">No workflows yet. Start a Timesketch import or run a hunt to see it here.</td></tr>
                                 </template>
-                                <template x-if="!$store.workflows.loading && $store.workflows.runs.length === 0 && ($store.workflows.typeFilter || $store.workflows.searchText.trim())">
+                                <template x-if="!$store.workflows.loading && !$store.workflows.loadError && $store.workflows.runs.length === 0 && ($store.workflows.typeFilter || $store.workflows.searchText.trim())">
                                     <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">No workflows match the filter or the search.</td></tr>
                                 </template>
                                 <template x-for="run in $store.workflows.runs" :key="run.id">
@@ -156,7 +159,7 @@
                                                         Stop
                                                     </button>
                                                 </template>
-                                                <!-- Rerun: relaunch with the ORIGINAL configuration. Only
+                                                <!-- Run again: relaunch with the ORIGINAL configuration. Only
                                                      for finished runs — rerunning something still in
                                                      flight would race two identical jobs against the same
                                                      clients. Whether the run can actually be reproduced is
@@ -166,18 +169,19 @@
                                                 <template x-if="['completed','failed','cancelled'].includes(run.status) &amp;&amp; ['velociraptor_collection','velociraptor_hunt','memory'].includes(run.type)">
                                                     <button data-needs="write" @click.stop="$store.workflows.rerun(run.id)"
                                                             :disabled="$store.workflows.rerunning === run.id"
+                                                            title="Starts a new workflow with the same configuration."
                                                             style="color:#fff;background-color:#7c3aed;"
                                                             class="hover:bg-violet-700 disabled:opacity-50 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1">
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
                                                         </svg>
-                                                        <span x-text="$store.workflows.rerunning === run.id ? 'In progress…' : 'Rerun'"></span>
+                                                        <span x-text="$store.workflows.rerunning === run.id ? 'In progress…' : 'Run again'"></span>
                                                     </button>
                                                 </template>
                                                 <!-- Re-collect: fetch results the Velociraptor SERVER
                                                      already holds. Touches no endpoint, starts no
                                                      collection — which is the entire difference from
-                                                     Rerun beside it, so it is worded as "Fetch results"
+                                                     Run again beside it, so it is worded as "Fetch results"
                                                      rather than anything that reads like re-running.
                                                      Only Velociraptor-backed runs have anything to
                                                      re-fetch; the server refuses the rest by type. -->

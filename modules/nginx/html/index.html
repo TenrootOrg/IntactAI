@@ -540,8 +540,6 @@
                                 <label class="block text-sm font-medium text-gray-300">Machines</label>
                                 <div class="flex gap-2">
                                     <button type="button" onclick="schedulerClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">↻ Refresh</button>
-                                    <button onclick="selectAllScheduleClients(true)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Select All</button>
-                                    <button onclick="selectAllScheduleClients(false)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">None</button>
                                 </div>
                             </div>
                             <input type="text" id="schedule-client-search" placeholder="Filter by name, OS, or label..."
@@ -652,35 +650,35 @@
     <!-- App stores (split from the former monolithic app.js) -->
     <script src="js/stores/app.js?v=18"></script>
     <script src="js/stores/services.js?v=7"></script>
-    <script src="js/stores/workflows.js?v=19"></script>
-    <script src="js/stores/settings.js?v=99"></script>
+    <script src="js/stores/workflows.js?v=20"></script>
+    <script src="js/stores/settings.js?v=101"></script>
     <script src="js/legacy/handlers.js?v=1"></script>
-    <script src="js/velociraptor.js?v=15"></script>
-    <script src="js/blueprints.js?v=10"></script>
+    <script src="js/velociraptor.js?v=16"></script>
+    <script src="js/blueprints.js?v=11"></script>
     <!-- Shared client picker — must load BEFORE any module that instantiates
          ClientManager at script scope (blueprints-forensics, scheduler, ...). -->
-    <script src="js/utils/client-manager.js?v=15"></script>
-    <script src="js/blueprints-forensics.js?v=15"></script>
+    <script src="js/utils/client-manager.js?v=16"></script>
+    <script src="js/blueprints-forensics.js?v=16"></script>
     <!-- tus resumable upload protocol (local) -->
     <script src="vendor/tus/tus.min.js"></script>
     <script src="js/upload.js?v=12"></script>
-    <script src="js/timesketch.js?v=15"></script>
+    <script src="js/timesketch.js?v=16"></script>
     <!-- Must load before the stores/partials that call TabReset.arm(). -->
     <script src="js/components/tab-reset.js?v=1"></script>
-    <script src="js/memory.js?v=33"></script>
-    <script src="js/scheduler.js?v=18"></script>
+    <script src="js/memory.js?v=34"></script>
+    <script src="js/scheduler.js?v=19"></script>
     <!-- Extracted inline helpers (Phase C): downloads copy/availability,
          active-case bar, AWS/Azure flatpickr pickers. -->
-    <script src="js/components/downloads.js?v=2"></script>
+    <script src="js/components/downloads.js?v=3"></script>
     <script src="js/components/workspace-bar.js?v=11"></script>
     <script src="js/components/cloud-datepickers.js?v=10"></script>
     <!-- MUST be last: injects partials/*.html then starts Alpine over the full DOM. -->
     <script src="js/components/users-card.js?v=9"></script>
     <script src="js/components/api-tokens.js?v=5"></script>
-    <script src="js/components/security-panel.js?v=18"></script>
+    <script src="js/components/security-panel.js?v=19"></script>
     <script src="js/components/velo-tools.js?v=3"></script>
     <script src="js/components/upgrade-lock.js?v=1"></script>
-    <script src="js/bootstrap/partial-loader.js?v=440"></script>
+    <script src="js/bootstrap/partial-loader.js?v=442"></script>
 
     <!-- Locked while an upgrade is being applied (js/components/upgrade-lock.js). Before the
          log viewer: same z-index, so the upgrade's log opens on top of it. -->

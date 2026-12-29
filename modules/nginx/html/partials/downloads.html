@@ -72,7 +72,7 @@
                     <p class="text-sm mt-1 text-gray-400">If the modern build does not run (old OS or unusual libc), use one of these. If a button is gray, run <code class="px-1 rounded" style="background-color:#374151; color:#e5e7eb;">install.sh</code> again to get its binary.</p>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8 max-w-3xl">
-                    <!-- Windows Legacy (Server 2008 R2 / Win 7) -->
+                    <!-- Windows Legacy (Windows 7 up to Server 2012 R2) -->
                     <div class="bg-gray-800 rounded-lg p-6 border border-purple-700/50" id="dl-legacy-card">
                         <div class="flex items-center gap-4 mb-4">
                             <div class="bg-purple-600 p-3 rounded-lg">
@@ -82,11 +82,11 @@
                             </div>
                             <div>
                                 <h3 class="text-xl font-semibold text-white">Windows Legacy</h3>
-                                <p class="text-sm" style="color:#9ca3af;">EXE for Server 2008 R2 / Win 7</p>
+                                <p class="text-sm" style="color:#9ca3af;">EXE for Windows 7 / 8.1, Server 2008 R2 / 2012 / 2012 R2</p>
                             </div>
                         </div>
                         <p class="text-xs mb-3" style="line-height:1.45; color:#cbd5e1;">
-                            An older Velociraptor release for Win 7 / Server 2008 R2 / 2012. There, the modern EXE starts, but it crashes when it first connects to the server.
+                            An older Velociraptor release. On these systems, the modern EXE starts, but it crashes when it first connects to the server.
                         </p>
                         <a href="/api/clients/download/windows-legacy-exe"
                            id="dl-legacy-btn"
@@ -145,7 +145,7 @@
                 <div class="bg-gray-800 rounded-lg p-6 border border-gray-700 max-w-3xl">
                     <h3 class="text-xl font-semibold text-white mb-2">Installation</h3>
                     <!-- The names the Download buttons save (client_routes / _org_named); a non-root org adds -<org>. -->
-                    <p class="text-gray-400 text-xs mb-4">Run the command from the download folder. For an org other than root, the file name ends in <span class="font-mono">-&lt;org&gt;</span>: use that name.</p>
+                    <p class="text-gray-400 text-xs mb-4">Open the download folder and run the command. On Windows, run it as an administrator.<span id="dl-org-note" class="hidden"> The file name ends in <span class="font-mono" id="dl-org-suffix"></span>: use that name in the command.</span></p>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
                         <div class="flex flex-col">
                             <h4 class="text-lg font-semibold text-blue-400 mb-2">Windows</h4>
@@ -189,7 +189,7 @@
                                      a hidden <template> so it doesn't clutter the panel. -->
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <p class="text-orange-300 text-xs font-semibold">Foreground test</p>
+                                        <p class="text-orange-300 text-xs font-semibold">Test without an installation</p>
                                         <p class="text-gray-400 text-xs truncate font-mono">chmod +x velociraptor-client-linux &amp;&amp; sudo ./velociraptor-client-linux client -v</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
@@ -199,8 +199,7 @@
                                 </div>
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <p class="text-orange-300 text-xs font-semibold">Permanent install (systemd)</p>
-                                        <p class="text-gray-400 text-xs truncate font-mono">install + write unit + enable --now</p>
+                                        <p class="text-orange-300 text-xs font-semibold">Install as a service</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
                                         <button onclick="toggleCmd(this, 'lx-cmd-install')" title="Show full command" aria-expanded="false" class="bg-gray-700 hover:bg-gray-600 text-gray-200 w-7 py-1.5 rounded text-xs leading-none">&#9662;</button>
@@ -210,7 +209,6 @@
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
                                         <p class="text-orange-300 text-xs font-semibold">Remove</p>
-                                        <p class="text-gray-400 text-xs truncate font-mono">disable + remove unit + remove binary</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
                                         <button onclick="toggleCmd(this, 'lx-cmd-uninstall')" title="Show full command" aria-expanded="false" class="bg-gray-700 hover:bg-gray-600 text-gray-200 w-7 py-1.5 rounded text-xs leading-none">&#9662;</button>

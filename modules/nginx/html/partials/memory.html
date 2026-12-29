@@ -121,10 +121,12 @@
                         <!-- This run's settings: the blueprint supplies the defaults, the
                              blueprint itself is not changed (same row as the Velociraptor page).
                              Blank timeouts use the defaults; the YARA scan scales with image size. -->
-                        <div class="mt-2 bg-gray-900 rounded-lg p-3 border border-gray-700"
+                        <!-- Only the fields that the open tab sends: a kept image is not acquired,
+                             and an upload carries no timeouts. -->
+                        <div x-show="memoryTab !== 'upload'" class="mt-2 bg-gray-900 rounded-lg p-3 border border-gray-700"
                              x-effect="$store.memory.blueprintId; $store.memory.cpuLimit = null">
                             <div class="grid grid-cols-3 gap-3 text-xs text-gray-400">
-                                <label class="block">Acquisition timeout (s)
+                                <label class="block" x-show="memoryTab === 'acquire'">Acquisition timeout (s)
                                     <input type="number" min="60" max="86400" step="60" x-model.number="$store.memory.acquireTimeoutS" :placeholder="'default 5400'"
                                            class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
                                 <label class="block">Plugin timeout (s)
@@ -133,7 +135,7 @@
                                 <label class="block">YARA timeout (s)
                                     <input type="number" min="60" max="86400" step="60" x-model.number="$store.memory.yarascanTimeoutS" :placeholder="'auto'"
                                            class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
-                                <label class="block">CPU (%)
+                                <label class="block" x-show="memoryTab === 'acquire'">CPU (%)
                                     <input type="number" min="1" max="100" step="1" x-model.number="$store.memory.cpuLimit" :placeholder="'default ' + $store.memory.blueprintCpu()"
                                            class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
                             </div>

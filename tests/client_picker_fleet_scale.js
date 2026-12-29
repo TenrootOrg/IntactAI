@@ -3,7 +3,7 @@
 // escapeHtml (js/stores/app.js), ClientManager and blueprints-forensics.js,
 // against 1,000 fake clients.
 // Nothing is pre-ticked, at most 200 rows are in the DOM, typing renders once
-// (debounced), "Select all matching (N)" takes every match including rows never
+// (debounced), "Select matching (N)" takes every match including rows never
 // rendered, and the selection survives filtering.
 // `node <file> <root>`; exit 77 = no jsdom.
 const fs = require('fs'), path = require('path'), assert = require('assert');
@@ -82,15 +82,15 @@ const settle = () => sleep(20);
   type('10.0.78.30'); await sleep(300);        // i = 78*256+30 = 19998: offline, hidden
   assert.strictEqual(boxes().length, 0, 'Online only must still apply to a search');
 
-  // 5. "Select all matching (N)" selects every match, loaded or not
+  // 5. "Select matching (N)" selects every match, loaded or not
   type(''); await sleep(300);
   assert.strictEqual(boxes().length, 200, 'a new filter must start back at the first page');
   const selAll = () => bar.querySelector('[data-act="select-shown"]');
-  assert.ok(new RegExp(`Select all matching \\(${ONLINE}\\)`).test(selAll().textContent), 'button: ' + selAll().textContent);
+  assert.ok(new RegExp(`^Select matching \\(${ONLINE}\\)$`).test(selAll().textContent), 'button: ' + selAll().textContent);
   await click(selAll());
   assert.strictEqual(cm.getSelected().length, ONLINE, 'select all matching missed clients never loaded');
-  await click(bar.querySelector('[data-act="deselect-shown"]'));
-  assert.strictEqual(cm.getSelected().length, 0, 'deselect matching left clients selected');
+  await click(bar.querySelector('[data-act="select-none"]'));
+  assert.strictEqual(cm.getSelected().length, 0, 'Remove selection left clients selected');
 
   // 6. a ticked row survives a filter that hides it; selecting matches adds to it
   boxes().find(b => b.value === 'C.00030').click();
@@ -106,16 +106,18 @@ const settle = () => sleep(20);
   // 7. the big-selection question is short: a count and the first 10 names --
   //    names known even for clients selected without ever being loaded
   type(''); await sleep(300);
-  await click(doc.querySelector('[onclick*="selectAllForensicsClients(true)"]'));
-  assert.strictEqual(cm.getSelected().length, N, 'the header Select All must take the whole fleet');
+  const fleetBtn = bar.querySelector('[data-act="select-fleet"]');
+  assert.strictEqual(fleetBtn.textContent, `Select entire fleet (${N})`);
+  await click(fleetBtn);
+  assert.strictEqual(cm.getSelected().length, N, 'Select entire fleet must take the whole fleet');
   assert.ok(new RegExp(`${N} selected \\(${N - ONLINE} not in this view\\)`).test(bar.textContent),
             'offline clients selected without a word: ' + bar.textContent);
   assert.strictEqual(cm.confirmMany('Start the collection'), false);
   assert.ok(new RegExp(`on ${N} machines \\(first 10: HOST-`).test(asked[0]) && !/C\.\d{5},/.test(asked[0]),
             'question: ' + asked[0]);
   assert.ok(asked[0].length < 300, `question is ${asked[0].length} chars`);
-  await click(doc.querySelector('[onclick*="selectAllForensicsClients(false)"]'));
-  assert.strictEqual(cm.getSelected().length, 0, 'None left clients selected');
+  await click(bar.querySelector('[data-act="select-none"]'));
+  assert.strictEqual(cm.getSelected().length, 0, 'Remove selection left clients selected');
 
   // 8. facet chips filter on the server and combine
   await click(bar.querySelector('[data-facet="os"][data-val="Linux"]'));

@@ -98,7 +98,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   // 4. Timesketch reset re-enables the Upload button
   {
     const els = {};
-    ['ts-upload-progress', 'ts-upload-bar', 'ts-dropzone-text', 'ts-kape-file', 'ts-upload-btn'].forEach(id => els[id] = fakeEl(id));
+    ['ts-upload-label', 'ts-dropzone-text', 'ts-kape-file', 'ts-upload-btn'].forEach(id => els[id] = fakeEl(id));
     els['ts-upload-btn'].disabled = true;
     els['ts-upload-btn'].classList.add('opacity-50', 'cursor-not-allowed');
     new Function('document', 'let tsSelectedFile = {};' + fnSrc(read('js/timesketch.js'), 'resetTimesketchUpload') + '; resetTimesketchUpload();')
@@ -107,17 +107,16 @@ const tick = () => new Promise(r => setTimeout(r, 0));
     assert.strictEqual(b.disabled, false, 'Upload button re-enabled');
     assert.ok(!b.classList.has('opacity-50') && !b.classList.has('cursor-not-allowed'));
   }
-  // 5. Velociraptor reset hides the progress box the partial actually has
+  // 5. Velociraptor reset gives the button its text back, on ids the partial actually has
   {
     const part = read('partials/velociraptor.html');
-    const ids = ['offline-upload-progress', 'offline-upload-bar', 'offline-import-btn', 'offline-dropzone-text', 'offline-import-file'];
+    const ids = ['offline-import-label', 'offline-import-btn', 'offline-dropzone-text', 'offline-import-file'];
     ids.forEach(id => assert.ok(part.includes(`id="${id}"`), `partial has #${id}`));
     const els = {}; ids.forEach(id => els[id] = fakeEl(id));
     els['offline-import-btn'].disabled = true;
     new Function('document', 'let selectedImportFile = {};' + fnSrc(read('js/velociraptor.js'), 'resetOfflineImport') + '; resetOfflineImport();')
       ({ getElementById: id => els[id] || null });
-    assert.ok(els['offline-upload-progress'].classList.has('hidden'), 'progress box hidden');
-    assert.strictEqual(els['offline-upload-bar'].style.width, '0%');
+    assert.strictEqual(els['offline-import-label'].textContent, 'Import Results');
     assert.strictEqual(els['offline-import-btn'].disabled, false);
   }
   // 6. Forensics Start: mode comes from the argument, double-click sends one request
