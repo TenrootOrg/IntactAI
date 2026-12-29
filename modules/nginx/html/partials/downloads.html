@@ -37,7 +37,7 @@
                                 <p class="text-sm" style="color:#9ca3af;">MSI installer</p>
                             </div>
                         </div>
-                        <a href="/api/clients/download/windows-msi" class="block w-full bg-blue-600 hover:bg-blue-700 text-white text-center py-3 rounded-lg font-semibold">
+                        <a href="/api/clients/download/windows-msi" class="block w-full bg-gray-700 hover:bg-gray-600 text-white text-center py-3 rounded-lg font-semibold">
                             Download MSI
                         </a>
                     </div>
@@ -55,7 +55,7 @@
                                 <p class="text-sm" style="color:#9ca3af;">Binary</p>
                             </div>
                         </div>
-                        <a href="/api/clients/download/linux" class="block w-full bg-blue-600 hover:bg-blue-700 text-white text-center py-3 rounded-lg font-semibold">
+                        <a href="/api/clients/download/linux" class="block w-full bg-gray-700 hover:bg-gray-600 text-white text-center py-3 rounded-lg font-semibold">
                             Download Linux
                         </a>
                     </div>
@@ -87,7 +87,7 @@
                         </div>
                         <a href="/api/clients/download/windows-legacy-exe"
                            id="dl-legacy-btn"
-                           class="block w-full border border-gray-600 hover:bg-gray-700 text-gray-200 text-center py-3 rounded-lg font-semibold">
+                           class="block w-full bg-gray-700 hover:bg-gray-600 text-white text-center py-3 rounded-lg font-semibold">
                             Download Legacy EXE
                         </a>
                     </div>
@@ -107,7 +107,7 @@
                         </div>
                         <a href="/api/clients/download/linux-legacy"
                            id="dl-legacy-linux-btn"
-                           class="block w-full border border-gray-600 hover:bg-gray-700 text-gray-200 text-center py-3 rounded-lg font-semibold">
+                           class="block w-full bg-gray-700 hover:bg-gray-600 text-white text-center py-3 rounded-lg font-semibold">
                             Download Legacy Linux
                         </a>
                     </div>
@@ -127,7 +127,7 @@
                         </div>
                         <a href="/api/clients/download/linux-musl"
                            id="dl-musl-btn"
-                           class="block w-full border border-gray-600 hover:bg-gray-700 text-gray-200 text-center py-3 rounded-lg font-semibold">
+                           class="block w-full bg-gray-700 hover:bg-gray-600 text-white text-center py-3 rounded-lg font-semibold">
                             Download Linux (musl)
                         </a>
                     </div>
@@ -139,7 +139,7 @@
                     <p class="text-gray-400 text-xs mb-4">Open the download folder and run the command. On Windows, run it as an administrator.<span id="dl-org-note" class="hidden"> The file name ends in <span class="font-mono" id="dl-org-suffix"></span>: use that name in the command.</span></p>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
                         <div class="flex flex-col">
-                            <h4 class="text-lg font-semibold text-blue-400 mb-2">Windows</h4>
+                            <h4 class="text-lg font-semibold text-white mb-2">Windows</h4>
                             <div class="bg-gray-900 p-4 rounded-lg space-y-3 flex-1">
                                 <!-- Two-action copy-button shape: Install (MSI) +
                                      Uninstall. EXE-as-service flow was dropped per
@@ -149,7 +149,7 @@
                                      Windows hosts; bodies in <template> below. -->
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <p class="text-blue-300 text-xs font-semibold">Install (MSI, recommended)</p>
+                                        <p class="text-gray-200 text-xs font-semibold">Install (MSI, recommended)</p>
                                         <p class="text-gray-400 text-xs truncate font-mono">msiexec /i velociraptor-client-windows.msi /qn</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
@@ -159,7 +159,7 @@
                                 </div>
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <p class="text-blue-300 text-xs font-semibold">Remove</p>
+                                        <p class="text-gray-200 text-xs font-semibold">Remove</p>
                                         <p class="text-gray-400 text-xs truncate font-mono">msiexec /x velociraptor-client-windows.msi /qn</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
@@ -174,13 +174,13 @@
                             <template id="win-cmd-uninstall">msiexec /x velociraptor-client-windows.msi /qn</template>
                         </div>
                         <div class="flex flex-col">
-                            <h4 class="text-lg font-semibold text-orange-400 mb-2">Linux</h4>
+                            <h4 class="text-lg font-semibold text-white mb-2">Linux</h4>
                             <div class="bg-gray-900 p-4 rounded-lg space-y-3 flex-1">
                                 <!-- Each row: label + Copy button. Full command lives in
                                      a hidden <template> so it doesn't clutter the panel. -->
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <p class="text-orange-300 text-xs font-semibold">Test without an installation</p>
+                                        <p class="text-gray-200 text-xs font-semibold">Test without an installation</p>
                                         <p class="text-gray-400 text-xs truncate font-mono">chmod +x velociraptor-client-linux &amp;&amp; sudo ./velociraptor-client-linux client -v</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
@@ -190,7 +190,7 @@
                                 </div>
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <p class="text-orange-300 text-xs font-semibold">Install as a service</p>
+                                        <p class="text-gray-200 text-xs font-semibold">Install as a service</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
                                         <button onclick="toggleCmd(this, 'lx-cmd-install')" title="Show full command" aria-label="Show full command" aria-expanded="false" class="bg-gray-700 hover:bg-gray-600 text-gray-200 w-7 py-1.5 rounded text-xs leading-none">&#9662;</button>
@@ -199,7 +199,7 @@
                                 </div>
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <p class="text-orange-300 text-xs font-semibold">Remove</p>
+                                        <p class="text-gray-200 text-xs font-semibold">Remove</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
                                         <button onclick="toggleCmd(this, 'lx-cmd-uninstall')" title="Show full command" aria-label="Show full command" aria-expanded="false" class="bg-gray-700 hover:bg-gray-600 text-gray-200 w-7 py-1.5 rounded text-xs leading-none">&#9662;</button>
