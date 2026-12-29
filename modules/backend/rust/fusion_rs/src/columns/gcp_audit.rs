@@ -84,7 +84,8 @@ fn words(v: Option<&Val>) -> Vec<String> {
     let clean = |t: &str| lower(strip(t));
     match v {
         Some(Val::List(l)) => l.iter().map(|x| clean(&text(Some(x)))).filter(|x| !x.is_empty()).collect(),
-        v => text(v).split(',').map(clean).filter(|x| !x.is_empty()).collect(),
+        // CSV: the list is a cell with JSON text
+        v => text(v).trim_matches(['[', ']']).split(',').map(|t| clean(t.trim_matches([' ', '"']))).filter(|x| !x.is_empty()).collect(),
     }
 }
 fn after_at(s: &str) -> &str {

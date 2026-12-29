@@ -502,5 +502,15 @@ class Files(unittest.TestCase):
                     self.assertFalse(re.search(r"(?<![\w.])\d{11,}", json.dumps(d.get("detection") or {})), d["title"])
 
 
+class DeviceLineInElastic(unittest.TestCase):
+    def test_the_line_in_message_is_read_as_the_log_it_is(self):
+        def read(message):
+            row = {"_index": "logs-x", "_source": {"@timestamp": "2026-12-20T10:00:00Z", "message": message}}
+            return X._read_piece("c", "r", json.dumps(row), lambda *a, **k: None, use_model=False)[0][0]["raw"]
+        line = 'date=2026-12-20 time=10:00:00 devname="FGT-1" logid="0100032001" type="event" subtype="system" user="admin" action="login" status="success"'
+        self.assertEqual("0100032001", read(line).get("logid"))
+        self.assertIsNone(read("The job wrote logid=0100032001 user=admin action=login to the file of today").get("logid"))
+
+
 if __name__ == "__main__":
     unittest.main()

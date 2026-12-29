@@ -446,5 +446,14 @@ class Reading(unittest.TestCase):
                 self.assertFalse(re.search(r"stratus|(?<![\w.])\d{10,}", json.dumps(d.get("detection") or {})), d["title"])
 
 
+class ListsInACsv(unittest.TestCase):
+    def test_a_list_that_is_a_cell_with_json_text(self):
+        row = {"protoPayload.serviceName": "compute.googleapis.com", "protoPayload.methodName": "v1.compute.firewalls.insert", "protoPayload.resourceName": "projects/p/global/firewalls/x",
+               "protoPayload.authenticationInfo.principalEmail": "ann@example.com", "protoPayload.request.direction": "INGRESS",
+               "protoPayload.request.sourceRanges": '["10.0.0.0/8", "0.0.0.0/0"]', "protoPayload.request.alloweds": '[{"IPProtocol": "all"}]'}
+        self.assertEqual("admin", X.sigma_event(X._flat(row)).get("intact.open"))
+        self.assertIsNone(X.sigma_event(X._flat({**row, "protoPayload.request.sourceRanges": '["10.0.0.0/8"]'})).get("intact.open"))
+
+
 if __name__ == "__main__":
     unittest.main()

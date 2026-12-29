@@ -593,12 +593,15 @@ fn records_in_cells(rows: &mut [Row]) {
     });
 }
 
+crate::lazy_re!(DEVICE_LINE, r"^(?:.{0,120}?\s)?(?:CEF:\d\||LEEF:\d|(?:<\d+>)?date=\d{4}-\d\d-\d\d time=)");
+
 /// The line of the device as it arrived, in one column of the table of a log service: read as the log it is. The table's
 /// own columns stay, and so does the line. Only for a line that is a full record of name and value, or a web server's.
 fn lines_in_cells(rows: &mut [Row]) {
     const LINE: [&str; 5] = ["RawData", "SyslogMessage", "_raw", "Message", "message"];
     let cell = |r: &Row| {
-        let service = r.has("RawData") || r.has("_raw") || r.iter().any(|(k, _)| k.starts_with("TimeGenerated"));
+        let service = r.has("RawData") || r.has("_raw") || r.iter().any(|(k, _)| k.starts_with("TimeGenerated"))
+            || r.has("@timestamp") && r.get("message").and_then(Val::as_str).is_some_and(|m| DEVICE_LINE.is_match(m));    // Elastic, not read there
         LINE.iter().filter(|_| service && !["EventID", "eventName", "event.original", "CommandLine"].iter().any(|k| r.has(k)))
             .find_map(|k| r.get(k).and_then(Val::as_str).map(strip))
             // (A Windows event as text has a reader of its own: here a command that contains "LogName=x" would change its log.)
