@@ -552,7 +552,9 @@ document.addEventListener('alpine:init', () => {
 
         // Same for the AI model: one cheap call to what was just saved.
         // Not when no AI model is set up at all -- running without one is a supported
-        // way to use the appliance, not a mistake to warn about on every save.
+        // way to use the appliance, not a mistake to warn about on every save -- and not
+        // when the AI switch is off: nothing is sent to a model then, so a save that
+        // switches it off must not call one (it did, 2026-12-15).
         async saveLlmSettings() {
             const a = this.config.agentic;
             const on = a.online_llm || {};
@@ -613,7 +615,7 @@ document.addEventListener('alpine:init', () => {
                     : !!(on.api_key || this.isSubscription());
             this.llmTestResult = null;
             if (!await this.saveAgentic()) return;
-            if (setUp) {
+            if (setUp && a.ai_enabled) {
                 await this.testLlmConnection();
                 this.llmTestResult.saved = true;
             }

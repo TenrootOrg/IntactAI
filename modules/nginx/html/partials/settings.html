@@ -1976,8 +1976,8 @@
                                 <span x-text="$store.settings.updatingCatalog ? 'In progress…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveLlmSettings()" :disabled="$store.settings.saving || $store.settings.llmTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
-                                    title="Saves, then makes one small test call to the AI model (a few tokens on your account).">
-                                <span x-text="$store.settings.llmTesting ? 'In progress…' : ($store.settings.saving ? 'In progress…' : 'Save (makes a test call)')"></span>
+                                    title="Saves. If the AI model is on, Intact then makes one small test call to it (a few tokens on your account).">
+                                <span x-text="$store.settings.llmTesting ? 'In progress…' : ($store.settings.saving ? 'In progress…' : ($store.settings.config.agentic.ai_enabled ? 'Save (makes a test call)' : 'Save'))"></span>
                             </button>
                         </div>
                     </div>
