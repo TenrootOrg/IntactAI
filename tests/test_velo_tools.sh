@@ -499,6 +499,35 @@ test_upgrade_replaces_the_default_tools_with_the_releases_copies() {
     assert_contains "$(cat "${root}/vql")" "tool='Hayabusa-2.14.0', version='2.14.0'" "registered under the version its hunt asks for"
 }
 
+test_upgrade_brings_the_offline_collector_template() {
+    # A box that was installed without it (intact-20261229) has no internet to get it.
+    local root; root="$(_refresh_root)"
+    printf '  - tool_name: "VelociraptorCollector"\n    file_pattern: "(?i)^velociraptor-collector$"\n    enabled: true\n' \
+        >> "${root}/data/tools_inventory.yaml"
+    local pkg="${root}/pkg"; mkdir -p "${pkg}/binaries"
+    echo template > "${pkg}/binaries/velociraptor-collector"
+
+    _run_refresh "$root" "$pkg" >/dev/null
+    assert_eq "template" "$(cat "${root}/data/tools/velociraptor-collector" 2>/dev/null)" "copied from the package"
+    assert_contains "$(cat "${root}/vql" 2>/dev/null)" "tool='VelociraptorCollector'" "registered with the server"
+}
+
+test_install_takes_the_collector_of_the_last_release_that_has_it() {
+    local root; root="$(mktemp -d)"
+    local out; out="$( set +u
+      source "${REPO}/lib/docker.sh" >/dev/null 2>&1
+      SCRIPT_DIR="$root"; LOG_FILE=/dev/null; INTACT_AIRGAP=0
+      log_info() { :; }; log_success() { echo "OK $*"; }; log_warn() { echo "WARN $*"; }
+      read_config() { echo 0.77.6; }
+      _curl_with_throughput() { echo "GET $2"; [[ "$2" == */v0.77.6/* ]] && return 1; head -c 79878 /dev/zero > "$3"; }
+      create_velociraptor_collector )"
+    local v; v="$(sed -n 's/^COLLECTOR_FALLBACK_VERSION = "\(.*\)"/\1/p' "${REPO}/modules/backend/services/velociraptor_collector_tool.py")"
+    assert_contains "$out" "/v${v}/velociraptor-collector" "the same second choice as the backend and the packager"
+    assert_contains "$out" "OK " "downloaded"
+    assert_not_contains "$out" "WARN" "no warning in a normal install"
+    assert_true test -s "${root}/data/tools/velociraptor-collector"
+}
+
 test_refresh_names_tools_from_the_map_and_the_shipped_patterns() {
     local root; root="$(_refresh_root)"
     echo a > "${root}/data/tools/autorunsc64.exe"                 # by pattern

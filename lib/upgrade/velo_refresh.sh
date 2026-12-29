@@ -137,7 +137,8 @@ _velo_refresh_tools() {
     # without internet has no other way to get newer ones (2026-12-23). Through .part and
     # mv: a full disk must not leave half a tool under the name endpoints download.
     local src new_tools=0 copy_failed=0
-    for src in "${pkg:+${pkg}/tools}"/*; do
+    # The collector template travels with the client binaries, not in tools/.
+    for src in "${pkg:+${pkg}/tools}"/* "${pkg:+${pkg}/binaries/velociraptor-collector}"; do
         [[ -n "$pkg" && -f "$src" && "$src" != *.part ]] || continue
         local dst="${tools_dir}/${src##*/}"
         cmp -s "$src" "$dst" && continue

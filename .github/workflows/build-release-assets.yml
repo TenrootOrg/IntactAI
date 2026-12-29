@@ -430,6 +430,13 @@ jobs:
             fi
           fi
 
+          # The template of the offline collectors: without internet a box can get
+          # it only from here (intact-20261229 shipped without it).
+          if [ "$mod" = "velociraptor" ] && [ ! -s "${root}/binaries/velociraptor-collector" ]; then
+            echo "::error::velociraptor: no binaries/velociraptor-collector -- an offline box cannot create offline collectors"
+            fail=1
+          fi
+
           # config.yaml, a module live .env, a TLS/CA private key, a secrets/
           # dir -- the exact leak class make_test_package.sh demonstrated. None
           # belong in a package a customer downloads.

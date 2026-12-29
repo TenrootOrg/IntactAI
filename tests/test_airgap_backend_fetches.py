@@ -92,6 +92,36 @@ class AirGapped(unittest.TestCase):
         self.assertFalse(r["success"])
         self.assertIn("air-gapped", r["error"])
 
+    def test_collector_of_the_last_release_that_has_it(self):
+        # Velociraptor 0.77.6 was published without the file, and it was also "latest".
+        with tempfile.TemporaryDirectory() as d:
+            dest, asked, registered = os.path.join(d, "velociraptor-collector"), [], []
+
+            def run(cmd, **k):
+                asked.append(cmd.rsplit("/", 2)[1])
+                if "v0.77.6" in cmd:
+                    return {"success": False, "error": "404"}
+                with open(dest, "wb") as f:
+                    f.write(b"#" * 79878)
+                return {"success": True}
+
+            def docker(cmd, **k):
+                registered.append(cmd)
+                return mock.Mock(returncode=0, stderr="")
+
+            with mock.patch.dict(os.environ, {"INTACT_AIRGAP": "0"}), \
+                    mock.patch.object(vct, "run_command", run), \
+                    mock.patch.object(vct.subprocess, "run", docker), \
+                    mock.patch.object(vct.os, "makedirs"), \
+                    mock.patch.object(vct.os.path, "join", return_value=dest):
+                r = vct._ensure_velociraptor_collector_tool("0.77.6", source="github")
+        self.assertEqual((r["success"], r["registered"]), (True, True))
+        self.assertEqual(asked, ["v0.77.6", "v" + vct.COLLECTOR_FALLBACK_VERSION])
+        # A second copy started with --config does not reach the running server.
+        self.assertIn("--api_config", registered[0])
+        self.assertNotIn("--config", registered[0])
+
+
 
 if __name__ == "__main__":
     unittest.main()
