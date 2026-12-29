@@ -15,6 +15,7 @@ import shutil
 import subprocess
 from typing import Callable, Dict, Optional
 
+from services.connectivity import air_gapped
 from services.proc import WORKDIR, run_command
 
 # Velociraptor 0.77.6 was published without its velociraptor-collector (2026-12-22),
@@ -96,7 +97,7 @@ def _ensure_velociraptor_collector_tool(
             os.chmod(dest, 0o755)
             log(f"  velociraptor-collector placed from package "
                 f"({os.path.getsize(dest)} bytes)", "success")
-        elif os.environ.get("INTACT_AIRGAP") == "1":
+        elif air_gapped():
             log("  air-gapped: not downloading velociraptor-collector — the release "
                 f"package stages it into {tools_dir}; Hunt collector generation "
                 "fails until it is there.", "warning")

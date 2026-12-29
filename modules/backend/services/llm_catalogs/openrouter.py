@@ -12,6 +12,7 @@ from typing import Callable, Dict, Optional
 
 import requests
 
+from services.connectivity import air_gapped
 from .base import CatalogStore
 
 CATALOG_PATH = "/app/data/openrouter_models.json"
@@ -52,9 +53,9 @@ def refresh_catalog(logger: Optional[Callable] = None, **_kwargs) -> Dict:
     runner can call every provider's refresh_catalog uniformly.
     """
     log = logger or (lambda msg, level="info": print(f"[OPENROUTER-CATALOG] [{level}] {msg}", flush=True))
-    # Written into the backend .env by install.sh --package: no route out, so
-    # the fetch would only sit out its timeout. The catalog on disk keeps serving.
-    if os.environ.get("INTACT_AIRGAP") == "1":
+    # No route out: the fetch would only sit out its timeout. The catalog on disk
+    # keeps serving.
+    if air_gapped():
         log("air-gapped: not downloading the OpenRouter model catalog", "warning")
         return {"success": False, "model_count": 0, "error": "air-gapped: not downloading the OpenRouter model catalog"}
     log(f"Fetching OpenRouter model catalog from {MODELS_URL}...")

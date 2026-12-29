@@ -17,7 +17,7 @@ from services import (
 )
 from services.velociraptor_init_service import initialize_velociraptor_artifacts
 from config import is_module_enabled
-from services.connectivity import has_internet
+from services.connectivity import air_gapped, has_internet
 
 maintenance_bp = Blueprint('maintenance', __name__)
 
@@ -205,7 +205,7 @@ def download_velociraptor_tools():
     name, options = _TOOL_MODES.get(mode, ("Tool Download", {}))
     if mode:
         options = {**options, "skip": _NOT_HERE, "only_used": True}
-    if mode and (os.environ.get("INTACT_AIRGAP") == "1" or not has_internet()):
+    if mode and not has_internet():
         return jsonify({"error": "This box has no internet, so it cannot download tools. "
                                  "Add them with scripts/velo_tools.sh."}), 409
     if not _tools_running.acquire(blocking=False):
@@ -300,7 +300,7 @@ def get_tools_config():
                     summary["total_disabled"] += disabled
             return jsonify({"success": True, "config": summary, "tools": tools_status(_NOT_HERE),
                             "running": _tools_running.locked(),
-                            "airgapped": os.environ.get("INTACT_AIRGAP") == "1"})
+                            "airgapped": air_gapped()})
         return jsonify({"error": "Could not load tools config"}), 500
     except Exception as e:
         return jsonify({"error": str(e)}), 500

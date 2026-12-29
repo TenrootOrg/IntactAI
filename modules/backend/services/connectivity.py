@@ -8,7 +8,9 @@ at the top of its run with a clear "<module> needs an internet connection"
 message in the workflow log.
 """
 
+import os
 import socket
+import time
 
 
 # Reliable, geographically-distributed endpoints on ports that are rarely
@@ -36,6 +38,22 @@ def has_internet(timeout: float = 4.0, targets=None) -> bool:
         except OSError:
             continue
     return False
+
+
+_air_gap_cache = [0.0, False]
+
+
+def air_gapped() -> bool:
+    """Installed from a package (INTACT_AIRGAP=1) AND without internet now.
+
+    The flag alone kept a server offline for good: it says how Intact was installed,
+    and the server can get internet later (2026-12-29). The answer is kept for a
+    minute, because without internet each probe waits for its timeout."""
+    if os.environ.get("INTACT_AIRGAP") != "1":
+        return False
+    if time.time() - _air_gap_cache[0] > 60:
+        _air_gap_cache[:] = [time.time(), not has_internet(timeout=2)]
+    return _air_gap_cache[1]
 
 
 def require_internet(run_id, module_name, logger=None, targets=None) -> bool:

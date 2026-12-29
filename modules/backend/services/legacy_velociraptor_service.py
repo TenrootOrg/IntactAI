@@ -33,6 +33,8 @@ import urllib.request
 import urllib.error
 from typing import Dict, Optional, Tuple
 
+from services.connectivity import air_gapped
+
 # Project layout — INTACT_HOST_PATH is bind-mounted into the backend
 # container at the same path, so this works from inside the container too.
 INSTALL_ROOT = os.environ.get("INTACT_HOST_PATH", "/home/tenroot/intact")
@@ -137,7 +139,7 @@ def get_legacy_binary(version: Optional[str] = None,
         if os.path.exists(dest) and os.path.getsize(dest) > 1024 * 1024:
             return dest
         url = _github_url(v, platform)
-        if os.environ.get("INTACT_AIRGAP") == "1":
+        if air_gapped():
             raise RuntimeError(f"air-gapped: not downloading {url}. "
                                f"Use the binary the release package staged (source='offline').")
         # Download to <dest>.part and rename only when complete: writing dest

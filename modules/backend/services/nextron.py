@@ -120,8 +120,6 @@ def _sysmon_ready(p):
 def _online():
     """has_internet, cached a minute: the card polls status every few seconds, and
     on an air-gapped box each probe waits for its timeout."""
-    if os.environ.get("INTACT_AIRGAP") == "1":
-        return False
     from services.connectivity import has_internet
     if time.time() - _online_cache[0] > 60:
         _online_cache[:] = [time.time(), has_internet(timeout=3)]

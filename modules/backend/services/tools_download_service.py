@@ -18,6 +18,8 @@ import requests
 from typing import Dict, List, Optional, Callable
 from urllib.parse import urlparse
 
+from services.connectivity import air_gapped
+
 # Import Velociraptor gRPC components
 from pyvelociraptor import api_pb2
 from pyvelociraptor import api_pb2_grpc
@@ -690,8 +692,8 @@ def download_tools_from_config(tools_dir: str, config: Dict,
 
                 # After the cache checks: what the package staged in data/tools
                 # still counts. Anything else needs the internet, which an
-                # air-gapped box (INTACT_AIRGAP in the backend .env) has not got.
-                if os.environ.get("INTACT_AIRGAP") == "1":
+                # air-gapped box has not got.
+                if air_gapped():
                     log(f"  air-gapped: not downloading {tool_name}", "warning")
                     results["skipped"].append(f"{tool_name} (air-gapped)")
                     continue
