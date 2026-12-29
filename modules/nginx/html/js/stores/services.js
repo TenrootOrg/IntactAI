@@ -8,20 +8,16 @@ document.addEventListener('alpine:init', () => {
     Alpine.store('services', {
         statuses: {},
         clientCount: 0,
-        onlineCount: 0,
-        // installedCount = modules whose container exists on the host
-        // (running OR stopped). Drives the dashboard "Total Services"
-        // card so it reflects what's actually deployed — including
-        // modules added via online / offline upgrade apply, not just
-        // the install.sh seed. 0 when nothing's installed yet → the
-        // dashboard hides the Total card entirely (see x-show in
-        // index.html).
+        clientsKnown: false,      // a count arrived: 0 before that is not "no machines"
+        // installedCount = modules with a console whose container exists on the
+        // host (running OR stopped). 0 = the dashboard shows its empty state.
         installedCount: 0,
-        staticInstalledCount: 0,  // the "Static Modules" section shows when > 0
+        staticInstalledCount: 0,  // "Modules without a console" shows when > 0
+        stoppedModules: "",       // "Kibana, IRIS": the dashboard names them
         onlineClientCount: 0,
-        clientsByOrg: "",       // "root 1/2 · intact-test 1/1" when there is more than one org
+        clientsByOrg: "",       // one line per org when there is more than one: a tooltip
         // The first /api/system/containers reply has arrived: until then the
-        // dashboard says "Loading services…", not "No services installed" (G-054).
+        // dashboard waits, it does not say "No modules installed" (G-054).
         loaded: false,
 
         async checkAll() {
@@ -70,15 +66,17 @@ document.addEventListener('alpine:init', () => {
 
         updateStats() {
             // The static modules (run on demand, no console) have their own
-            // dashboard section and are not "services" in its counts.
+            // dashboard section and are not in these counts.
             const STATIC = ['aws_sigma', 'o365rc', 'plaso', 'presidio'];
             const entries = Object.entries(this.statuses);
-            const vals = entries.filter(([id]) => !STATIC.includes(id)).map(([, s]) => s);
-            this.onlineCount = vals.filter(s => s === 'online').length;
+            const main = entries.filter(([id]) => !STATIC.includes(id));
+            const NAMES = { velociraptor: 'Velociraptor', timesketch: 'Timesketch', kibana: 'Kibana',
+                            iris: 'IRIS', portainer: 'Portainer', volweb: 'VolWeb' };
+            this.stoppedModules = main.filter(([, s]) => s === 'stopped').map(([id]) => NAMES[id] || id).join(', ');
             // "installed" = container exists, regardless of running state.
             // This counts modules deployed via install.sh seed AND
             // modules added later via online/offline upgrade apply.
-            this.installedCount = vals.filter(s => s !== 'not_installed').length;
+            this.installedCount = main.filter(([, s]) => s !== 'not_installed').length;
             this.staticInstalledCount = entries.filter(([id, s]) => STATIC.includes(id) && s !== 'not_installed').length;
         },
 
@@ -98,14 +96,9 @@ document.addEventListener('alpine:init', () => {
             return (this.statuses[serviceId] || 'checking') !== 'not_installed';
         },
 
-        getStatusClass(serviceId) {
-            const status = this.statuses[serviceId] || 'checking';
-            // 'stopped' and 'not_installed' both render with the
-            // existing 'offline' dot styling — the dashboard's count
-            // cards already distinguish installed-vs-not via separate
-            // numeric badges, so the per-service dot can stay simple.
-            const dotStatus = (status === 'stopped' || status === 'not_installed') ? 'offline' : status;
-            return `status-dot status-${dotStatus} w-3 h-3 rounded-full`;
+        fleetText() {
+            const on = this.onlineClientCount, all = this.clientCount;
+            return on === 1 && all === 1 ? '1 machine is online' : `${on} of ${all} machines ${on === 1 ? 'is' : 'are'} online`;
         },
 
         async loadClients() {
@@ -117,11 +110,12 @@ document.addEventListener('alpine:init', () => {
                     const s = await summary.json();
                     this.clientCount = s.total || 0;
                     this.onlineClientCount = s.online || 0;
+                    this.clientsKnown = true;
                     // Every Velociraptor org is counted; with more than one, the
-                    // card says how they split ("root 1/2 · intact-test 1/1").
+                    // tooltip says how they split.
                     const orgs = s.by_org || [];
                     this.clientsByOrg = orgs.length > 1
-                        ? orgs.map(o => `${o.name} ${o.online}/${o.total}`).join(' · ') : '';
+                        ? orgs.map(o => `${o.name}: ${o.online} of ${o.total} online`).join('\n') : '';
                     return;
                 }
                 // 404 = a backend older than the summary route (mid-upgrade): fall
@@ -133,6 +127,7 @@ document.addEventListener('alpine:init', () => {
                 if (response.ok) {
                     const data = await response.json();
                     const clients = data.items || [];
+                    this.clientsKnown = true;
                     this.clientCount = data.total || clients.length;
 
                     const now = Date.now() / 1000;
@@ -144,10 +139,6 @@ document.addEventListener('alpine:init', () => {
             } catch (e) {
                 console.error('Failed to load clients:', e);
             }
-        },
-
-        getHealthStatus() {
-            return this.onlineCount >= 4 ? 'Good' : this.onlineCount >= 2 ? 'Fair' : 'Poor';
         }
     });
 });

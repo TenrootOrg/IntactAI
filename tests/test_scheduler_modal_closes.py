@@ -20,7 +20,7 @@ class ScheduleFormClosesOnLeave(unittest.TestCase):
     def test_switch_tab_announces_the_section(self):
         app = _read("modules/nginx/html/js/stores/app.js")
         body = app[app.index("switchTab(tab) {"):]
-        self.assertIn("new CustomEvent('automation-tab-entered'", body[:1500])
+        self.assertIn("new CustomEvent('automation-tab-entered'", body[:2000])
 
     def test_the_scheduler_cancels_its_form_elsewhere(self):
         js = _read("modules/nginx/html/js/scheduler.js")

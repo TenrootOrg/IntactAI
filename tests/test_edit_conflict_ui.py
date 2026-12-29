@@ -37,7 +37,8 @@ function context(values, routes) {
       querySelectorAll: s => s === '.blueprint-artifact-cb:checked' ? [{ value: 'A' }] : [],
       querySelector: () => null, addEventListener() {},
     },
-    alert: m => ctx.alerts.push(m), confirm: () => true, escapeHtml: s => String(s ?? ''),
+    uiNotice: m => ctx.alerts.push(m), uiFieldError: (f, m) => ctx.alerts.push(m), uiFormError: (r, m) => ctx.alerts.push(m),
+    uiClearErrors() {}, uiAsk: async () => true, escapeHtml: s => String(s ?? ''),
     initForensicsTab() {}, addEventListener() {}, ActiveCase: { get: () => '', listCases: async () => [] },
     ClientManager: class { constructor() { this.totalClients = 1; } getSelected() { return ['C.1']; }
                            setSelected() {} confirmMany() { return true; } load() {} },
@@ -111,7 +112,6 @@ function context(values, routes) {
   assert.deepStrictEqual(s.requests.find(r => r.method === 'DELETE').body, { version: 3 });
   assert.ok(/Nothing was deleted/.test(s.alerts[1]), s.alerts.join(' | '));
   console.log('ok');
-  process.exit(0);   // the modal's UTC clock interval would keep node alive
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });
 """
 

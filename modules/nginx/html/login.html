@@ -6,7 +6,7 @@
     <title>Sign in — TenRoot Intact.AI</title>
     <link rel="icon" type="image/png" href="img/tenroot-logo.png">
     <link rel="stylesheet" href="css/tailwind.css?v=11">
-    <link rel="stylesheet" href="css/styles.css?v=13">
+    <link rel="stylesheet" href="css/styles.css?v=14">
     <!-- Deliberately standalone: no Alpine, no stores, no api-client. This page
          must work when the rest of the app cannot be reached, and it is the one
          page an unauthenticated visitor can load. -->
@@ -82,7 +82,7 @@
       <a id="changeCancel" href="/" style="display:none;margin-top:12px;text-align:center;font-size:13px;color:#93c5fd">Cancel</a>
     </form>
 
-    <!-- Two-step login, second step. The password was right, but the session
+    <!-- Two-step sign-in, second step. The password was right, but the session
          is not signed in yet: the backend keeps a pending state in the cookie
          for 5 minutes (mfa_expired after that: back to the password). -->
     <form id="mfaForm" style="display:none;background:#111827;border:1px solid #1f2937;border-radius:10px;padding:20px">
@@ -101,22 +101,21 @@
       <div id="mfaError" style="display:none;color:#f87171;font-size:13px;margin:10px 0"></div>
       <button id="mfaBtn" type="submit"
               style="width:100%;margin-top:14px;padding:11px;border-radius:6px;border:none;
-                     background:#2563eb;color:#fff;font-weight:600;cursor:pointer">Verify</button>
+                     background:#2563eb;color:#fff;font-weight:600;cursor:pointer">Sign in</button>
       <a id="mfaToggle" href="#" style="display:block;margin-top:12px;text-align:center;font-size:13px;color:#93c5fd">Use a recovery code instead</a>
       <a href="/login.html" style="display:block;margin-top:8px;text-align:center;font-size:13px;color:#93c5fd">Back to sign in</a>
     </form>
 
-    <!-- Two-step login setup (?mfa=setup, the user menu, or forced: a role that
+    <!-- Two-step sign-in setup (?mfa=setup, the user menu, or forced: a role that
          requires it gets 403 mfa_enroll_required everywhere else until done). -->
     <div id="setupBox" style="display:none;background:#111827;border:1px solid #1f2937;border-radius:10px;padding:20px;font-size:13px;line-height:1.5">
       <div id="mustEnroll" style="display:none;margin-bottom:14px;padding:10px 12px;border-radius:6px;background:#3b1d1d;
                   border:1px solid #7f1d1d">
-        Your role requires two-step login. Set it up to continue.
+        Your role requires two-step sign-in. Set it up to continue.
       </div>
       <div id="setupStep">
-        <p style="color:#d1d5db;margin-bottom:12px">Scan this code with an authenticator app. Then type the 6-digit
-          code that the app shows. You can use any authenticator app, also without internet,
-          for example Google Authenticator. You can also use a hardware key or a desktop TOTP tool.</p>
+        <p style="color:#d1d5db;margin-bottom:12px" title="You can use any authenticator app, also without internet, for example Google Authenticator. You can also use a hardware key or a desktop TOTP tool.">Scan
+          this code with an authenticator app. Then type the 6-digit code.</p>
         <div id="qr" style="display:flex;justify-content:center;margin-bottom:12px"></div>
         <div style="color:#9ca3af">Account: <span id="mfaAccount" style="color:#d1d5db"></span></div>
         <div style="color:#9ca3af;margin-top:8px">If you cannot scan the code, type this key in the app (time-based):</div>
@@ -138,12 +137,12 @@
           <div id="setupError" style="display:none;color:#f87171;font-size:13px;margin:10px 0"></div>
           <button id="confirmBtn" type="submit"
                   style="width:100%;margin-top:14px;padding:11px;border-radius:6px;border:none;
-                         background:#2563eb;color:#fff;font-weight:600;cursor:pointer">Turn on two-step login</button>
+                         background:#2563eb;color:#fff;font-weight:600;cursor:pointer">Turn on two-step sign-in</button>
         </form>
       </div>
       <!-- Shown once, right after confirm: the backend keeps only hashes. -->
       <div id="codesStep" style="display:none">
-        <strong style="color:#d1d5db">Two-step login is on. Save your recovery codes.</strong>
+        <strong style="color:#d1d5db">Two-step sign-in is on. Save your recovery codes.</strong>
         <p style="color:#9ca3af;margin:6px 0 10px">If you lose your authenticator app, sign in with a recovery code. Each
           code works one time. Intact shows the codes only now.</p>
         <pre id="recoveryCodes" style="padding:10px 12px;border-radius:6px;background:#0d1117;border:1px solid #374151;
@@ -169,11 +168,15 @@
          hashes, so the way out has to be visible before you need it. -->
     <div style="margin-top:18px;padding:12px 14px;border-radius:8px;background:#111827;
                 border:1px solid #1f2937;font-size:12px;color:#9ca3af;line-height:1.6">
-      <strong style="color:#d1d5db">If you forgot your password, or if you are locked out</strong><br>
-      Tell an Admin to reset your password. You get a one-time password.
-      For the Super-admin: on the Intact server, run <code style="color:#93c5fd">sudo scripts/reset-login.sh</code>
-      in the Intact.AI directory. Then reload this page and enter the one-time setup token that the script shows.
-      You can then set a new Super-admin username and password. Other users do not change.
+      If you forgot your password, tell an Admin to reset it.
+      <details id="resetHelp" style="margin-top:6px">
+        <summary style="cursor:pointer;color:#93c5fd">Reset the Super-admin password</summary>
+        <ol style="margin:6px 0 0;padding-left:18px;list-style:decimal">
+          <li>On the Intact server, run <code style="color:#93c5fd">sudo scripts/reset-login.sh</code> in the Intact.AI directory.</li>
+          <li>Reload this page and enter the one-time setup token that the script shows.</li>
+          <li>Set a new Super-admin username and password. Other users do not change.</li>
+        </ol>
+      </details>
     </div>
 
   </div>
@@ -280,11 +283,11 @@
   };
 
   // ?next=#tab from the fetch hook: back to the tab that was asked for (QA
-  // B-065). A bare #hash only, so it can only ever point into this dashboard.
+  // B-065), with the tab in the page (#settings/actions). A bare #hash only, so it can only ever point into this dashboard.
   function nextHash() {
     var m = /[?&]next=([^&]+)/.exec(location.search), h = '';
     try { h = m ? decodeURIComponent(m[1]) : ''; } catch (e) { h = ''; }
-    return /^#[A-Za-z0-9_-]{1,64}$/.test(h) ? h : '';
+    return /^#[A-Za-z0-9_-]{1,64}(\/[A-Za-z0-9_.!~*'()%-]{0,200})?$/.test(h) ? h : '';
   }
 
   function reasonFromQuery() {
@@ -311,6 +314,7 @@
     btn.disabled = true;
     btn.style.opacity = '.5';
     btn.style.cursor = 'not-allowed';
+    document.getElementById('resetHelp').open = true;
     var remaining = seconds;
     var paint = function () {
       if (remaining <= 0) { renderLock(0); return; }
@@ -403,7 +407,7 @@
     input.focus();
   }
   function showMfa() {
-    screen(mfaForm, 'Two-step login');
+    screen(mfaForm, 'Two-step sign-in');
     hide(errorBox);
     setRecovery(false);
     status().then(clockCheck, function () { /* no warning without the time */ });
@@ -450,14 +454,14 @@
   var codesEl = document.getElementById('recoveryCodes');
   var secret = '', account = '', codes = [];
   function showSetup(s, must) {
-    screen(setupBox, 'Set up two-step login');
+    screen(setupBox, 'Set up two-step sign-in');
     document.getElementById('mustEnroll').style.display = must ? 'block' : 'none';
     document.getElementById('setupCancel').style.display = must ? 'none' : 'block';
     document.getElementById('setupLogout').style.display = must ? 'block' : 'none';
     clockCheck(s);
     post('/api/auth/mfa/setup', {}).then(function (res) {
       if (!(res.status === 200 && res.body.success)) {
-        show(setupErr, res.body.message || 'The setup of two-step login failed. Reload the page to try again.');
+        show(setupErr, res.body.message || 'The setup of two-step sign-in failed. Reload the page to try again.');
         return;
       }
       secret = String(res.body.secret || '');

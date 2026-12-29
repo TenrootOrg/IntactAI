@@ -185,7 +185,7 @@ class OtherModuleRunning(unittest.TestCase):
         out = subprocess.run(["node", "-e", """
             global.window = global; const asked = []; let state, answer = false;
             require('vm').runInThisContext(require('fs').readFileSync(%s, 'utf8'));
-            window.confirm = m => { asked.push(m); return answer; };
+            window.uiAsk = async m => { asked.push(m); return answer; };
             global.fetch = async u => { if (!state) throw 0; asked.url = u; return { ok: true, json: async () => state }; };
             (async () => { const r = [];
               r.push(await confirmOtherModule('memory'));                    // the check failed: go on
@@ -294,6 +294,7 @@ global.fetch = async (url) => { calls.push(url);
            runs: [{ id: 'r1', status, progress: 5, updated_at: 'u', error_count: 0, logs_never: 1 }] }) }; };
 eval(fs.readFileSync(process.env.WF_JS, 'utf8'));
 handlers['alpine:init']();
+stores.app = { setSub() {}, sub: () => '' };
 const w = stores.workflows;
 (async () => {
   await w.load();

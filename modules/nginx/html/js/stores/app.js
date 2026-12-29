@@ -150,10 +150,13 @@ document.addEventListener('alpine:init', () => {
         // reload, a bookmark and a link then open the same tab.
         sub(page) {
             const [p, ...rest] = window.location.hash.replace('#', '').split('/');
-            return p === page ? decodeURIComponent(rest.join('/')) : '';
+            if (p !== page) return '';
+            try { return decodeURIComponent(rest.join('/')); } catch (e) { return ''; }   // a typed "%"
         },
         setSub(page, name) {
-            if (this.currentTab !== page) return;
+            // The address can already name the next page (Back, or a typed address) while
+            // this one still shows: do not write over it.
+            if (this.currentTab !== page || window.location.hash.replace('#', '').split('/')[0] !== page) return;
             const h = '#' + page + (name ? '/' + encodeURIComponent(name) : '');
             if (window.location.hash !== h) history.replaceState(null, '', h);   // no hashchange, no reload of the page
         },
@@ -174,7 +177,10 @@ document.addEventListener('alpine:init', () => {
             this._clearRunStatus();
             this._resetPanelInputs(tab);
             this.currentTab = tab;
-            if (window.location.hash.replace('#', '').split('/')[0] !== tab) window.location.hash = tab;
+            const at = window.location.hash.replace('#', '').split('/')[0];
+            // Back to the first address (no hash): a new entry here deletes the Forward list.
+            if (!at && tab === 'dashboard') history.replaceState(null, '', '#dashboard');
+            else if (at !== tab) window.location.hash = tab;
             // Panels armed with TabReset.arm() restore their defaults here.
             // Fired AFTER currentTab so a panel's own x-init/$watch (which
             // repopulates dropdowns) runs against already-reset state rather
@@ -228,8 +234,9 @@ document.addEventListener('alpine:init', () => {
             // Module-specific initializations
             if (tab === 'modules-timesketch') { populateTimeSketchClients(); loadTimesketchBlueprintsDropdown(); }
             if (tab === 'blueprints') initBlueprints();
-            if (tab === 'workflows') Alpine.store('workflows').load();
-            if (tab === 'settings') Alpine.store('settings').load();
+            if (tab === 'workflows') Alpine.store('workflows').enter();
+            // A different tab of Settings in the address: a new load would delete edits that are not saved.
+            if (tab === 'settings' && !Alpine.store('settings').unsavedTabs().length) Alpine.store('settings').load();
         },
 
         toggleModules() {
@@ -310,7 +317,7 @@ document.addEventListener('alpine:initialized', () => {
         // Slower refresh for services and clients (10 seconds). The Timesketch
         // client picker is NOT redrawn here: on a fleet it is ~1,000 rows, and a
         // redraw every 10 s jumped the operator's scroll and selection. It loads
-        // when the tab opens; its ↻ button reloads it on demand.
+        // when the tab opens; its Refresh button reloads it on demand.
         setInterval(() => {
             if (document.hidden) return;      // a hidden browser tab polls nothing (B-013)
             Alpine.store('services').checkAll();

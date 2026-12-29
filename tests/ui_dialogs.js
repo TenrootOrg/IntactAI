@@ -6,16 +6,20 @@ const src = fs.readFileSync(path.join(process.argv[2] || path.join(__dirname, '.
 const dom = new JSDOM('<form><input id="n"><div id="row"><button>Save</button></div></form>', { runScripts: 'outside-only' }), w = dom.window, d = w.document;
 if (w.HTMLDialogElement) w.HTMLDialogElement.prototype.showModal = undefined;
 w.eval(src);
+const tick = () => new Promise(r => setTimeout(r, 5));
 (async () => {
   w.confirm = () => false; assert.strictEqual(await w.uiAsk('Delete?'), false, 'no <dialog>: the browser window decides');
   // jsdom has no showModal: give it one, then click the buttons.
   const D = w.HTMLDialogElement || (w.HTMLDialogElement = w.HTMLUnknownElement);
   D.prototype.showModal = function () { this.shown = true; }; D.prototype.close = function () { this.dispatchEvent(new w.Event('close')); };
-  const ask = async (label, o) => { const p = w.uiAsk('Delete <b>x</b>?\n\nYou cannot get it back.', o), box = d.querySelector('.ui-ask'); assert.ok(box.shown); const t = box.querySelector('h2').textContent;
+  const ask = async (label, o) => { const p = w.uiAsk('Delete <b>x</b>?\n\nYou cannot get it back.', o); await tick(); const box = d.querySelector('.ui-ask'); assert.ok(box.shown); const t = box.querySelector('h2').textContent;
     [...box.querySelectorAll('button')].find(b => b.textContent === label).click(); assert.ok(!d.querySelector('.ui-ask')); return [await p, t]; };
   assert.deepStrictEqual(await ask('Delete', { ok: 'Delete', danger: true }), [true, 'Delete <b>x</b>?'], 'text is not HTML');
   assert.strictEqual((await ask('Cancel', { ok: 'Delete' }))[0], false);
-  const p = w.uiAsk('Delete?', { ok: 'Delete', danger: true }); assert.strictEqual(d.activeElement.textContent, 'Cancel', 'Enter must not delete'); d.querySelector('.ui-ask').close(); assert.strictEqual(await p, false, 'Escape = no');
+  const p = w.uiAsk('Delete?', { ok: 'Delete', danger: true }); await tick(); assert.strictEqual(d.activeElement.textContent, 'Cancel', 'Enter must not delete'); d.querySelector('.ui-ask').close(); assert.strictEqual(await p, false, 'Escape = no');
+  // Escape while the question is open does not reach the form below it, also when the focus is on the page.
+  let below = 0; d.addEventListener('keydown', () => below++); const esc = () => d.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const q = w.uiAsk('Close?'); await tick(); esc(); assert.strictEqual(below, 0); d.querySelector('.ui-ask').close(); await q; esc(); assert.strictEqual(below, 1);
   w.uiNotice('Failed.', 'error'); w.uiNotice('Failed.', 'error'); assert.strictEqual(d.querySelectorAll('.ui-notice').length, 1, 'the same error one time');
   w.dispatchEvent(new w.CustomEvent('show-toast', { detail: { type: 'warning', title: 'T', message: 'M' } })); assert.strictEqual(d.querySelectorAll('.ui-notice').length, 2);
   d.querySelector('.ui-notice.error button').click(); assert.ok(!d.querySelector('.ui-notice.error'));

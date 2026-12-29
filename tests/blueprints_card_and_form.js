@@ -29,7 +29,7 @@ function page() {
   const add = e => (els[e.id] = e);
   ['blueprint-name', 'blueprint-description', 'blueprint-edit-id', 'blueprint-artifact-search'].forEach(id =>
     add({ id, value: '', classList: { add() {}, remove() {}, toggle() {} } }));
-  add({ id: 'blueprint-modal', classList: { add() {}, remove() {}, contains: () => false } });
+  add({ id: 'blueprint-modal', dataset: {}, classList: { add() {}, remove() {}, contains: () => false } });
   add({ id: 'blueprint-modal-title', textContent: '' });
   add({ id: 'blueprint-artifacts-list', innerHTML: '', querySelectorAll: () => [], querySelector: () => null, appendChild() {} });
   add(input('blueprint-flow-max-rows', 10000000, { min: 1000 }));
@@ -40,7 +40,7 @@ function page() {
   const fields = () => Object.values(els).filter(e => e.tagName);
   const alerts = [], sent = [];
   const ctx = {
-    window: {}, console, alert: m => alerts.push(m),
+    window: { addEventListener() {} }, console, uiFieldError: (f, m) => alerts.push(m), uiClearErrors() {},
     document: {
       getElementById: id => els[id] || null,
       querySelectorAll: sel => sel.includes('input[type="number"]') && !sel.includes('select') ? fields().filter(e => e.tagName === 'INPUT')
@@ -58,12 +58,12 @@ function page() {
 
 (async () => {
   const p = page();
-  // 1. D-019: every settings value on the card is escaped
+  // 1. D-019: every value on the card is escaped, and no settings value gets in raw
   const evil = '<img src=x onerror="window.__x=1">';
   for (const bp of [
     { id: 't', name: 'n', _type: 'timesketch', settings: { kape_target: evil, plaso_parser: evil } },
-    { id: 'm', name: 'n', _type: 'memory', settings: { cpu_limit: evil } },
-    { id: 'v', name: 'n', _type: 'velociraptor', artifacts: [], settings: { hunt_expiry: evil, timeout: evil, cpu_limit: evil } },
+    { id: 'm', name: evil, _type: 'memory', updated_by: evil, settings: { cpu_limit: evil } },
+    { id: 'v', name: 'n', description: evil, _type: 'velociraptor', artifacts: [], settings: { hunt_expiry: evil, timeout: evil, cpu_limit: evil } },
   ]) {
     const html = p.api.renderBlueprintCard(bp);
     assert.ok(!html.includes('<img'), `${bp._type} card must not carry raw markup`);

@@ -47,10 +47,19 @@
       no.type = ok.type = 'button'; row.append(no, ok); d.appendChild(row);
       let answer = false;
       no.onclick = () => d.close(); ok.onclick = () => { answer = true; d.close(); };
-      d.addEventListener('keydown', e => e.stopPropagation());     // Escape closes this window, not the form below it
-      d.addEventListener('close', () => { d.remove(); done(answer); });
-      document.body.appendChild(d); d.showModal();
-      (o.danger ? no : ok).focus();                                // Enter does not delete
+      // Escape closes this window, not the form below it. On the window, before the page's own
+      // listeners: after a click on the text, the key press does not start inside the dialog.
+      const esc = e => { if (e.key === 'Escape') e.stopPropagation(); };
+      window.addEventListener('keydown', esc, true);
+      d.addEventListener('keydown', e => e.stopPropagation());
+      d.addEventListener('close', () => { window.removeEventListener('keydown', esc, true); d.remove(); done(answer); });
+      document.body.appendChild(d);
+      // After this event: a question that Escape asks for ("Close the form?") was
+      // closed again by the browser with the same key press.
+      setTimeout(() => {
+        d.showModal();
+        (o.danger ? no : ok).focus();                              // Enter does not delete
+      }, 0);
     });
   };
 

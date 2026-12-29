@@ -9,20 +9,24 @@ async function initScheduler() {
     onScheduleBlueprintTypeChange(); // Load initial blueprints
 }
 
+let _scheduleJobs = [];       // as listed: a question names the schedule
+
 // Load and render all scheduled jobs
 async function loadSchedulerJobs() {
     const listContainer = document.getElementById('scheduler-jobs-list');
     const emptyState = document.getElementById('scheduler-empty-state');
+    const failed = '<p class="text-red-400 text-sm">Intact could not get the schedule list. Reload the page.</p>';
 
     try {
         const response = await fetch('/api/scheduler/jobs');
         if (!response.ok) {
-            listContainer.innerHTML = '<p class="text-red-400 text-sm">Failed to load the schedules</p>';
+            listContainer.innerHTML = failed;
             return;
         }
 
         const data = await response.json();
-        const jobs = data.jobs || [];
+        const jobs = _scheduleJobs = data.jobs || [];
+        document.getElementById('scheduler-new-btn')?.classList.toggle('hidden', jobs.length === 0);
 
         if (jobs.length === 0) {
             listContainer.innerHTML = '';
@@ -35,7 +39,8 @@ async function loadSchedulerJobs() {
         listContainer.innerHTML = jobs.map(job => renderScheduleCard(job)).join('');
 
     } catch (error) {
-        listContainer.innerHTML = `<p class="text-red-400 text-sm">Error: ${error.message}</p>`;
+        console.error('Failed to load the schedules:', error);
+        listContainer.innerHTML = failed;
     }
 }
 
@@ -72,7 +77,7 @@ function renderScheduleCard(job) {
     const isEnabled = job.enabled == 1;
     let typeLabel, typeBadgeColor;
     if (job.blueprint_type === 'agentic') {
-        typeLabel = 'Velociraptor Collector';
+        typeLabel = 'Velociraptor Collection';
         typeBadgeColor = 'bg-purple-900 text-purple-300';
     } else if (job.blueprint_type === 'timesketch') {
         typeLabel = 'Timesketch';
@@ -87,9 +92,6 @@ function renderScheduleCard(job) {
         typeLabel = 'Velociraptor Hunt';
         typeBadgeColor = 'bg-blue-900 text-blue-300';
     }
-    const statusDot = isEnabled ? 'bg-green-400' : 'bg-gray-500';
-    const statusText = isEnabled ? 'Active' : 'Paused';
-
     // Format interval — every N days/weeks/months/years
     const unit = job.interval_unit || 'days';
     const n = parseInt(job.interval_value) || 1;
@@ -104,7 +106,7 @@ function renderScheduleCard(job) {
     // Start-date anchor (first run / interval reference)
     if (job.start_at) {
         const d = String(job.start_at).slice(0, 10);
-        runTimeText += ` · from ${d}`;
+        runTimeText += `, from ${d}`;
     }
 
     // Helper to format date in UTC
@@ -131,39 +133,31 @@ function renderScheduleCard(job) {
     }
 
     const targetText = scheduleTargetText(job);
+    const history = [`Last: ${lastRunText}`, `Workflows: ${job.run_count || 0}`,
+                     job.updated_by ? `Last edited by ${escapeHtml(job.updated_by)}` : ''].filter(Boolean).join('\n');
+    const button = 'text-xs bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded';
 
     return `
     <div class="bg-gray-800 rounded-lg p-5 border border-gray-700">
         <div class="flex items-start justify-between">
             <div class="flex-1">
                 <div class="flex items-center gap-2 mb-1">
-                    <span class="inline-block w-2 h-2 ${statusDot} rounded-full"></span>
                     <h4 class="text-lg font-semibold text-white">${escapeHtml(job.name)}</h4>
                     <span class="text-xs ${typeBadgeColor} px-2 py-0.5 rounded">${typeLabel}</span>
-                    <span class="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded">${statusText}</span>
+                    ${isEnabled ? '' : '<span class="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded">Paused</span>'}
                 </div>
                 ${job.description ? `<p class="text-sm text-gray-400 mb-2">${escapeHtml(job.description)}</p>` : ''}
-                <div class="flex flex-wrap gap-4 text-xs text-gray-500">
-                    <span title="Interval">${intervalText}${runTimeText}</span>
-                    <span title="Next Run">Next: ${nextRunText}</span>
-                    <span title="Last Run">Last: ${lastRunText}</span>
-                    <span title="Run Count">Runs: ${job.run_count || 0}</span>
+                <div class="flex flex-wrap gap-4 text-xs text-gray-400">
+                    <span>${intervalText}${runTimeText}</span>
+                    <span title="${history}">Next: ${nextRunText}</span>
                     ${targetText ? `<span title="${job.blueprint_type === 'aws' ? 'AWS regions' : 'Machines'}">${escapeHtml(targetText)}</span>` : ''}
                     <span title="Intact puts the workflows in this case">Case: ${escapeHtml(scheduleCaseName(job.case_id))}</span>
-                    ${job.updated_by ? `<span title="Last saved by">edited by ${escapeHtml(job.updated_by)}</span>` : ''}
                 </div>
             </div>
             <div data-needs="write" class="flex gap-2 ml-4">
-                <button onclick="runScheduleNow('${job.id}')" title="Run Now" class="text-xs bg-green-700 hover:bg-green-600 px-3 py-1.5 rounded flex items-center gap-1">
-                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path>
-                    </svg>
-                    Run
-                </button>
-                <button onclick="toggleSchedule('${job.id}', ${isEnabled ? 'false' : 'true'})" class="text-xs ${isEnabled ? 'bg-yellow-700 hover:bg-yellow-600' : 'bg-blue-700 hover:bg-blue-600'} px-3 py-1.5 rounded">
-                    ${isEnabled ? 'Pause' : 'Resume'}
-                </button>
-                <button onclick="editSchedule('${job.id}')" class="text-xs bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded">Edit</button>
+                <button onclick="runScheduleNow('${job.id}')" class="${button}">Run</button>
+                <button onclick="toggleSchedule('${job.id}', ${isEnabled ? 'false' : 'true'})" class="${button}">${isEnabled ? 'Pause' : 'Resume'}</button>
+                <button onclick="editSchedule('${job.id}')" class="${button}">Edit</button>
                 <button onclick="deleteSchedule('${job.id}', ${Number(job.version) || 0})" class="text-xs bg-red-700 hover:bg-red-600 px-3 py-1.5 rounded">Delete</button>
             </div>
         </div>
@@ -224,8 +218,8 @@ async function onScheduleBlueprintTypeChange() {
     const blueprintSelectContainer = select.parentElement;
     const clientSection = document.getElementById('schedule-client-section');
 
-    // Hide every per-type options block; the active one is revealed below.
-    ['timesketch', 'memory', 'collector', 'hunt', 'aws'].forEach(k => {
+    // Hide every per-type options block; the active one is revealed below (Timesketch has none).
+    ['memory', 'collector', 'hunt', 'aws'].forEach(k => {
         const el = document.getElementById('schedule-' + k + '-options');
         if (el) el.classList.add('hidden');
     });
@@ -236,8 +230,7 @@ async function onScheduleBlueprintTypeChange() {
     if (clientSection) clientSection.classList.toggle('hidden', envWide);
 
     // Reveal this type's options block.
-    const optKey = { agentic: 'collector', velociraptor: 'hunt', timesketch: 'timesketch',
-                     memory: 'memory', aws: 'aws' }[type];
+    const optKey = { agentic: 'collector', velociraptor: 'hunt', memory: 'memory', aws: 'aws' }[type];
     const optEl = optKey && document.getElementById('schedule-' + optKey + '-options');
     if (optEl) optEl.classList.remove('hidden');
     document.getElementById('schedule-cpu-row')?.classList.toggle('hidden', type === 'aws');
@@ -256,7 +249,7 @@ async function onScheduleBlueprintTypeChange() {
     try {
         const response = await fetch(url);
         if (!response.ok) {
-            select.innerHTML = '<option value="">Failed to load the blueprints</option>';
+            select.innerHTML = '<option value="">Intact could not get the blueprints</option>';
             return;
         }
         const data = await response.json();
@@ -274,56 +267,32 @@ async function onScheduleBlueprintTypeChange() {
         resetScheduleCpu();
 
     } catch (error) {
-        select.innerHTML = '<option value="">Failed to load the blueprints</option>';
+        select.innerHTML = '<option value="">Intact could not get the blueprints</option>';
     }
 }
 
-// UTC clock interval reference
-let utcClockInterval = null;
-
-// Update the UTC clock display
-function updateScheduleUtcClock() {
-    const clockEl = document.getElementById('schedule-utc-clock');
-    if (clockEl) {
-        const now = new Date();
-        const utcTime = now.toISOString().substring(11, 19); // HH:MM:SS
-        const utcDate = now.toISOString().substring(0, 10);  // YYYY-MM-DD
-        clockEl.textContent = `${utcDate} ${utcTime}`;
-    }
-}
-
-// Start updating UTC clock
-function startUtcClock() {
-    updateScheduleUtcClock();
-    if (utcClockInterval) clearInterval(utcClockInterval);
-    utcClockInterval = setInterval(updateScheduleUtcClock, 1000);
-}
-
-// Stop UTC clock updates
-function stopUtcClock() {
-    if (utcClockInterval) {
-        clearInterval(utcClockInterval);
-        utcClockInterval = null;
-    }
+// Open the form: no error and no "changed" mark from the last time.
+function openScheduleModal(title) {
+    const modal = document.getElementById('schedule-modal');
+    delete modal.dataset.changed;
+    uiClearErrors(modal);
+    modal.classList.remove('hidden');
+    document.getElementById('schedule-modal-title').textContent = title;
 }
 
 // Show modal for new schedule
 function showNewScheduleModal() {
-    document.getElementById('schedule-modal').classList.remove('hidden');
-    document.getElementById('schedule-modal-title').textContent = 'New Schedule';
+    openScheduleModal('New schedule');
     document.getElementById('schedule-edit-id').value = '';
     document.getElementById('schedule-name').value = '';
     document.getElementById('schedule-description').value = '';
     document.getElementById('schedule-interval-value').value = 1;
     document.getElementById('schedule-interval-unit').value = 'days';
-    document.getElementById('schedule-blueprint-type').value = 'agentic';  // Velociraptor Collector (default)
+    document.getElementById('schedule-blueprint-type').value = 'agentic';  // Velociraptor Collection (default)
 
     // Default start date = today (UTC); default run time 02:00
     document.getElementById('schedule-start-date').value = new Date().toISOString().slice(0, 10);
     document.getElementById('schedule-run-time').value = '02:00';
-
-    // Start UTC clock
-    startUtcClock();
 
     // Reset selection (new job starts with nothing selected)
     schedulerClientManager.setSelected([]);
@@ -342,7 +311,7 @@ function showNewScheduleModal() {
 
 // The form is a page-level overlay (index.html), not part of the Scheduler panel,
 // so switching section left it open over the next one (QA 2026-11-08). Leaving
-// the Scheduler cancels it, like the ✕ does; nothing is saved.
+// the Scheduler cancels it; nothing is saved.
 window.addEventListener('automation-tab-entered', (ev) => {
     const modal = document.getElementById('schedule-modal');
     if (ev.detail !== 'scheduler' && modal && !modal.classList.contains('hidden')) closeScheduleModal();
@@ -351,25 +320,30 @@ window.addEventListener('automation-tab-entered', (ev) => {
 // Close modal
 function closeScheduleModal() {
     document.getElementById('schedule-modal').classList.add('hidden');
-    stopUtcClock();
 }
+
+// ✕, Cancel and Escape: with changes in the form they ask first (blueprints.js).
+async function cancelScheduleModal() {
+    if (await mayCloseForm('schedule-modal')) closeScheduleModal();
+}
+document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('schedule-modal');
+    if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) cancelScheduleModal();
+});
 
 // Edit existing schedule
 async function editSchedule(jobId) {
     try {
         const response = await fetch(`/api/scheduler/jobs/${jobId}`);
         if (!response.ok) {
-            alert('Failed to load the schedule');
+            uiNotice('Intact could not open the schedule. Reload the page.', 'error');
             return;
         }
 
         const job = await response.json();
         _scheduleEditVersion = Number(job.version) || 0;
 
-        document.getElementById('schedule-modal').classList.remove('hidden');
-        document.getElementById('schedule-modal-title').textContent = 'Edit Schedule';
-        // Start UTC clock
-        startUtcClock();
+        openScheduleModal('Edit schedule');
         document.getElementById('schedule-edit-id').value = job.id;
         document.getElementById('schedule-name').value = job.name || '';
         document.getElementById('schedule-description').value = job.description || '';
@@ -411,7 +385,7 @@ async function editSchedule(jobId) {
         setV('schedule-cpu', opts.cpu_limit);
 
     } catch (error) {
-        alert('Failed to load the schedule: ' + error.message);
+        uiNotice('Intact could not open the schedule: ' + error.message, 'error');
     }
 }
 
@@ -428,9 +402,25 @@ function scheduleConflictMessage(r, tail = 'Your changes are still in the form.'
     return `Changed by ${r.by || 'another user'}${at ? ` at ${at} UTC` : ''} — reload to see it. ${tail}`;
 }
 
+// The reason from the server as one sentence of a longer message.
+function scheduleReason(text) {
+    return text ? String(text).replace(/[.\s]*$/, '. ') : '';
+}
+
+function scheduleName(jobId) {
+    return (_scheduleJobs.find(j => String(j.id) === String(jobId)) || {}).name || jobId;
+}
+
 // Save schedule from modal
 async function saveScheduleFromModal() {
     if (_scheduleSaving) return;
+    _scheduleSaving = true;           // before the questions: they wait for the user
+    try { await _saveSchedule(); } finally { _scheduleSaving = false; }
+}
+
+async function _saveSchedule() {
+    const field = id => document.getElementById(id);
+    uiClearErrors(field('schedule-modal'));
     const editId = document.getElementById('schedule-edit-id').value;
     const name = document.getElementById('schedule-name').value.trim();
     let description = document.getElementById('schedule-description').value.trim();
@@ -439,7 +429,7 @@ async function saveScheduleFromModal() {
     const intervalRaw = String(document.getElementById('schedule-interval-value').value ?? '').trim();
     const intervalValue = intervalRaw === '' ? 1 : Number(intervalRaw);
     if (!Number.isInteger(intervalValue) || intervalValue < 1) {
-        alert('Run Every must be a whole number of 1 or more.');
+        uiFieldError(field('schedule-interval-value'), 'Enter a whole number of 1 or more.');
         return;
     }
     const intervalUnit = document.getElementById('schedule-interval-unit').value || 'days';
@@ -479,7 +469,7 @@ async function saveScheduleFromModal() {
         const raw = ((document.getElementById('schedule-cpu') || {}).value || '').trim();
         const cpu = raw === '' ? null : Number(raw);
         if (cpu !== null && (!Number.isInteger(cpu) || cpu < 1 || cpu > 100)) {
-            alert('CPU (%) must be a whole number between 1 and 100.');
+            uiFieldError(field('schedule-cpu'), 'Enter a whole number from 1 to 100.');
             return;
         }
         if (cpu !== null) options.cpu_limit = cpu;
@@ -487,24 +477,25 @@ async function saveScheduleFromModal() {
 
     // Validation
     if (!name) {
-        alert('Type a name for the schedule.');
+        uiFieldError(field('schedule-name'), 'Enter a name for the schedule.');
         return;
     }
     if (!blueprintId) {
-        alert('Select a blueprint.');
+        uiFieldError(field('schedule-blueprint-select'), 'Select a blueprint.');
         return;
     }
     // Client selection required only for client-targeted types.
     if (!envWide && clientIds.length === 0) {
-        alert(schedulerClientManager.totalClients === 0 ? SCHEDULE_NO_CLIENTS
-              : 'Select at least one machine (online or offline).');
+        uiFieldError(field('schedule-client-list'), schedulerClientManager.totalClients === 0 ? SCHEDULE_NO_CLIENTS
+                     : 'Select one or more machines (online or offline).');
         return;
     }
-    if (!envWide && !schedulerClientManager.confirmMany('Save this schedule to run')) return;
+    if (!envWide && !await schedulerClientManager.confirmMany('Save this schedule to run')) return;
     // A new schedule starting in the past is accepted (it runs at the next
     // occurrence), but say so: 2020-01-01 was taken without a word (B-070).
     if (!editId && startDate < new Date().toISOString().slice(0, 10)
-        && !window.confirm(`The start date ${startDate} is in the past. The first run is at the next ${runTime} UTC of its interval. Save the schedule?`)) return;
+        && !await uiAsk(`Save the schedule "${name}"?\n\nThe start date ${startDate} is in the past. The schedule runs for the first time at the next ${runTime} UTC of its interval.`,
+                        { ok: 'Save' })) return;
 
     // Build payload
     const payload = {
@@ -528,7 +519,6 @@ async function saveScheduleFromModal() {
         payload.report_types = [];
     }
 
-    _scheduleSaving = true;
     try {
         const url = editId ? `/api/scheduler/jobs/${editId}` : '/api/scheduler/jobs';
         const method = editId ? 'PUT' : 'POST';
@@ -547,16 +537,14 @@ async function saveScheduleFromModal() {
         } else if (response.status === 409 && result.error === 'conflict') {
             // The modal stays open with the analyst's input; the list behind it
             // shows the colleague's version.
-            alert(scheduleConflictMessage(result));
+            uiFormError(field('schedule-buttons'), scheduleConflictMessage(result));
             loadSchedulerJobs();
         } else {
-            alert('Error: ' + (result.error || 'Failed to save'));
+            uiFormError(field('schedule-buttons'), `Intact could not save the schedule. ${scheduleReason(result.error)}Try again.`);
         }
 
     } catch (error) {
-        alert('Error: ' + error.message);
-    } finally {
-        _scheduleSaving = false;
+        uiFormError(field('schedule-buttons'), `Intact could not save the schedule. ${scheduleReason(error.message)}Try again.`);
     }
 }
 
@@ -573,17 +561,19 @@ async function toggleSchedule(jobId, enabled) {
             await loadSchedulerJobs();
         } else {
             const data = await response.json();
-            alert('Error: ' + (data.error || 'Failed to change the schedule'));
+            uiNotice(`Intact could not change the schedule. ${scheduleReason(data.error)}Try again.`, 'error');
         }
 
     } catch (error) {
-        alert('Error: ' + error.message);
+        uiNotice(`Intact could not change the schedule. ${scheduleReason(error.message)}Try again.`, 'error');
     }
 }
 
 // Run schedule immediately
 async function runScheduleNow(jobId) {
-    if (!confirm('Run this schedule now?')) return;
+    const job = _scheduleJobs.find(j => String(j.id) === String(jobId));
+    const target = job && scheduleTargetText(job);
+    if (!await uiAsk(`Run the schedule "${scheduleName(jobId)}" now?` + (target ? `\n\nScope: ${target}.` : ''), { ok: 'Run' })) return;
 
     try {
         const response = await fetch(`/api/scheduler/jobs/${jobId}/run`, {
@@ -593,20 +583,20 @@ async function runScheduleNow(jobId) {
         const data = await response.json();
 
         if (response.ok) {
-            alert('The workflow started.');
+            uiNotice('The workflow started.');
             await loadSchedulerJobs();
         } else {
-            alert('Error: ' + (data.error || 'The workflow did not start'));
+            uiNotice(`The workflow did not start. ${scheduleReason(data.error)}Try again.`, 'error');
         }
 
     } catch (error) {
-        alert('Error: ' + error.message);
+        uiNotice(`The workflow did not start. ${scheduleReason(error.message)}Try again.`, 'error');
     }
 }
 
 // Delete schedule
 async function deleteSchedule(jobId, version) {
-    if (!confirm('Delete this schedule?')) return;
+    if (!await uiAsk(`Delete the schedule "${scheduleName(jobId)}"?\n\nYou cannot get it back.`, { ok: 'Delete', danger: true })) return;
 
     try {
         const response = await fetch(`/api/scheduler/jobs/${jobId}`, {
@@ -619,13 +609,13 @@ async function deleteSchedule(jobId, version) {
             await loadSchedulerJobs();
         } else {
             const data = await response.json();
-            alert(response.status === 409 && data.error === 'conflict'
+            uiNotice(response.status === 409 && data.error === 'conflict'
                 ? scheduleConflictMessage(data, 'Nothing was deleted.')
-                : 'Error: ' + (data.error || 'Failed to delete'));
+                : `Intact could not delete the schedule. ${scheduleReason(data.error)}Try again.`, 'error');
             if (response.status === 409) loadSchedulerJobs();
         }
 
     } catch (error) {
-        alert('Error: ' + error.message);
+        uiNotice(`Intact could not delete the schedule. ${scheduleReason(error.message)}Try again.`, 'error');
     }
 }
