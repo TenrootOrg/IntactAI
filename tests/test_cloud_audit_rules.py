@@ -357,7 +357,8 @@ class OverTime(Case):
         self.assertEqual(self.found(*[{**get(i), "id_s": "https://v.vault.azure.net/secrets/s1/ver"} for i in range(40)]), {}, "one secret, polled")
         keys = lambda n: [azure("Microsoft.Storage/storageAccounts/listKeys/action", f"/s/acc{i}", T % (i, 0)) for i in range(n)]  # noqa: E731
         self.assertFires("Keys Of Many Storage Accounts Read Within An Hour", "high", *keys(10))
-        self.assertEqual(self.found(*keys(9)), {})
+        self.assertEqual(self.found(*keys(9)), {"Azure Keys of Several Storage Accounts Read": "medium"})
+        self.assertEqual(self.found(*keys(2)), {})
         gone = lambda n: [azure("Microsoft.Storage/storageAccounts/delete", f"/s/acc{i}", T % (i // 3, i % 3)) for i in range(n)]  # noqa: E731
         self.assertFires("Many Azure Resources Deleted Within 15 Minutes", "medium", *gone(20))
         self.assertEqual(self.found(*gone(19)), {"Many Azure Storage Accounts Deleted Within 15 Minutes": "high"})

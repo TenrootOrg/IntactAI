@@ -13,8 +13,11 @@ Two things have to hold or this feature is worse than useless:
 
 import ast
 import os
+import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROUTES = os.path.join(ROOT, "modules/backend/routes/memory_routes.py")
@@ -160,7 +163,13 @@ class TestAnUploadLeavesNothingBehind(unittest.TestCase):
             src = fh.read()
         fn = next(n for n in ast.parse(src).body
                   if isinstance(n, ast.FunctionDef) and n.name == "_remove_host_dump")
-        ns = {"Path": pathlib.Path, "Callable": typing.Callable}
+        # The function imports raw_store from its own package: a package with only that.
+        store = types.SimpleNamespace(DUMPS_DIR=self.tmp.name, forget=lambda path: None)
+        p = mock.patch.dict(sys.modules, {"_mem_pkg": types.SimpleNamespace(raw_store=store)})
+        p.start()
+        self.addCleanup(p.stop)
+        ns = {"Path": pathlib.Path, "Callable": typing.Callable, "os": os,
+              "__name__": "_mem_pkg.cleanup", "__package__": "_mem_pkg"}
         exec(compile(ast.get_source_segment(src, fn), path, "exec"), ns)
         self.remove = ns["_remove_host_dump"]
         self.log = lambda m, level="info": None
