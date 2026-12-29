@@ -1,7 +1,7 @@
 //! Correlation rules: how many rows match a base rule within a time window (`correlate`).
 use super::compile::Correlation;
 use super::engine::Rules;
-use super::event::Event;
+use super::event::{name, Event, Name};
 use super::profiles::Profiles;
 use crate::value::lower;
 use rustc_hash::FxHashMap;
@@ -12,6 +12,26 @@ pub struct Seen {
     pub rule: u32,
     pub group: Vec<Box<str>>,
     pub value: Option<Box<str>>,
+}
+
+/// A field, or a part of one that only a count needs: the ending of a written file (ransomware gives each file the
+/// same new one), the host and the path of a web address (malware asks many hosts for the same path).
+fn text_of(ev: &Event, f: &'static Name) -> String {
+    let get = |n: &str| ev.get(name(n)).map_or(String::new(), |v| v.to_text().to_string());
+    let url = || {
+        let u = get("c-uri");
+        match u.split_once("://") {
+            Some((_, r)) => r.split_once('/').map_or((r.to_string(), "/".to_string()), |(h, p)| (h.to_string(), format!("/{p}"))),
+            None => (String::new(), u),
+        }
+    };
+    let or = |a: String, b: &dyn Fn() -> String| if a.is_empty() || a == "-" { b() } else { a };
+    match &*f.raw {
+        "intact.new_end" => lower(get("TargetFilename").rsplit('.').next().unwrap_or("")),
+        "intact.url_host" => lower(&or(url().0, &|| get("cs-host"))),
+        "intact.url_path" => lower(or(or(get("cs-uri-stem"), &|| get("cs-uri-path")), &|| url().1).split('?').next().unwrap_or("")),
+        _ => ev.get(f).map_or(String::new(), |v| v.to_text().to_string()),
+    }
 }
 
 /// The correlations a row counts for. Taken when its Sigma rules run: the row's index is made once.
@@ -28,15 +48,11 @@ pub fn seen(rules: &Rules, ev: &Event, p: Profiles) -> Vec<Seen> {
             None if c.chain.is_some() => Some(base.to_string().into()),
             None => None,
             Some(f) => {
-                let v = ev.get(f).filter(|v| !v.blank() && v.as_str() != Some("-"))?;
-                Some(lower(&v.to_text()).into())
+                let v = if ev.get(f).is_some_and(|v| v.blank()) { String::new() } else { text_of(ev, f) };
+                (!v.trim().is_empty() && v != "-").then(|| Some(lower(&v).into()))?
             }
         };
-        let mut group: Vec<Box<str>> = c.group_by[base].iter().map(|f| match &*f.raw {
-            // The ending of the written file: ransomware gives each file the same new one.
-            "intact.new_end" => ev.get(super::event::name("TargetFilename")).map_or("".into(), |v| lower(v.to_text().rsplit('.').next().unwrap_or("")).into()),
-            _ => ev.get(f).map_or("".into(), |v| v.to_text().into()),
-        }).collect();
+        let mut group: Vec<Box<str>> = c.group_by[base].iter().map(|f| text_of(ev, f).into()).collect();
         if c.chain.is_some() {
             // Rows that name nothing have nothing in common.
             if group.iter().any(|g| g.is_empty() || &**g == "-") {

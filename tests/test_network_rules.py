@@ -512,5 +512,16 @@ class DeviceLineInElastic(unittest.TestCase):
         self.assertIsNone(read("The job wrote logid=0100032001 user=admin action=login to the file of today").get("logid"))
 
 
+class ProxyLogWithQuotes(unittest.TestCase):
+    def test_the_name_of_the_browser_is_one_column(self):
+        text = "\n".join(['#Software: SGOS 7.3', '#Fields: date time c-ip cs-method cs-host cs-uri-path cs(User-Agent) cs-categories sc-filter-result',
+            '2026-12-20 10:00:00 10.0.0.5 GET a.example.com /x "Mozilla/5.0 (Windows NT 10.0; Win64)" "Business/Economy" OBSERVED',
+            '2026-12-20 10:00:01 10.0.0.5 GET a.example.com /y - "none" DENIED', '2026-12-20 10:00:02 10.0.0.5 GET a.example.com /z" curl/8.1 Unknown OBSERVED'])
+        rows = [r["raw"] for r in X._read_piece("c", "r", text, lambda *a, **k: None, use_model=False)[0]]
+        self.assertEqual(["Mozilla/5.0 (Windows NT 10.0; Win64)", "-", "curl/8.1"], [r.get("cs(User-Agent)") for r in rows])
+        self.assertEqual(["Business/Economy", "OBSERVED"], [rows[0].get("cs-categories"), rows[0].get("sc-filter-result")])
+        self.assertEqual("DENIED", rows[1].get("sc-filter-result"))
+
+
 if __name__ == "__main__":
     unittest.main()

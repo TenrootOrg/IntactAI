@@ -7870,3 +7870,198 @@ correlation:
 falsepositives:
 - A program of the company that encrypts files before it sends them
 level: high
+---
+title: Program in a Folder of a User Asked for Many Names of One Cheap Ending (counted event)
+name: intact_program_in_a_folder_of_a_user_asked_for_many_names_of_one_cheap_ending
+id: 8c5a9f73-d3d6-54dc-8706-0186783db4eb
+status: experimental
+description: 'Counted by: Program in a Folder of a User Asked for Many Names of One Cheap Ending'
+references:
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+- https://attack.mitre.org/techniques/T1568/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1568.002
+- attack.t1071.004
+logsource:
+  category: dns_query
+  product: windows
+detection:
+  s:
+    Image|re: (?i)\\(?:Users|ProgramData|PerfLogs|Windows\\Temp)\\
+    QueryName|re: (?i)^[a-z0-9]{7,30}\.(?:xyz|top|biz|info|online|site|club|icu|cyou|pw|su|cc|buzz|monster|lol|shop|life|click|space|store|fun)$
+  web:
+    Image|re: (?i)\\(?:chrome|msedge|firefox|brave|opera|vivaldi|browser|iexplore|msedgewebview2)\.exe$
+  condition: s and not web
+level: informational
+---
+title: Program in a Folder of a User Asked for Many Names of One Cheap Ending
+id: 23ef204c-e1ce-58fd-bfb7-ddd0676e95b4
+status: experimental
+description: A program in a folder of a user asked for 25 or more different names within 30 minutes, all with an ending such as .xyz or .top. Malware goes through a list of calculated names until its server
+  answers. Isolate the computer and save the program.
+references:
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+- https://attack.mitre.org/techniques/T1568/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1568.002
+- attack.t1071.004
+correlation:
+  type: value_count
+  rules:
+  - intact_program_in_a_folder_of_a_user_asked_for_many_names_of_one_cheap_ending
+  group-by:
+  - Computer
+  - Image
+  timespan: 30m
+  condition:
+    gte: 25
+    field: QueryName
+falsepositives:
+- None is known
+level: high
+---
+title: New Service Starts a Program Directly in the Windows Folder
+id: 32ddb2b5-1db6-587f-950a-8899b42378e0
+status: experimental
+description: A new service starts a program that is directly in the Windows folder. Tools that run commands on other computers put their helper there, and the name can be changed. Look at the sign-in from
+  another computer at the same time.
+references:
+- https://arcticwolf.com/?p=133342
+- https://attack.mitre.org/techniques/T1569/002/
+- https://attack.mitre.org/techniques/T1021/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.execution
+- attack.t1569.002
+- attack.t1021.002
+logsource:
+  product: windows
+  service: system
+detection:
+  s:
+    Provider_Name: Service Control Manager
+    EventID: 7045
+    ImagePath|re: (?i)^\"?%SystemRoot%\\[^\\]+\.exe\"?$
+  own:
+    ImagePath|re: (?i)\\(?:sysmon(?:64)?|psexesvc|servicing|ccmsetup)\.exe
+  condition: s and not own
+falsepositives:
+- A driver package of an old device
+level: medium
+---
+title: Remote Tool MeshAgent Under Another Name
+id: 59b42285-e39c-56d0-b7c8-4162ea63ba39
+status: experimental
+description: A new service or program is the remote tool MeshAgent, but it has a different name. A person who has this tool on a computer controls it completely. A service company can also use an own name.
+  Make sure that you know the server and the company behind it.
+references:
+- https://arcticwolf.com/?p=133342
+- https://attack.mitre.org/techniques/T1219/
+- https://attack.mitre.org/techniques/T1036/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.defense-evasion
+- attack.t1219
+- attack.t1036.004
+logsource:
+  product: windows
+  service: system
+detection:
+  s:
+    Provider_Name: Service Control Manager
+    EventID: 7045
+    ImagePath|contains: --meshServiceName
+  own:
+    ServiceName|contains: mesh
+  condition: s and not own
+falsepositives:
+- The own name of a service company
+level: medium
+---
+title: Passwords of a Browser Written to a List by Another Program
+id: 5d5dabcf-b7ba-5cdc-a1c6-a556e64d2c9d
+status: experimental
+description: A program that is not the browser wrote a list with the passwords of a browser. Attackers do this with a free tool, and then they take the list away. Change all passwords that were saved in
+  this browser.
+references:
+- https://arcticwolf.com/?p=133342
+- https://attack.mitre.org/techniques/T1555/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.003
+logsource:
+  product: windows
+  category: file_event
+detection:
+  s:
+    TargetFilename|re: (?i)\\(?:google )?(?:chrome|(?:microsoft )?edge|brave|opera|firefox|browser)[ _-]?(?:passwords?|logins?|credentials)[^\\]*\.(?:csv|txt|html?|xml|json)$
+  own:
+    Image|re: (?i)\\(?:chrome|msedge|brave|firefox|opera|explorer|excel|winword|onedrive|googledrivefs|dropbox)\.exe$
+  condition: s and not own
+falsepositives:
+- A password safe that takes the list over
+level: high
+---
+title: Copy of the Domain Database Packed
+id: a30fa750-9d9a-56c7-9562-5dbc8de540bc
+status: experimental
+description: An archive has the name of the folder in which Windows puts a copy of the domain database. This copy holds the password hashes of all accounts. Find the archive and the person. If it left the
+  company, all passwords of the domain must be changed.
+references:
+- https://arcticwolf.com/?p=133342
+- https://attack.mitre.org/techniques/T1003/003/
+- https://attack.mitre.org/techniques/T1560/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1003.003
+- attack.t1560.001
+logsource:
+  product: windows
+  category: file_event
+detection:
+  s:
+    TargetFilename|re: '(?i)\\(?:active directory|ntds(?:[._-]?dit)?|ntdsutil|ifm)(?: \(\d+\))?\.(?:zip|7z|rar|cab|tar|gz)$'
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Security Product Removed Without a Question
+id: 3184d410-0340-5cdb-a2be-8b48baae151e
+status: experimental
+description: The program that removes a security product was started with an option that asks nobody. Attackers remove the protection before they encrypt files. A change to another product looks the same.
+  Ask the administrator, and look at who started it.
+references:
+- https://arcticwolf.com/?p=133342
+- https://attack.mitre.org/techniques/T1562/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|re: (?i)\\[^\\]*(?:endpoint|anti-?virus|anti-?malware|security|defen[cs]e|protection|edr|xdr|sensor)[^\\]*\\(?:[^\\]*\\)*[^\\]*unins[^\\]*\.exe$
+    CommandLine|re: (?i)\s[/-]{1,2}(?:quiet|silent|verysilent|s|q|qn|force|noui|unattended|y)\b
+  condition: s
+falsepositives:
+- The change to another security product
+level: medium

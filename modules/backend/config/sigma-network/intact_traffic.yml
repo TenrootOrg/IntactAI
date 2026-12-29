@@ -803,3 +803,60 @@ detection:
 falsepositives:
 - A device or a small program that gets its update from an address of numbers
 level: medium
+---
+title: One Computer Asked Many Sites for the Same Path (counted event)
+name: intact_one_computer_asked_many_sites_for_the_same_path
+id: 17034252-b888-531d-8f4a-e2bbdec7e571
+status: experimental
+description: 'Counted by: One Computer Asked Many Sites for the Same Path'
+references:
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+- https://attack.mitre.org/techniques/T1568/002/
+- https://attack.mitre.org/techniques/T1071/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1568.002
+- attack.t1071.001
+logsource:
+  category: proxy
+detection:
+  s:
+    c-uri|re: (?i)^(?:https?://[^/]+)?/[^?]{6,}
+  web:
+    c-useragent|re: (?i)mozilla/|^\"?-?\"?$
+  usual:
+    c-uri|re: (?i)\.(?:js|css|png|jpe?g|gif|ico|svg|woff2?|crl|crt|cer|cab|xml|rss|txt|html?|json|php)(?:\?|$)|/\.well-known/|/(?:autodiscover|ocsp|feed|rss|favicon|robots|generate_204|wpad|health|status|metrics)\b
+  condition: s and not web and not usual
+level: informational
+---
+title: One Computer Asked Many Sites for the Same Path
+id: d87b1956-762e-5b10-9efa-3db77556f16b
+status: experimental
+description: A program on one computer asked 20 or more different sites for exactly the same path within 30 minutes, and it was not a browser. Malware goes through a list of possible servers in this way.
+  A program that reads news feeds or checks web sites does the same. Find the program behind the requests.
+references:
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+- https://attack.mitre.org/techniques/T1568/002/
+- https://attack.mitre.org/techniques/T1071/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1568.002
+- attack.t1071.001
+correlation:
+  type: value_count
+  rules:
+  - intact_one_computer_asked_many_sites_for_the_same_path
+  group-by:
+  - c-ip
+  - intact.url_path
+  timespan: 30m
+  condition:
+    gte: 20
+    field: intact.url_host
+falsepositives:
+- A program that checks many web sites of the company
+level: medium

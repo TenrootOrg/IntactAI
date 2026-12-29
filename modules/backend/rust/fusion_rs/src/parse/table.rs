@@ -581,6 +581,18 @@ pub fn delimited(lines: &[&str]) -> Option<Read> {
 
 lazy_re!(FIELDS_WORD, r"#\s*fields:?\s*", I);
 
+/// Words between spaces; what stands in quotes is one word, without them
+fn quoted_words(line: &str) -> Vec<&str> {
+    let (mut out, mut rest) = (vec![], strip(line));
+    while !rest.is_empty() {
+        let quoted = rest.strip_prefix('"').and_then(|r| r.match_indices('"').map(|(i, _)| i).find(|i| r[i + 1..].is_empty() || r[i + 1..].starts_with(' ')).map(|i| (&r[..i], &r[i + 1..])));
+        let (word, more) = quoted.unwrap_or_else(|| rest.split_once(' ').unwrap_or((rest, "")));
+        out.push(word);
+        rest = more.trim_start_matches(' ');
+    }
+    out
+}
+
 /// A file with a `#fields` header (Zeek, W3C); each such line names the columns from there on.
 fn by_fields_line(lines: &[&str], tabs: bool) -> Option<Read> {
     let lines = &lines[..lines.len().min(MAX_ROWS)];
@@ -598,7 +610,11 @@ fn by_fields_line(lines: &[&str], tabs: bool) -> Option<Read> {
         let part: Vec<&str> = lines[h + 1..*heads.get(n + 1).unwrap_or(&lines.len())].iter().copied().filter(|l| !l.starts_with('#')).collect();
         let (r, l) = super::by_line(&part, |ln, c: &mut Cells| {
             let quoted = if commas { Csv::excel(b',').record(&[ln], false, &mut Fields::default())? } else { vec![] };
-            let vals: Vec<&str> = if commas { quoted.iter().map(|v| &**v).collect() } else if tabs { ln.split('\t').collect() } else { words(ln).collect() };
+            let vals: Vec<&str> = if commas { quoted.iter().map(|v| &**v).collect() } else if tabs { ln.split('\t').collect() } else {
+                // A proxy puts the browser's name, which has spaces, in quotes.
+                let plain: Vec<&str> = words(ln).collect();
+                if plain.len() > names.len() && ln.contains('"') { Some(quoted_words(ln)).filter(|v| v.len() == names.len()).unwrap_or(plain) } else { plain }
+            };
             if vals.len() < 3 {
                 return Ok(None);
             }
