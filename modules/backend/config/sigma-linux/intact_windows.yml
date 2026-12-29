@@ -4275,3 +4275,619 @@ detection:
 falsepositives:
 - The IT team uses this tool; a program for 3D models
 level: medium
+---
+title: Tunnel Program Under Another Name
+id: 3c2b78f0-3c4a-5571-8006-6b530abc7956
+status: experimental
+description: The command has the form of a tunnel program (client, then the address of a server and a return port or a WebSocket address). An attacker reaches the internal network through it. Isolate the
+  computer and look for sign-ins that came from it.
+references:
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+- https://www.huntress.com/blog/rogue-screenconnect-installations
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1572
+- attack.t1090
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  chisel:
+    CommandLine|re: (?i)(?:^|\s|\")client\s.*\sR:(?:[\w.*]+:)*(?:\d{2,5}:)*(?:socks|[\w.-]+:\d{2,5}|\d{2,5})(?:\s|\"|$)
+  ws:
+    CommandLine|re: (?i)\sclient\b.*(?:\s-[LR]\s|--(?:local|remote)-to-(?:remote|local)\s).*\swss?://
+  wsr:
+    CommandLine|re: (?i)\sclient\s.*\swss?://\S+.*\s(?:-[LR]|--(?:local|remote)-to-(?:remote|local))\s
+  condition: chisel or ws or wsr
+falsepositives:
+- An administrator who uses such a tunnel
+level: high
+---
+title: PowerShell Command Opens a Direct Connection
+id: 17c904a9-ee98-584c-8cb6-85495d3e3ba9
+status: experimental
+description: A PowerShell command opens a direct connection to another computer, and it hides its window or tries again without an end. This is how a remote shell looks. Isolate the computer. Look at the
+  address in the command.
+references:
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.execution
+- attack.t1059.001
+- attack.t1095
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  img:
+    Image|endswith:
+    - \powershell.exe
+    - \pwsh.exe
+  tcp:
+    CommandLine|contains: Net.Sockets.TCPClient
+  how:
+    CommandLine|re: (?i)\s-w(?:in(?:dowstyle)?)?\s+(?:h|1)|while\s*\(\s*(?:\$true|1)\s*\)|\.GetStream\(|-e(?:p|xec\w*)?\s+bypass|\bIEX\b
+  test:
+    CommandLine|re: (?i)\.(?:Connected|ConnectAsync|BeginConnect)\b
+  condition: img and tcp and how and not test
+falsepositives:
+- A script of an administrator that measures a port
+level: high
+---
+title: Copies of the Password Database Packed or Sent
+id: cb4e6e91-06d1-5f9f-8b13-65561907a00b
+status: experimental
+description: A command packs or sends files with the extension .hive, or files with the name of the password database (SAM, SECURITY, NTDS). An attacker reads the passwords of all accounts from these files.
+  Replace the passwords of the local administrators, and look for sign-ins with them.
+references:
+- https://www.huntress.com/blog/terminalfix-lure-hands-on-keyboard-intrusion
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.exfiltration
+- attack.t1003.002
+- attack.t1560
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  file:
+    CommandLine|re: (?i)(?:\*|\\(?:sam|system|security|ntds))\.(?:hive|hiv|dit|save)\b
+  how:
+    CommandLine|re: (?i)Compress-Archive|ZipFile|\b(?:7za?|rar|winrar|tar|makecab)(?:\.exe)?\b|\bcurl(?:\.exe)?\b.*\s(?:-T|-F|--upload-file|--data-binary)\b|\brclone\b|\bcopy\b.*\\\\[\w.]+\\
+  condition: file and how
+falsepositives:
+- A backup of the registry by an administrator
+level: high
+---
+title: Copies of the Password Database Packed or Sent (Script)
+id: fba9e699-84ec-5e2b-8af8-bf6ee0ed12a7
+status: experimental
+description: A PowerShell command packs or sends files with the extension .hive, or files with the name of the password database. An attacker reads the passwords of all accounts from these files. Replace
+  the passwords of the local administrators, and look for sign-ins with them.
+references:
+- https://www.huntress.com/blog/terminalfix-lure-hands-on-keyboard-intrusion
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.exfiltration
+- attack.t1003.002
+- attack.t1560
+logsource:
+  category: ps_script
+  product: windows
+detection:
+  file:
+    ScriptBlockText|re: (?i)(?:\*|\\(?:sam|system|security|ntds))\.(?:hive|hiv|dit|save)\b
+  how:
+    ScriptBlockText|re: (?i)Compress-Archive|ZipFile|\bcurl(?:\.exe)?\b.*\s(?:-T|-F)\b|-InFile\b
+  condition: file and how
+falsepositives:
+- A backup of the registry by an administrator
+level: high
+---
+title: Defender Switched Off by a Policy Command
+id: f3bc839f-2bbd-5e8f-88ef-d014ccdf07c7
+status: experimental
+description: A command writes the policy that switches off Microsoft Defender or a part of it. Attackers do this before they start their programs. If no administrator did this, isolate the computer.
+references:
+- https://www.huntress.com/blog/terminalfix-lure-hands-on-keyboard-intrusion
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  img:
+    Image|endswith:
+    - \reg.exe
+    - \powershell.exe
+    - \pwsh.exe
+    - \cmd.exe
+  key:
+    CommandLine|re: (?i)\\Policies\\Microsoft\\Windows Defender\b
+  what:
+    CommandLine|re: (?i)Disable(?:AntiSpyware|AntiVirus|RealtimeMonitoring|BehaviorMonitoring|IOAVProtection|OnAccessProtection|ScanOnRealtimeEnable|ScriptScanning)\b
+  'on':
+    CommandLine|re: (?i)(?:/d|-Value|-v)\s+[\"']?(?:0x)?0*1\b
+  condition: img and key and what and on
+falsepositives:
+- A change to a different antivirus product
+level: high
+---
+title: Program in the Folder of Windows Update
+id: 939716c5-544f-5694-90af-8488fef4e04d
+status: experimental
+description: A program ran from the folder ProgramData\USOShared. Windows keeps only logs of updates there. Attackers put their tools there because the name looks normal. Look at the file.
+references:
+- https://huntress.com/blog/clickfix-matanbuchus-astarionrat-analysis
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1036.005
+- attack.t1074.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|re: (?i)\\ProgramData\\(?:USOShared|USOPrivate|SoftwareDistribution)\\.*\.exe$
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Library Injected Into a Browser
+id: ea26684f-f54a-5016-8d3b-c862c493e248
+status: experimental
+description: A program that is not the browser started a thread in it that loads a library. Programs that steal passwords do this to get the key of the browser. Replace the passwords that the browser saved
+  and end its open sessions.
+references:
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1055.001
+- attack.t1555.003
+logsource:
+  category: create_remote_thread
+  product: windows
+detection:
+  selection:
+    TargetImage|re: (?i)\\(?:chrome|msedge|brave|firefox|opera)\.exe$
+    StartFunction|startswith: LoadLibrary
+  own:
+    SourceImage|re: '(?i)^[A-Z]:\\(?:Program Files(?: \(x86\))?|Windows)\\|\\(?:chrome|msedge|brave|firefox|opera)\.exe$'
+  condition: selection and not own
+falsepositives:
+- A security product in an unusual folder
+level: high
+---
+title: Program Removed From the List of Installed Programs
+id: 8085726e-d26f-5e70-87ee-194bdb060a67
+status: experimental
+description: A command deleted the entry of a program from the list of installed programs. The program stays on the computer, but no person sees it in the list. Attackers hide remote control tools in this
+  way. Look for services that nobody knows.
+references:
+- https://www.huntress.com/blog/rogue-screenconnect-installations
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1112
+- attack.t1564
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  img:
+    Image|endswith:
+    - \reg.exe
+    - \powershell.exe
+    - \pwsh.exe
+  key:
+    CommandLine|re: (?i)\\CurrentVersion\\Uninstall\\
+  what:
+    CommandLine|re: (?i)\bdelete\s|Remove-Item\b|\b(?:ri|rm|del)\s
+  condition: img and key and what
+falsepositives:
+- A script that repairs a broken installation
+level: medium
+---
+title: Account Added to the Administrators (Other Languages)
+id: 3ffab8f9-a757-50e8-b728-ee88f4e6807f
+status: experimental
+description: A command added an account to the group of local administrators. The name of the group is in a language other than English. If no administrator did this, an attacker made this account to come
+  back. Find out what else the account did.
+references:
+- https://huntress.com/blog/clickfix-matanbuchus-astarionrat-analysis
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+- attack.t1136.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  img:
+    Image|endswith:
+    - \net.exe
+    - \net1.exe
+  what:
+    CommandLine|re: (?i)\blocalgroup\s+\"?(?:Administradores|Administratoren|Administrateurs|Amministratori|Administratorzy|Administratörer|Administratorer|Järjestelmänvalvojat|Rendszergazdák|Администраторы|Yöneticiler|Administrators\s*\(built-in\))\"?\s.*/add
+  condition: img and what
+falsepositives:
+- An administrator who makes a new administrator
+level: medium
+---
+title: One Program Asked for Many Names That Do Not Exist (counted event)
+name: intact_one_program_asked_for_many_names_that_do_not_exist
+id: 258e5f31-c7e2-580e-b560-dfc1d58834b0
+status: experimental
+description: 'Counted by: One Program Asked for Many Names That Do Not Exist'
+references:
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1568.002
+logsource:
+  category: dns_query
+  product: windows
+detection:
+  selection:
+    QueryStatus:
+    - '9003'
+    - 9003
+  local:
+    QueryName|re: (?i)\.(?:arpa|local|lan|corp|internal|home|localdomain|intranet|test|invalid)\.?$|^[^.]+\.?$|dnsbl|spamhaus|surbl
+  own:
+    Image|re: (?i)\\(?:chrome|msedge|firefox|brave|opera|svchost|MsMpEng|outlook)\.exe$|^<unknown process>$|^System$
+  condition: selection and not local and not own
+level: informational
+---
+title: One Program Asked for Many Names That Do Not Exist
+id: fc69988d-129b-5888-ae2c-9da1ecf81698
+status: experimental
+description: One program asked for 40 or more different names that do not exist, within 15 minutes. Malware does this when it calculates the name of its server and tries one after the other. Look at the
+  program and at the names that did exist.
+references:
+- https://www.huntress.com/blog/potemkin-loader-rmmproject-clickfix-attack
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1568.002
+correlation:
+  type: value_count
+  rules:
+  - intact_one_program_asked_for_many_names_that_do_not_exist
+  group-by:
+  - Computer
+  - Image
+  timespan: 15m
+  condition:
+    gte: 40
+    field: QueryName
+falsepositives:
+- A program that examines the addresses in a list
+level: medium
+---
+title: Java Library Loaded From a Folder of the User
+id: 409f6767-449e-5eb6-8383-2db696d7ba16
+status: experimental
+description: A program loaded the library jli.dll from a folder that a user can write to, and the library has no valid signature. Attackers put a false library next to the real Java program. Isolate the
+  computer and look at the folder.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/image_load/image_load_side_load_jli.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1574.001
+logsource:
+  category: image_load
+  product: windows
+detection:
+  selection:
+    ImageLoaded|re: (?i)\\(?:AppData|Temp|ProgramData|Users\\Public|PerfLogs)\\(?:.*\\)?jli\.dll$
+  ok:
+    Signed: 'true'
+  condition: selection and not ok
+falsepositives:
+- A development build of Java
+level: high
+---
+title: PowerShell Options in an Unusual Short Form
+id: 69cae92a-942f-5d3d-bc1a-a975a1a06132
+status: experimental
+description: PowerShell started with options in a short form that people do not type, for example -windo h or -encod. Malware does this so that simple rules do not see it. Read the full command.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_powershell_susp_parameter_variation.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.001
+- attack.t1027
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  img:
+    Image|endswith:
+    - \powershell.exe
+    - \pwsh.exe
+  what:
+    CommandLine|re: (?i)\s[-/](?:wi|win|wind|windo|window|windows|windowst|windowsty|windowstyl)\s+(?:h|hi|hid|hidd|hidde)(?:\s|$)|\s[-/](?:windowstyle)\s+(?:h|hi|hid|hidd|hidde)(?:\s|$)|\s[-/](?:NoPr|NoPro|NoProf|NoProfi|NoProfil)\s|\s[-/]nonin(?:t|te|ter|tera|terac|teract|teracti|teractiv)?\s|\s[-/](?:ec|en|enco|encod|encode|encoded|encodedC|encodedCo|encodedCom|encodedComm|encodedComma|encodedComman)\s|\s[-/]executionp(?:o|ol|oli|olic)?\s
+  condition: img and what
+falsepositives:
+- None is known
+level: high
+---
+title: Copy of the Password Database Read From a Share
+id: ec06f8ae-710a-54cf-8f21-d3f9f69a5a75
+status: experimental
+description: A computer read a temporary file with a random name from the administrator share. Tools that take the password database over the network put their copy there, read it and delete it. Examine
+  the computer with this address. Replace all passwords if this is a domain controller.
+references:
+- https://jessefmoore.github.io/reports/JackofAllHacks/casebook.html
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/builtin/security/win_security_impacket_secretdump.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.003
+- attack.t1003.002
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 5145
+    ShareName|endswith: \ADMIN$
+    RelativeTargetName|re: (?i)^\\?(?:Temp|System32)\\[A-Za-z]{8}\.tmp$
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Desktop Program Opened the Password Memory of Windows
+id: e9ac519c-36f6-5bb6-af0b-a53b2e849070
+status: experimental
+description: The program of the desktop (explorer.exe) opened the process LSASS from code that belongs to no file. An attacker put this code into it and reads passwords from the memory. Isolate the computer.
+  Replace the passwords of all accounts that signed in there.
+references:
+- https://jessefmoore.github.io/reports/JackofAllHacks/casebook.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.001
+- attack.t1055
+logsource:
+  category: process_access
+  product: windows
+detection:
+  selection:
+    TargetImage|endswith: \lsass.exe
+    SourceImage|re: (?i)\\(?:explorer|notepad|calc|mspaint|dllhost|RuntimeBroker|sihost|spoolsv)\.exe$
+    GrantedAccess|re: (?i)^0x(?:1010|1410|1438|143a|1f0fff|1f1fff|1fffff|1f3fff)$
+    CallTrace|contains: UNKNOWN(
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Unknown Program Put Code Into the Desktop
+id: 9fc77b61-f66c-5986-aece-9427237035eb
+status: experimental
+description: A program outside of the folders of Windows and of installed programs started a thread in explorer.exe. The code of the thread belongs to no file. Malware hides in this way. Look at the first
+  program and isolate the computer.
+references:
+- https://jessefmoore.github.io/reports/JackofAllHacks/casebook.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1055.002
+logsource:
+  category: create_remote_thread
+  product: windows
+detection:
+  selection:
+    TargetImage|re: (?i)\\(?:explorer|notepad|svchost|dllhost|RuntimeBroker|sihost|spoolsv)\.exe$
+    StartModule:
+    - '-'
+    - ''
+  own:
+    SourceImage|re: '(?i)^[A-Z]:\\(?:Program Files(?: \(x86\))?|Windows\\(?:System32|SysWOW64|WinSxS|servicing|Microsoft\.NET)|ProgramData\\Microsoft\\Windows Defender)\\|^System$'
+  condition: selection and not own
+falsepositives:
+- A security product in an unusual folder
+level: medium
+---
+title: Memory File Written by a Program of the Desktop
+id: 6cbbe4ed-aba5-5c42-b644-6649b3f80534
+status: experimental
+description: A program that does not write memory files put one into a temporary or public folder. A memory file of LSASS holds passwords. Look at the size of the file and at what the program did before.
+references:
+- https://jessefmoore.github.io/reports/JackofAllHacks/casebook.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.001
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection:
+    TargetFilename|re: (?i)\\(?:Temp|Users\\Public|ProgramData|PerfLogs)\\(?:[^\\]+\\)?[^\\]+\.(?:dmp|mdmp)$
+    Image|re: (?i)\\(?:explorer|notepad|dllhost|RuntimeBroker|sihost|spoolsv|rundll32|regsvr32|mshta|wscript|cscript|w3wp)\.exe$
+  condition: selection
+falsepositives:
+- A person who copies a memory file with the desktop
+level: medium
+---
+title: Archive Program of Windows Under Another Name
+id: 91c7911c-fea6-53df-9d94-713c492386c8
+status: experimental
+description: The command has the options of makecab.exe, but the program has another name. Attackers pack stolen files with this copy because it has a signature of Microsoft. Look for the .cab file and
+  for a transfer after this time.
+references:
+- https://jessefmoore.github.io/reports/JackofAllHacks/casebook.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.defense-evasion
+- attack.t1560.001
+- attack.t1036.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  what:
+    CommandLine|re: (?i)/d\s+\"?(?:CabinetName\w*|DiskDirectory\w*|CompressionType|MaxDiskSize)=
+  own:
+    Image|endswith:
+    - \makecab.exe
+    - \diantz.exe
+    - \cmd.exe
+    - \powershell.exe
+    - \pwsh.exe
+  condition: what and not own
+falsepositives:
+- None is known
+level: high
+---
+title: Library Started From the Root of Another Drive
+id: ae6c4b54-0213-58f9-963b-3b2d5ddb22ff
+status: experimental
+description: rundll32 or regsvr32 started a library that is directly on a drive other than C, for example a disk image that a person opened from a mail. Installed programs do not do this. Look at the file
+  and at the mail that brought it.
+references:
+- https://heilancoos.github.io/writeups/huskycorp
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1218.011
+- attack.t1553.005
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|re: (?i)\\(?:rundll32|regsvr32)\.exe$
+    CommandLine|re: (?i)(?:^|[\s\"])[D-Z]:\\[^\\\s\",]+\.(?:dll|dat|ocx|tmp|bin|jpg|png|txt)\b
+  condition: selection
+falsepositives:
+- An old program on a CD
+level: medium
+---
+title: Library Put Into the Sign-in Agent of Entra ID
+id: 228c6808-a3cf-5247-a4ac-fc08fffa1d3f
+status: experimental
+description: The agent that examines passwords for Entra ID loaded a library that is not part of it. An attacker can then read each password, or accept a password that is wrong. Isolate this server. Register
+  a new agent and replace the passwords.
+references:
+- https://heilancoos.github.io/writeups/huskycorp
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1556.007
+- attack.t1055
+logsource:
+  category: image_load
+  product: windows
+detection:
+  selection:
+    Image|re: (?i)\\AzureADConnectAuthenticationAgentService\.exe$
+  own:
+    ImageLoaded|re: '(?i)^[A-Z]:\\(?:Windows|Program Files(?: \(x86\))?|ProgramData\\Microsoft)\\'
+  condition: selection and not own
+falsepositives:
+- None is known
+level: high
+---
+title: Thread Started in the Sign-in Agent of Entra ID
+id: 8386072c-31a8-5b91-a7b6-aaf1df093879
+status: experimental
+description: A program started a thread in the agent that examines passwords for Entra ID. An attacker can then read each password, or accept a password that is wrong. Isolate this server.
+references:
+- https://heilancoos.github.io/writeups/huskycorp
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1556.007
+- attack.t1055
+logsource:
+  category: create_remote_thread
+  product: windows
+detection:
+  selection:
+    TargetImage|re: (?i)\\AzureADConnectAuthenticationAgentService\.exe$
+  own:
+    SourceImage|re: '(?i)^[A-Z]:\\(?:Windows\\System32|Program Files(?: \(x86\))?|ProgramData\\Microsoft\\Windows Defender)\\'
+  condition: selection and not own
+falsepositives:
+- None is known
+level: high
+---
+title: Domain Ticket Asked for From the Internet
+id: 564ce8d2-4096-5215-9ef8-fa67b79c487a
+status: experimental
+description: A domain controller gave a Kerberos ticket to an address on the internet. Only computers of the company can normally reach this service. Close the port in the firewall and look for the account
+  in all sign-ins.
+references:
+- https://jessefmoore.github.io/reports/JackofAllHacks/casebook.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1078.002
+- attack.t1133
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID:
+    - 4768
+    - 4769
+    IpAddress|re: ^(?:::ffff:)?\d{1,3}(?:\.\d{1,3}){3}$
+    Status:
+    - '0x0'
+    - '0x00000000'
+  private:
+    IpAddress|re: ^(?:::ffff:)?(?:10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)
+  condition: selection and not private
+falsepositives:
+- A company that uses public addresses in its own network
+level: medium

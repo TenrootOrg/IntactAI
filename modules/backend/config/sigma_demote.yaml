@@ -83,3 +83,11 @@ c187c075-bb3e-4c62-b4fa-beae0ffc211f: "A Rule Has Been Deleted From The Windows 
 # judged by "M365 Inbox of a Mailbox Opened to Another Account" (config/sigma-saas/intact_m365_audit.yml):
 1435475e-2128-4417-a34f-59770733b0d5: "O365 Mailbox Folder Read Permission Assigned -- also a shared calendar"
 a39d7fa7-3fbd-4dc2-97e1-d87f546b1bbc: "Program Executions in Suspicious Folders -- each program for the Linux desktop in one file runs from /tmp/.mount_*; the copy in config/sigma-linux leaves those out"
+# Everyday work: "powershell -ep bypass -f script.ps1" is how administrators start a script, and each Java that is not OpenJDK
+# loads this library from Program Files (2026-12-29). The unusual short forms and the library in a folder of a user are
+# found by "PowerShell Options in an Unusual Short Form" and "Java Library Loaded From a Folder of the User":
+36210e0d-5b19-485d-a087-c096088885f0: "Suspicious PowerShell Parameter Substring -- -ep bypass and -exec bypass"
+7a3b6d1f-4a2b-4f8c-9d7e-e9f8cbf21a35: "Potential JLI.dll Side-Loading -- each Java of another vendor"
+# "journalctl --vacuum" and "--rotate" are how an administrator makes space (2026-12-29). A log that was really deleted or
+# emptied is found by "System Log Deleted by Command":
+3fcc9b35-39e4-44c0-a2ad-9e82b6902b31: "Syslog Clearing or Removal Via System Utilities -- each journalctl --vacuum"

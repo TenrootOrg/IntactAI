@@ -1606,9 +1606,12 @@ detection:
     Operation:
     - New-ComplianceSearch
     - Set-ComplianceSearch
-    Parameters.ExchangeLocation|re: (?i)^\W*all\W*$
     intact.ok: 'true'
-  condition: selection
+  named:
+    Parameters.ExchangeLocation|re: (?i)^\W*all\W*$
+  text:
+    Parameters|re: (?i)-ExchangeLocation\s+\W*all\b
+  condition: selection and (named or text)
 falsepositives:
 - A legal or audit case
 level: medium

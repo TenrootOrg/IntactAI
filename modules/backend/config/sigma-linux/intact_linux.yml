@@ -832,3 +832,29 @@ detection:
 falsepositives:
 - None is known
 level: high
+---
+title: Commands of a False Check Page
+id: 41473324-6644-59c3-affa-6410fc70a185
+status: experimental
+description: A command contains the text of a false check page ("I am not a robot") together with a program that gets a file from the internet. A web page told the user to paste this command. Isolate the
+  computer and look at what started after it.
+references:
+- https://www.huntress.com/blog/terminalfix-lure-hands-on-keyboard-intrusion
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.initial-access
+- attack.t1204.004
+logsource:
+  product: server
+  service: line
+detection:
+  text:
+    _text|re: (?i)i.?a?m not a robot|verify you are human|cloudflare\s+(?:id|verification|ray)|captcha verification|robot verification
+  what:
+    _text|re: (?i)\b(?:iwr|irm|iex|Invoke-WebRequest|Invoke-RestMethod|Invoke-Expression|mshta(?:\.exe)?\s|DownloadString|msiexec(?:\.exe)?\s|conhost\b.*--headless|curl(?:\.exe)?\s+-)
+  condition: text and what
+falsepositives:
+- A report about such an attack
+level: high

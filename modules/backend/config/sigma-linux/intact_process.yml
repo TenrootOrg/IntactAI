@@ -3846,3 +3846,296 @@ detection:
 falsepositives:
 - A team that shares such a script
 level: medium
+---
+title: Key File Sent to Another Computer by Command
+id: 24ca476d-1b63-54e6-97c0-7c8ce8aa3d88
+status: experimental
+description: A command read a file with a key or a token and sent it with curl or wget to another computer. Replace the key. Look at what was done with it from new addresses.
+references:
+- https://unit42.paloaltonetworks.com/modern-kubernetes-threats/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.credential-access
+- attack.t1552.001
+- attack.t1048
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  file:
+    CommandLine|re: /var/run/secrets/kubernetes\.io/serviceaccount/token|/\.aws/credentials|/\.kube/config|/\.docker/config\.json|/application_default_credentials\.json|/\.azure/\w+\.json
+  send:
+    CommandLine|re: \b(?:curl|wget)\b.*https?://
+  own:
+    CommandLine|re: https?://(?:\[?[\w.-]*kubernetes(?:\.default)?|\$\{?KUBERNETES|\$\{?APISERVER|10\.|127\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|localhost|169\.254\.)
+  condition: file and send and not own
+falsepositives:
+- A script that signs in to a service with this token
+level: high
+---
+title: Library Moved From a Temporary Folder to the System
+id: dab018dd-578e-518b-9c16-fe141a262dae
+status: experimental
+description: A command moved a program library from a temporary folder to a library folder of the system. Every program can then load it. Rootkits that hide files and processes arrive in this way. Examine
+  the file from a clean system.
+references:
+- https://www.elastic.co/security-labs/linux-rootkits-2-caught-in-the-act
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1574.006
+- attack.t1014
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \b(?:mv|cp|install|ln)\b.*\s(?:/tmp|/var/tmp|/dev/shm)/\S*\.so(?:\.\d+)*\s+.*(?:/usr)?(?:/local)?/lib(?:64|32)?/
+  condition: selection
+falsepositives:
+- A person who builds software by hand
+level: medium
+---
+title: Kernel Module Loaded From an Unusual Folder
+id: b3994f11-4cf4-5416-bf81-6776deb9d075
+status: experimental
+description: The program insmod loaded a kernel module that is not in the folder of the kernel modules. A module controls the full computer and can hide files, processes and connections. Drivers come with
+  a package. If nobody built this module, isolate the computer.
+references:
+- https://www.elastic.co/security-labs/linux-rootkits-2-caught-in-the-act
+- https://www.elastic.co/security-labs/illuminating-voidlink
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1547.006
+- attack.t1014
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  what:
+    CommandLine|re: \binsmod\s+(?:-\S+\s+)*\S*\.ko(?:\.\w+)?\b
+  own:
+    CommandLine|re: \binsmod\s+(?:-\S+\s+)*(?:/usr)?/lib/modules/
+  boot:
+    ParentImage|re: /(?:dkms|dracut\S*|systemd-udevd|update-initramfs|make)$
+  condition: what and not own and not boot
+falsepositives:
+- A developer of drivers
+level: medium
+---
+title: Shell Started by the Kernel
+id: d8e0813f-ab9f-52e2-9683-e12ccd30ebdc
+status: experimental
+description: A part of the kernel started a shell with a command. The kernel starts only a few fixed helper programs. A rootkit in the kernel gives an attacker a shell in this way. Isolate the computer
+  and look for kernel modules that nobody knows.
+references:
+- https://www.elastic.co/security-labs/linux-rootkits-2-caught-in-the-act
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1014
+- attack.t1059.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  by:
+    ParentCommandLine|re: ^\[?(?:kworker\b|kthreadd\b)
+  byi:
+    ParentImage|re: (?:^|/)\[?(?:kworker\b[^/]*(?:/\S*)?|kthreadd)\]?$
+  what:
+    Image|re: /(?:ba|da|z|k|a)?sh$
+    CommandLine|re: \s-\w*c\s
+  condition: (by or byi) and what
+falsepositives:
+- A script that saves the memory of a program after a crash
+level: medium
+---
+title: Program Built in the Memory Folder
+id: 68c39151-fd33-51b6-9624-40ca80010aba
+status: experimental
+description: 'A compiler, a linker or git wrote its result to /dev/shm. This folder is only in the memory: after a restart, nothing is left. Attackers build their tools there. Copy the folder before you
+  restart the computer.'
+references:
+- https://www.elastic.co/security-labs/linux-rootkits-2-caught-in-the-act
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1027.004
+- attack.t1564
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  img:
+    Image|re: /(?:git|gcc(?:-\d+)?|cc|clang(?:-\d+)?|tcc|ld(?:\.\w+)?|collect2|make|go|rustc|x86_64-linux-gnu-\w[\w.-]*)$
+  where:
+    CommandLine|re: (?:/dev|/run)/shm/
+  condition: img and where
+falsepositives:
+- A build server that uses the memory for speed
+level: medium
+---
+title: Messages of the Kernel Deleted
+id: f6322877-9f81-5b88-ad91-b242aa724a02
+status: experimental
+description: A command deleted the messages of the kernel. They show each kernel module without a good signature. Attackers delete them after they load a rootkit. Look for the same messages in the system
+  log.
+references:
+- https://www.elastic.co/security-labs/linux-rootkits-2-caught-in-the-act
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \bdmesg\s+(?:.*\s)?(?:-\w*[cC]\w*|--clear|--read-clear)(?:\s|$)
+  condition: selection
+falsepositives:
+- A person who tests a driver
+level: medium
+---
+title: Search Path of Libraries Changed
+id: 4b3c0410-95d5-5cc6-9daf-3fa41850361a
+status: experimental
+description: A program that is not an installer changed the list of folders with program libraries. A false library in a new folder is then loaded by all programs. Look at the new folder and at the libraries
+  in it.
+references:
+- https://www.elastic.co/security-labs/linux-rootkits-2-caught-in-the-act
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1574.006
+logsource:
+  category: file_event
+  product: linux
+detection:
+  what:
+    TargetFilename|re: ^/etc/ld\.so\.conf(?:\.d/[^/]+)?$
+  own:
+    Image|re: /(?:dpkg(?:-\w+)?|rpm\w*|dnf\w*|yum\w*|apt\w*|apk|pacman|zypper|snapd|dockerd|containerd\S*|ansible\S*|puppet|chef-client|packagekitd)$
+  condition: what and not own
+falsepositives:
+- An administrator who installs a program by hand
+level: medium
+---
+title: Signal That Only a Rootkit Understands
+id: 2fdf1997-abde-5682-9ce0-ca62e287f249
+status: experimental
+description: A command sent signal 60 to 64 to a process. Programs do not use these signals in this way. Known rootkits in the kernel use them to hide a process or to give the rights of root. Isolate the
+  computer and examine it from a clean system.
+references:
+- https://www.elastic.co/security-labs/linux-rootkits-2-caught-in-the-act
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.privilege-escalation
+- attack.t1014
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \bkill\s+(?:-s\s+|-n\s+|-)(?:6[0-4])\s+-?\d+
+  condition: selection
+falsepositives:
+- A test of a program with real-time signals
+level: high
+---
+title: Command Hides a Process, a Port or a File
+id: 1bf92bc8-b820-542b-b871-ec02048bd2f3
+status: experimental
+description: A command has an option that hides a process, a network port or a file. Only the control program of a rootkit has such options. Isolate the computer and examine it from a clean system.
+references:
+- https://www.elastic.co/security-labs/illuminating-voidlink
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1014
+- attack.t1564
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)(?:^|[\s/=-])(?:un)?hide[_-](?:pid|proc(?:ess)?|port|ip|conn(?:ection)?|module|ss)s?(?:[\s.=:]|$)
+  condition: selection
+falsepositives:
+- A program for windows and menus with the same word
+level: high
+---
+title: Signal That Only a Rootkit Understands (Audit Log)
+id: 2a6c9f82-7660-5f72-8903-3746b04d5fc4
+status: experimental
+description: A shell sent a signal higher than 32 to a process. Known rootkits in the kernel use these signals to hide a process or to give the rights of root. Look at the kernel modules of this computer
+  from a clean system.
+references:
+- https://www.elastic.co/security-labs/linux-rootkits-2-caught-in-the-act
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1014
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    type: SYSCALL
+    syscall:
+    - kill
+    - '62'
+    - 62
+    a1|re: (?i)^(?:0x)?(?:2[1-9a-f]|3[0-9a-f]|40)$
+    exe|re: /(?:(?:ba|da|z|k)?sh|kill|python[\d.]*|perl)\"?$
+  condition: selection
+falsepositives:
+- A test of a program with real-time signals
+level: medium
+---
+title: System Log Deleted by Command
+id: 24686abf-e1ef-5a2a-aacf-3198323d01f8
+status: experimental
+description: A command deleted or emptied a log of the system, or kept only a few seconds of it. Attackers do this to hide what they did. Look for the same events on the log server.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/linux/process_creation/proc_creation_lnx_clear_syslog.yml
+- https://www.elastic.co/security-labs/linux-rootkits-2-caught-in-the-act
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  file:
+    CommandLine|re: /var/log/(?:syslog|messages|secure|auth\.log|kern\.log|audit/audit\.log|wtmp|btmp|lastlog|journal)(?:[\s'\"/;&]|$)
+  how:
+    CommandLine|re: \b(?:rm|unlink|shred)\s|\btruncate\s.*(?:-s\s*0|--size[= ]0)|\bln\s.*/dev/null|\b(?:cp|cat)\s+/dev/null|(?:^|[\s:;])>\|?\s*/var/log/
+  vac:
+    CommandLine|re: \bjournalctl\b.*--vacuum-(?:time[= ]\d{1,2}(?:s|sec|seconds)?|size[= ]\d{1,4}[BK]?|files[= ]1)(?:\s|$)
+  own:
+    ParentImage|re: /(?:logrotate|dpkg|apt\S*)$
+  condition: ((file and how) or vac) and not own
+falsepositives:
+- An administrator with a full disk
+level: high

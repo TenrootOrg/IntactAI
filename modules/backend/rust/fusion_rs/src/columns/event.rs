@@ -160,12 +160,27 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
     }
     let mut more = rule_fields(raw)?;
     // A command from a shell history or a script, in the fields the rules read.
-    if let Some(c) = raw.get("powershell_command").filter(|v| v.truthy()) {
+    let typed = || {
+        const HISTORY: &str = "ConsoleHost_history.txt";                                // what a person typed or pasted
+        let is = |s: &str| s.len().checked_sub(HISTORY.len()).and_then(|at| s.get(at..)).is_some_and(|end| end.eq_ignore_ascii_case(HISTORY));
+        let file = raw.iter().any(|(_, v)| v.as_str().is_some_and(is));
+        file.then(|| raw.iter().find(|(k, _)| matches!(&*lower(k), "command" | "line" | "commandline" | "text" | "content")).map(|(_, v)| v)).flatten()
+    };
+    if let Some(c) = raw.get("powershell_command").or_else(typed).filter(|v| v.truthy()) {
         more.set("EventID", 4104.into());
         more.set("Channel", "Microsoft-Windows-PowerShell/Operational".into());
         more.set("Provider_Name", "Microsoft-Windows-PowerShell".into());
         more.set("ScriptBlockText", c.clone());
         return Ok(Event::More(more));
+    }
+    // The old PowerShell log (800) is often the only one that is on: its first value, or its message, starts with the command.
+    if raw.text("EventID") == "800" && lower(&raw.text("Channel")) == "windows powershell" && !raw.has("ScriptBlockText") {
+        let said = ["Data", "param1", "Message", "message"].iter().map(|k| raw.text(k)).find(|s| !s.is_empty()).unwrap_or_default();
+        let said = said.strip_prefix("Pipeline execution details for command line:").unwrap_or(&said);
+        let command = strip(["Context Information:", "DetailSequence="].iter().fold(said, |s, end| s.split(end).next().unwrap_or("")));
+        if !command.is_empty() {
+            more.set("ScriptBlockText", command.into());
+        }
     }
     if let Some(c) = raw.get("shell_command").filter(|v| v.truthy()) {
         let Val::Str(cmd) = c else { return Err(Raised) };
@@ -201,6 +216,14 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
     };
     for (k, v) in facts.0 {
         more.set(k, v);
+    }
+    // A sign-in from Microsoft Graph: the public rules ask for the names of the log store.
+    for (rule, graph) in [("ResultType", "status.errorCode"), ("ResultDescription", "status.failureReason")] {
+        if let Some(v) = more.get(graph).or_else(|| raw.get(graph)).filter(|v| !matches!(v, Val::Null)).cloned() {
+            if (more.has("userPrincipalName") || raw.has("userPrincipalName")) && !more.has(rule) && !raw.has(rule) {
+                more.set(rule, v.to_text().into_owned().into());
+            }
+        }
     }
     let paths: Vec<(Str, Val)> = raw.iter().filter(|(k, _)| !more.has(k)).chain(more.iter()).filter_map(|(k, v)| {
         let Val::Str(s) = v else { return None };

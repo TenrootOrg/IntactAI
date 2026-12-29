@@ -478,6 +478,43 @@ class CommandInsideAShell(unittest.TestCase):
         self.assertNotIn("Potential Defense Evasion Via Binary Rename", set(rules(rows(row))))
 
 
+class OldPowerShellLog(unittest.TestCase):
+    """Event 800 is often the only PowerShell log that is on."""
+
+    def test_the_command_of_event_800_is_a_script(self):
+        wipe = "Remove-Item (Get-PSReadlineOption).HistorySavePath -Force"
+        detail = "\n\tDetailSequence=1\n\tDetailTotal=1\n\n\tSequenceNumber=15\n\n\tUserId=CORP\\ann\n\tHostName=ConsoleHost"
+        row = {"@timestamp": "2026-12-01T10:00:00Z", "Channel": "Windows PowerShell", "EventID": 800, "Computer": "ws1", "Provider_Name": "PowerShell"}
+        for more in ({"Data": wipe + detail}, {"Message": f"Pipeline execution details for command line: {wipe}. \n\nContext Information: {detail}"}):
+            with self.subTest(form=next(iter(more))):
+                got, _ = X._read_piece("c", "r", json.dumps({**row, **more}), lambda *a, **k: None, use_model=False)
+                self.assertEqual(X.sigma_event(got[0]["raw"])["ScriptBlockText"].rstrip("."), wipe)
+                self.assertTrue(got[0]["n"].get("rule"), got[0]["n"])
+
+
+class TypedCommands(unittest.TestCase):
+    """The history file of PowerShell keeps what a person pasted, also when no log was on."""
+
+    def test_a_line_of_the_history_file_is_a_script(self):
+        file = "C:\\Users\\ann\\AppData\\Roaming\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt"
+        def levels(line):
+            rows, _ = X._read_piece("c", "r", json.dumps({"OSPath": file, "Username": "ann", "LineNum": 3, "Line": line}), lambda *a, **k: None, use_model=False)
+            return [r["n"].get("severity") for r in rows]
+        self.assertIn(levels("Remove-Item (Get-PSReadlineOption).HistorySavePath -Force")[0], ("medium", "high"))
+        self.assertIn(levels("Get-Service spooler")[0], (None, "low"))
+
+
+class SignInFromGraph(unittest.TestCase):
+    """Graph keeps the result of a sign-in in status.errorCode; the public rules ask for ResultType."""
+
+    def test_the_result_has_the_name_of_the_log_store(self):
+        row = {"createdDateTime": "2026-12-01T10:00:00Z", "userPrincipalName": "lo@corp.example", "appDisplayName": "Shell", "ipAddress": "203.0.113.7",
+               "userAgent": "azurehound/v2.1.8", "status": {"errorCode": 0, "failureReason": None}}
+        got, _ = X._read_piece("c", "r", json.dumps(row), lambda *a, **k: None, use_model=False)
+        self.assertEqual(X.sigma_event(got[0]["raw"])["ResultType"], "0")
+        self.assertEqual(got[0]["n"].get("severity"), "high")
+
+
 class RecordInsideARecord(unittest.TestCase):
     """A collector that keeps the record as an object in one field, and exports without some columns"""
     TASK = {"EventID": 4698, "Computer": "h1", "SubjectUserName": "ann", "TaskName": "\\L", "TaskContent": r"<Task><Exec><Command>C:\Users\Public\x.exe</Command></Exec></Task>"}

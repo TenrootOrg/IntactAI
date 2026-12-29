@@ -482,7 +482,7 @@ fn windows_event(ev: &Event, out: &mut Profiles, id: Option<&Val>, chan: &str, p
         add!(out, "windows", "registry_set", "security");
         add!(out, "windows", "registry_event", "security");
     }
-    if id == 4104 && chan.contains("powershell") {
+    if (id == 4104 || id == 800 && ev.has(n!("ScriptBlockText"))) && chan.contains("powershell") {
         add!(out, "windows", "ps_script", "powershell");
     }
     if id == 4103 && chan.contains("powershell") {

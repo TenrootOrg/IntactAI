@@ -2228,3 +2228,74 @@ detection:
 falsepositives:
 - None is known
 level: medium
+---
+title: AWS Server Looked Around in the Account (counted event)
+name: intact_aws_server_looked_around_in_the_account
+id: 6f3b7dad-6735-588a-ade1-5ff56752667b
+status: experimental
+description: 'Counted by: AWS Server Looked Around in the Account'
+references:
+- https://jessefmoore.github.io/reports/JackofAllHacks/casebook.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1087.004
+- attack.t1580
+- attack.t1552.005
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - GetCallerIdentity
+    - ListUsers
+    - ListRoles
+    - ListGroups
+    - ListAccessKeys
+    - ListAttachedRolePolicies
+    - ListRolePolicies
+    - ListAttachedUserPolicies
+    - ListUserPolicies
+    - ListPolicies
+    - GetAccountSummary
+    - GetAccountAuthorizationDetails
+    - ListBuckets
+    - ListSecrets
+    - ListFunctions20150331
+    - DescribeDBInstances
+    - GetAccountPasswordPolicy
+    userIdentity.arn|re: :assumed-role/[^/]+/i-[0-9a-f]{8,17}$
+  tool:
+    userAgent|re: (?i)terraform|pulumi|ansible|prowler|datadog|newrelic|crossplane|packer|cloud-custodian
+  condition: selection and not tool
+level: informational
+---
+title: AWS Server Looked Around in the Account
+id: b9046f9f-674a-52df-ba2a-88356ed19cda
+status: experimental
+description: The role of a server asked for three or more different lists of the account (users, roles, policies, buckets, secrets) within 15 minutes. An application knows what it needs. A person who has
+  the keys of the server looks around in this way. Compare the address with the address of the server.
+references:
+- https://jessefmoore.github.io/reports/JackofAllHacks/casebook.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1087.004
+- attack.t1580
+- attack.t1552.005
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_server_looked_around_in_the_account
+  group-by:
+  - userIdentity.arn
+  timespan: 15m
+  condition:
+    gte: 3
+    field: eventName
+falsepositives:
+- A server that manages the account
+level: medium
