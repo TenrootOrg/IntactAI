@@ -46,6 +46,11 @@
                      },
                      awsMinSeverity: 'medium',
                      awsRunning: false,
+                     // Known and not set (the server refuses the scan then); a status that
+                     // could not be read does not block the button.
+                     get awsNoAccount() {
+                         return !!this.awsStatus?.aws_credentials && !this.awsStatus.aws_credentials.configured && !this.awsStatus.demo_fixtures;
+                     },
                      awsRunId: null,
                      awsTargetPrincipals: '',
                      awsScopeMode: 'account_wide',
@@ -195,7 +200,7 @@
                          this.$store.app.switchTab('workflows');
                      }
                  }"
-                 x-init="TabReset.arm($data, 'cloud-aws', { keep: ['awsBlueprints', 'awsStatus', 'awsRunning', 'awsRegions', 'awsRegionList', 'awsRegionsLoaded', 'awsTimeWindowLoaded'] }); checkAwsStatus(); window.addEventListener('automation-tab-entered', e => e.detail === 'cloud-aws' && $nextTick(() => applyBlueprintDefaults()))">
+                 x-init="TabReset.arm($data, 'cloud-aws', { keep: ['awsBlueprints', 'awsStatus', 'awsRunning', 'awsRegions', 'awsRegionList', 'awsRegionsLoaded', 'awsTimeWindowLoaded'] }); checkAwsStatus(); window.addEventListener('automation-tab-entered', e => { if (e.detail !== 'cloud-aws') return; checkAwsStatus(); $nextTick(() => applyBlueprintDefaults()); })">
 
                 <h2 class="text-3xl font-bold text-white mb-2">AWS Security Automation</h2>
                 <p class="text-gray-400 mb-6">Collect AWS events &amp; state (CloudTrail, IAM principals, GuardDuty, AccessAnalyzer), run SIGMA detection, and add the findings to the case.</p>
@@ -374,11 +379,16 @@
                             </select>
                         </div>
 
-                        <button @click="startAwsScan()" :disabled="awsRunning"
-                                class="w-full bg-orange-600 hover:bg-orange-700 disabled:bg-gray-600 disabled:cursor-not-allowed text-white py-2.5 rounded-lg font-medium transition-colors">
+                        <button @click="startAwsScan()" :disabled="awsRunning || awsNoAccount"
+                                class="w-full py-3 rounded-lg font-medium transition-colors"
+                                :class="awsRunning || awsNoAccount ? 'bg-gray-700 text-gray-500 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 text-white'">
                             <span x-show="!awsRunning">Start AWS scan</span>
                             <span x-show="awsRunning">In progress…</span>
                         </button>
+
+                        <p x-show="awsNoAccount" class="text-yellow-400 text-sm">
+                            To use Online Collection, configure AWS in Settings → Cloud.
+                        </p>
                     </div>
 
                     <!-- Offline mode -->

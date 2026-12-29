@@ -280,6 +280,8 @@ document.addEventListener('alpine:init', () => {
 
         async startReuse() {
             if (!this.selectedDump) { this.reuseStatus = 'Select an image first.'; return; }
+            const badTimeout = this.timeoutError();
+            if (badTimeout) { this.reuseStatus = badTimeout; return; }
             this.dispatching = true;
             if (!await confirmOtherModule('memory')) { this.dispatching = false; return; }
             this.reuseStatus = '';
@@ -292,6 +294,8 @@ document.addEventListener('alpine:init', () => {
                         blueprint_id: this.blueprintId || undefined,
                         mode: this.derivedMode(),
                         case_name: this.caseName || ('Volatile Memory ' + new Date().toISOString().split('T')[0]),
+                        plugin_timeout_s: Number(this.pluginTimeoutS) || undefined,       // undefined = the server's default
+                        yarascan_timeout_s: Number(this.yarascanTimeoutS) || undefined,
                     }),
                 });
                 const j = await r.json();
@@ -345,6 +349,18 @@ document.addEventListener('alpine:init', () => {
         // --------------------------------------------------------------
         // Dispatch
         // --------------------------------------------------------------
+        // Out-of-range timeouts were dropped (-5) or sent as typed (999999) past the
+        // field's own 60..86400 (C-065): refuse them like the CPU. '' = all correct.
+        timeoutError(...also) {
+            for (const [v, what] of [...also, [this.pluginTimeoutS, 'Plugin timeout'], [this.yarascanTimeoutS, 'YARA timeout']]) {
+                if (v === null || v === undefined || v === '') continue;
+                if (!Number.isInteger(Number(v)) || Number(v) < 60 || Number(v) > 86400) {
+                    return `${what} must be a whole number of seconds between 60 and 86400 (or empty for the default).`;
+                }
+            }
+            return '';
+        },
+
         async startRun() {
             if (!this.selectedClient) { this.lastStatus = 'Select a machine first.'; return; }
             const cpu = (this.cpuLimit === null || this.cpuLimit === '') ? this.blueprintCpu() : Number(this.cpuLimit);
@@ -352,16 +368,8 @@ document.addEventListener('alpine:init', () => {
                 this.lastStatus = 'CPU (%) must be a whole number between 1 and 100.';
                 return;
             }
-            // Out-of-range timeouts were dropped (-5) or sent as typed (999999) past the
-            // field's own 60..86400 (C-065): refuse them like the CPU.
-            for (const [v, what] of [[this.acquireTimeoutS, 'Acquisition timeout'], [this.pluginTimeoutS, 'Plugin timeout'],
-                                     [this.yarascanTimeoutS, 'YARA timeout']]) {
-                if (v === null || v === undefined || v === '') continue;
-                if (!Number.isInteger(Number(v)) || Number(v) < 60 || Number(v) > 86400) {
-                    this.lastStatus = `${what} must be a whole number of seconds between 60 and 86400 (or empty for the default).`;
-                    return;
-                }
-            }
+            const badTimeout = this.timeoutError([this.acquireTimeoutS, 'Acquisition timeout']);
+            if (badTimeout) { this.lastStatus = badTimeout; return; }
             const c = (memoryClientManager && memoryClientManager.getClient(this.selectedClient)) || {};
             // Windows.Memory.Acquisition runs on Windows only: a Linux client was sent
             // the flow without a word and the run came back empty (C-064).
