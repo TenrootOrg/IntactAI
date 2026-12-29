@@ -14,6 +14,7 @@ import re
 from . import store, render, keys
 from . import severity as sev
 from . import llm_sim
+from services.data_anonymizer import SAFE_IPS
 
 INVESTIGATE_SYSTEM = (
     "You are a senior DFIR analyst INVESTIGATING a correlated incident graph. You do "
@@ -347,7 +348,22 @@ _MASK_KEY_END = re.compile(r"(?i)(?:^|[_.])?(host|host_?name|computer|computer_?
     re.compile(r"(?i)(?:user|user_?name|account|account_?name)$"), \
     re.compile(r"(?i)(?:^|[_.])(?:src|dst|dest|source|destination|remote|local|client|r|l)?_?(?:ip|ipaddr|ipaddress|addr|address)$")
 _PRIVATE_IP = re.compile(r"\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b")
-_DOMAIN_USER = re.compile(r"\b[A-Za-z][A-Za-z0-9-]{0,14}\\[A-Za-z0-9._$-]{1,64}")
+# DOMAIN\user must start and end a token: any "word\word" was taken before, so a real
+# report hid "Windows\System32", "procdump\x64" and the line break "r\n" as accounts and
+# the model could not read the paths. The two real names those hits hid by accident, a
+# profile folder and a UNC server, have their own patterns. A following "\n" may be a line
+# break that nobody decoded, so it does not count as a longer path.
+_DOMAIN_USER = re.compile(r"(?<![\\A-Za-z0-9._-])([A-Za-z][A-Za-z0-9._-]+)\\([A-Za-z0-9._$-]{1,64})"
+                          r"(?![A-Za-z0-9._$-]|\\(?![nrt]))")
+_PROFILE_DIR = re.compile(r"(?i)(?<![A-Za-z0-9])(?:Users|Documents and Settings)\\+"
+                          r"([^\\/:*?\"'<>|\s]+(?: [^\\/:*?\"'<>|\s]+){0,2}(?=\\)|[^\\/:*?\"'<>|,;()\s]+)")
+_NOT_A_DOMAIN = {"files", "windows", "system32", "syswow64", "users", "appdata", "programdata", "desktop",
+                 "documents", "downloads", "temp", "authority", "service", "builtin", "hklm", "hkcu", "hku", "hkcr"}
+_NOT_A_PROFILE = {"all users", "default user", "defaultuser0", "networkservice", "localservice"}
+_BUILTIN_OWNERS = ("nt authority\\", "nt service\\", "nt virtual machine\\", "window manager\\", "font driver host\\")
+# JSON text that was cut and no longer parses: its "\\" is one backslash, its "\n" a line break.
+_ESCAPED_TEXT = re.compile(r'\s*(?:\{"|\["|\[\{)|.*?(?:\\r\\n|\\n\\n)', re.S)
+_ESCAPE = re.compile(r'\\(?:(\\)|["/nrtbf]|u[0-9A-Fa-f]{4})')
 
 
 def _enrich_mask_from_result(mask, obj):
@@ -361,7 +377,9 @@ def _enrich_mask_from_result(mask, obj):
 
     def reg(v, cat):
         v = (v or "").strip()
-        if v and v not in getattr(mask, "mapping", {}):
+        if llm_sim._mask_noise(v) or v in SAFE_IPS or v.lower().startswith(_BUILTIN_OWNERS):
+            return                                # "-", 127.0.0.1, SYSTEM: names nobody
+        if v not in getattr(mask, "mapping", {}):
             try:
                 mask._get_or_create_pseudo(v, cat)
             except Exception:
@@ -400,8 +418,20 @@ def _enrich_mask_from_result(mask, obj):
         """Names inside free text: a cut cell no longer parses as JSON, its text still does."""
         for ip in _PRIVATE_IP.findall(v):
             reg(ip, "ip_int")
-        for du in _DOMAIN_USER.findall(v):
-            reg(du, "user")
+        if _ESCAPED_TEXT.match(v):
+            v = _ESCAPE.sub(lambda m: m.group(1) or " ", v)
+        for dom, usr in _DOMAIN_USER.findall(v):
+            usr = usr.rstrip(".")
+            if usr and dom.lower() not in _NOT_A_DOMAIN and not dom.lower().startswith("hkey_") \
+                    and usr.rsplit(".", 1)[-1].lower() not in llm_sim._FILE_EXT:
+                reg(f"{dom}\\{usr}", "user")
+        for name in _PROFILE_DIR.findall(v):
+            name = name.rstrip(".")
+            if name[:1] not in "%$" and name.lower() not in _NOT_A_PROFILE:
+                reg(name, "user")
+        for host in llm_sim._UNC_RE.findall(v):
+            if not llm_sim._IPV4_RE.fullmatch(host):
+                reg(host, "host")
 
     try:
         walk(obj)

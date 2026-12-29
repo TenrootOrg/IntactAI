@@ -307,6 +307,35 @@ class RoleHintAndMaskEnrich(unittest.TestCase):
         self.assertNotIn("SECRETDC01", masked)
         self.assertNotIn("ceo", masked)
 
+    def _registered(self, *texts):
+        from services.data_anonymizer import DataAnonymizer
+        m = DataAnonymizer(custom_patterns=[])
+        investigate._enrich_mask_from_result(m, {"rows": list(texts)})
+        return set(m.mapping)
+
+    def test_paths_and_line_breaks_are_no_accounts(self):
+        cut = json.dumps({"Text": "PSScriptInfo\r\n\r\nParameterBinding\nC:\\Windows\\System32\\cmd.exe"})[:-3]
+        self.assertEqual(self._registered(
+            r"C:\Windows\System32\cmd.exe /c C:\Program Files\Velociraptor", r"procdump\x64\procdump.exe",
+            r"C:\Users\Public\Desktop\w.exe", r"HKLM\Software", r"Tools\setup.zip", cut,
+            r"param\r\n\r\nend", r"NT AUTHORITY\SYSTEM", r"\\127.0.0.1\C$"), set())
+
+    def test_real_names_in_free_text_stay_hidden(self):
+        cut = json.dumps({"Cmd": r"runas /user:CORP\nora x", "P": r"\\FILESRV2\share"})[:-2]
+        for text, name in ((r"net use /user:CORP\bob.", r"CORP\bob"), (r"corp.local\amy logged on", r"corp.local\amy"),
+                           (r"AzureAD\JohnSmith", r"AzureAD\JohnSmith"), (r"by CORP\nina", r"CORP\nina"),
+                           (r"User: CORP\bob\nLogon: 3", r"CORP\bob"), (r"C:\Users\bob\x.txt", "bob"),
+                           (r"C:\Users\Ann Lee\x.txt", "Ann Lee"), (r"dir C:\Users\bob", "bob"),
+                           (r"copy \\FILESRV1\share\a", "FILESRV1"), (cut, r"CORP\nora"), (cut, "FILESRV2")):
+            self.assertIn(name, self._registered(text), text)
+
+    def test_empty_and_builtin_values_are_no_identities(self):
+        from services.data_anonymizer import DataAnonymizer
+        m = DataAnonymizer(custom_patterns=[])
+        investigate._enrich_mask_from_result(m, {"SourceIp": "-", "destinationip": "127.0.0.1", "user": "SYSTEM",
+                                                 "account": "NT AUTHORITY\\SYSTEM", "host": "PC7"})
+        self.assertEqual(set(m.mapping), {"PC7"})
+
     def test_A8_none_mask_is_noop(self):
         investigate._enrich_mask_from_result(None, {"ev_user": "x"})  # must not raise
 
