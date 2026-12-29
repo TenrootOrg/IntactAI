@@ -324,5 +324,69 @@ class RequestsWithoutAnAnswerCode(unittest.TestCase):
         self.assertEqual(levels(table % "service=WFS&request=GetFeature"), set())
 
 
+class ProductAlerts(unittest.TestCase):
+    """What a product wrote stays readable: its name of the alert, its level, its address"""
+
+    def one(self, *events):
+        return rows(*events)[0]["n"]
+
+    def test_an_alert_without_a_person_or_a_machine_keeps_its_name_and_level(self):
+        n = self.one({"alertId": 7, "alertName": "New key for a storage account", "severity": "HIGH", "startTime": "2026-12-01T10:00:00Z", "description": "x"},
+                     {"alertId": 8, "alertName": "Public bucket", "severity": "LOW", "startTime": "2026-12-01T10:05:00Z", "description": "y"})
+        self.assertEqual((n["severity"], n["rule"]), ("high", "New key for a storage account"))
+
+    def test_a_check_that_passed_is_no_finding(self):
+        def level(result):
+            return self.one({"createdAt": "2026-12-01T10:00:00Z", "ruleName": "Bucket is not public", "severity": "HIGH", "result": result, "user": "ann"})["severity"]
+        self.assertEqual((level("PASS"), level("FAIL")), ("informational", "high"))
+
+    def test_a_level_from_0_to_1(self):
+        got = [r["n"]["severity"] for r in rows(*({"time": f"2026-12-01T10:00:0{i}Z", "user": "ann", "alert_name": "Password spray", "severity": s} for i, s in enumerate((0.2, 0.55, 0.8, 0.95))))]
+        self.assertEqual(got, ["low", "medium", "high", "critical"])
+
+    def test_other_is_no_level(self):
+        got = [r["n"].get("severity") for r in rows({"time": 1798000000000, "class_uid": 2004, "severity_id": 4, "finding_info": {"title": "A"}, "actor": {"user": {"name": "ann"}}},
+                                                    {"time": 1798000001000, "class_uid": 2004, "severity_id": 99, "finding_info": {"title": "B"}, "actor": {"user": {"name": "ann"}}})]
+        self.assertEqual(got[0], "high")
+        self.assertNotIn(got[1], ("medium", "high", "critical"))
+
+    def test_the_comma_form_of_a_firewall_line(self):
+        n = read('date=2026-12-01,time=10:00:00,devname="fw1",logid="0419016384",type="utm",subtype="ips",level="alert",srcip=203.0.113.9,dstip=10.0.0.4,attack="Some.Exploit",crlevel="critical"\n' * 2)[0]["n"]
+        self.assertEqual((n["src_ip"], n["dst_ip"], n["severity"]), ("203.0.113.9", "10.0.0.4", "critical"))
+
+    def test_the_machine_of_an_event_list(self):
+        xml = """<?xml version="1.0"?><EPOevent><MachineInfo><MachineName>WS-7</MachineName><UserName>ann</UserName><IPAddress>10.0.0.7</IPAddress></MachineInfo>
+<SoftwareInfo ProductName="Endpoint"><Event><EventID>1027</EventID><Severity>3</Severity><GMTTime>2026-12-01T10:00:00</GMTTime><ThreatName>Bad</ThreatName></Event>
+<Event><EventID>1028</EventID><Severity>3</Severity><GMTTime>2026-12-01T10:01:00</GMTTime><ThreatName>Bad</ThreatName></Event></SoftwareInfo></EPOevent>"""
+        self.assertEqual({(r["n"].get("host"), r["n"].get("user")) for r in read(xml)}, {("WS-7", "ann")})
+
+    def test_the_address_of_an_auditor_and_of_a_log_server(self):
+        audit = {"timestamp": 1798000000000, "username": "ann@corp.example", "applicationCode": "IDP", "auditCode": "IDP2001", "action": "add-user", "source": "203.0.113.9"}
+        self.assertEqual(self.one(audit)["src_ip"], "203.0.113.9")
+
+    def test_an_edge_firewall_that_blocks_a_scan(self):
+        def event(i):
+            return {"type": "akamai_siem", "attackData": {"clientIP": "203.0.113.9", "appliedAction": "deny", "rules": [{"rule": "950001", "ruleMessage": "SQL Injection Attack"}]},
+                    "httpMessage": {"start": str(1798000000 + i), "method": "GET", "host": "shop.example", "path": f"/p{i}", "status": "403"}}
+        facts = X.sigma_event({"attackData.clientIP": "203.0.113.9", "attackData.appliedAction": "deny", "httpMessage.path": "/p1", "httpMessage.host": "shop.example",
+                               "attackData.rules": '[{"rule": "950001", "ruleMessage": "SQL Injection Attack"}]'})
+        self.assertEqual([facts.get(f"intact.{k}") for k in ("waf", "attack", "source", "site")], ["blocked", "sql injection", "203.0.113.9", "shop.example"])
+        self.assertEqual(levels(json.dumps(event(0))) & {"medium", "high", "critical"}, set())
+
+
+class PathsAsTheRulesWriteThem(unittest.TestCase):
+    def level(self, image, **more):
+        return levels(json.dumps({"timestamp": "2026-12-01T10:00:00Z", "host": "h1", "EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Image": image,
+                                  "ParentImage": "C:\\Windows\\System32\\services.exe", **more})) & {"medium", "high", "critical"}
+
+    def test_windows_own_program_in_other_forms(self):
+        for image in (r"C:\Windows\System32\svchost.exe", r"C:\\Windows\\System32\\svchost.exe", r"\Device\HarddiskVolume3\Windows\System32\svchost.exe", "\\\\?\\C:\\Windows\\System32\\svchost.exe", "svchost.exe"):
+            self.assertEqual(self.level(image, CommandLine="svchost.exe -k netsvcs"), set(), image)
+
+    def test_the_same_program_in_another_folder(self):
+        for image in (r"C:\Users\Public\svchost.exe", r"C:\\Users\\Public\\svchost.exe", r"\Device\HarddiskVolume3\Users\Public\svchost.exe"):
+            self.assertIn("high", self.level(image, CommandLine="svchost.exe -k netsvcs"), image)
+
+
 if __name__ == "__main__":
     unittest.main()

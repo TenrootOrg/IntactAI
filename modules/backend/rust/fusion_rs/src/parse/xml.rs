@@ -371,8 +371,16 @@ fn clean(text: &str) -> String {
 }
 
 fn event_rows(nodes: &[Node], from: usize, names: &mut Names, out: &mut Vec<Row>) {
-    for (i, _) in nodes.iter().enumerate().skip(from).filter(|(_, n)| &*n.tag == "Event") {
-        out.extend(event_row(nodes, i, names));
+    let mut machine: Vec<(Str, Val)> = vec![];
+    for (i, n) in nodes.iter().enumerate().skip(from) {
+        if &*n.tag == "MachineInfo" {                      // ePolicy Orchestrator: the machine stands beside its events
+            machine = nodes[i + 1..n.end].iter().filter(|x| !strip(&x.text).is_empty()).map(|x| (x.tag.clone(), strip(&x.text).into())).collect();
+        } else if &*n.tag == "Event" {
+            out.extend(event_row(nodes, i, names).map(|mut r| {
+                machine.iter().for_each(|(k, v)| r.set_default(k.clone(), v.clone()));
+                r
+            }));
+        }
     }
 }
 

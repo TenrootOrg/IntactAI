@@ -33,6 +33,7 @@ fn scales_from(d: Option<&Bound<'_, PyDict>>) -> PyResult<Scales> {
     for (k, v) in d.map(row_from).transpose()?.unwrap_or_default().0 {
         out.insert(k, match v.as_str() {
             Some("words") => Scale::Words,
+            Some("part") => Scale::Part,
             Some(_) => Scale::Inverted,
             None => Scale::Top(v.number().unwrap_or(0.0)),
         });
@@ -43,6 +44,7 @@ fn scale_val(s: &Scale) -> Val {
     match s {
         Scale::Top(n) => Val::Float(*n),
         Scale::Words => "words".into(),
+        Scale::Part => "part".into(),
         Scale::Inverted => "inverted".into(),
     }
 }

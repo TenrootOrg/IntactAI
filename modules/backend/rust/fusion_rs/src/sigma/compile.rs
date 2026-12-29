@@ -34,6 +34,7 @@ pub struct Rule {
     pub clause: Option<Vec<Need>>,
     pub burst: bool,
     address: bool,
+    folder: bool,
     searches: Vec<Search>,
     trees: Vec<Node>,
 }
@@ -526,6 +527,9 @@ pub fn compile_rule(doc: &Y) -> R<Rule> {
         names: required_names(det, conds),
         // "not from a private network" says nothing about a sign-in without an address
         address: det.get("selection").is_none_or(|s| s.get("IpAddress|cidr").is_none()) && named.iter().any(|(_, v)| v.get("IpAddress|cidr").is_some()),
+        // "not in C:\Windows\System32" says nothing about a program whose folder is not known
+        folder: named.iter().any(|(k, v)| k.text().starts_with("selection") && v.get("Image|endswith").is_some())
+            && named.iter().any(|(k, v)| k.text().starts_with("filter") && ["Image", "Image|startswith", "Image|contains"].iter().any(|f| v.get(f).is_some_and(|l| l.text().contains(":\\")))),
         clause: either(asked),
         burst: !matches!(doc.get("x-intact-burst"), Some(Y::Bool(false))),
         searches,
@@ -537,6 +541,9 @@ impl Rule {
     /// Is one of the conditions true for the row? A search runs only when a condition asks for it.
     pub fn matches(&self, ev: &Event) -> Result<bool, Raised> {
         if self.address && ev.get(n!("IpAddress")).is_none_or(|v| v.blank()) {
+            return Ok(false);
+        }
+        if self.folder && ev.get(n!("Image")).is_none_or(|v| !v.to_text().trim_start_matches('\\').contains(['\\', '/'])) {
             return Ok(false);
         }
         let mut known = Known { rule: self, ev, got: vec![None; self.searches.len()] };

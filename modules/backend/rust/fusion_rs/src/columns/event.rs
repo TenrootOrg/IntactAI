@@ -202,7 +202,37 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
     for (k, v) in facts.0 {
         more.set(k, v);
     }
+    let paths: Vec<(Str, Val)> = raw.iter().filter(|(k, _)| !more.has(k)).chain(more.iter()).filter_map(|(k, v)| {
+        let Val::Str(s) = v else { return None };
+        // (Windows' firewall and Code Integrity write the device in other columns, and their rules ask for it.)
+        let name = k.rsplit('.').next().unwrap_or("");
+        if s.starts_with('\\') && !matches!(name, "Image" | "ParentImage" | "SourceImage" | "TargetImage" | "ImageLoaded" | "TargetFilename" | "NewProcessName" | "ParentProcessName") {
+            return None;
+        }
+        plain_path(s, name == "Image").map(|p| (k.clone(), p.into()))
+    }).collect();
+    paths.into_iter().for_each(|(k, v)| more.set(k, v));
     Ok(Event::More(more))
+}
+
+/// A path as the rules write it. They leave out Windows' own programs by "C:\Windows\System32\": a normal svchost.exe
+/// was an alert when an export said \Device\HarddiskVolume4\Windows\..., \\?\C:\... or doubled each backslash.
+/// None: it is one already. `image`: a program by its name only is the end of a path, "\cmd.exe".
+pub fn plain_path(s: &str, image: bool) -> Option<String> {
+    let b = s.as_bytes();
+    if b.starts_with(b"\\") {
+        const VOLUME: &str = "\\Device\\HarddiskVolume";
+        if s.get(..VOLUME.len()).is_some_and(|p| p.eq_ignore_ascii_case(VOLUME)) {
+            let end = s[VOLUME.len()..].trim_start_matches(|c: char| c.is_ascii_digit());
+            return (end.starts_with('\\') && end.len() < s.len() - VOLUME.len()).then(|| format!("C:{end}"));
+        }
+        return s.strip_prefix("\\\\?\\").filter(|r| r.as_bytes().get(1) == Some(&b':')).map(Into::into);
+    }
+    let at = usize::from(b.first() == Some(&b'"'));
+    if b.get(at + 1..at + 4) == Some(b":\\\\") {
+        return Some(s.replace("\\\\", "\\"));
+    }
+    (image && b.len() > 4 && b[b.len() - 4..].eq_ignore_ascii_case(b".exe") && !s.contains(['\\', '/'])).then(|| format!("\\{s}"))
 }
 
 /// CloudTrail under the column names of the tools that keep it: Athena (lower case), Sentinel, Elastic.
@@ -664,6 +694,10 @@ pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
     let joins = |k: &str| matches!(k, "host" | "user" | "src_ip" | "dst_ip" | "hash" | "domain" | "process" | "url" | "cmdline" | "ips" | "users"
         | "hashes" | "domains");
     if half(count(&|r| r.n.iter().any(|(k, _)| joins(k))), rows.len()) {
+        return Ok(true);
+    }
+    // An alert about a policy or a cloud resource names no person, machine or address: as text, its name and level are lost.
+    if half(count(&|r| ["rule", "severity"].iter().all(|k| r.n.get(k).is_some_and(Val::truthy))), rows.len()) {
         return Ok(true);
     }
     // A cloud audit log of what applications did, a database's log or a firewall's system log names no user, host or

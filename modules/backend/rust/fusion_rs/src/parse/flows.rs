@@ -25,6 +25,44 @@ pub fn of_line(ln: &str) -> Option<Vec<(&'static str, Str)>> {
     Some(vec![("src_ip", from.0.into()), ("src_port", from.1.into()), ("dst_ip", to.0.into()), ("dst_port", to.1.into()), ("action", done.into())])
 }
 
+// Cisco IOS, NX-OS, ASA, FTD: "SW1: *Oct 21 05:12:05.185 PDT: %SYS-5-CONFIG_I: Configured from console by ann on vty0 (10.0.0.9)"
+lazy_re!(CISCO, r"^(.{0,140}?)%[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*-\d-[A-Z0-9_]+:? ");
+lazy_re!(CISCO_TIME, r"(?:(\d{4}) )?([A-Z][a-z]{2}) +(\d{1,2})(?: (\d{4}))? (\d\d:\d\d:\d\d)(?:\.\d+)?(?: [A-Z][\w+-]{1,6})?\s*:?\s*$");
+lazy_re!(CISCO_BY, r"\b(?:by|as) ([\w.\\@$-]{1,64}) on (?:vty|tty|con)");
+lazy_re!(CISCO_USER, concat!(r"\b(?:user(?:name)?|uname)(?:(?: ?[:=] ?| )<?['\x22]?|(?: with username: ))",
+    r"(?!(?:auth\w*|logged|identity|with|name|ip|is|has|from|session|account|access|on|was|failed|console|reset|for|to)\b)([\w.\\@$-]{1,64})"), I);
+lazy_re!(CISCO_FROM, format!(concat!(r"(?:\buser ip ?= ?|\[source: ?|\bip address: |\bip(?: ?= ?| )<?|\bfrom (?:host |ip )?<?|\bremote:|\bsource |\bclient [\w-]+:",
+    r"|\bvty\d+ \(|\bfaddr |\bsrc [\w-]+:){ip}"), ip = IP).as_str(), I);
+
+/// Who, from where, on which device and when, in a line of Cisco's log.
+pub fn cisco(ln: &str) -> Vec<(&'static str, Str)> {
+    let Some(m) = CISCO.begin(ln) else { return vec![] };
+    let mut out: Vec<(&'static str, Str)> = vec![];
+    let mut before = m.get(1).unwrap_or("");
+    if let Some(t) = CISCO_TIME.search(before) {
+        let (mon, day, hms) = (t.get(2).unwrap_or(""), t.get(3).unwrap_or(""), t.get(5).unwrap_or(""));
+        let ts = match t.get(1).or(t.get(4)) {
+            Some(y) => crate::ts::ts_text(&format!("{mon} {day} {y} {hms}")),
+            None => crate::ts::yearless(mon, day, hms),
+        };
+        out.extend(ts.map(|t| ("ts", Str::from(t))));
+        before = &before[..t.start()];
+    }
+    // "fw01 :", "sw01 123: ": the name before the number of the message
+    let name = before.split_whitespace().rev().map(|w| w.trim_matches([':', '*', '.'])).find(|w| !w.is_empty() && !w.bytes().all(|c| c.is_ascii_digit()));
+    if let Some(h) = name.filter(|h| h.starts_with(|c: char| c.is_ascii_alphabetic()) && h.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))) {
+        out.push(("host", h.into()));
+    }
+    let says = &ln[m.end()..];
+    if let Some(u) = CISCO_BY.search(says).and_then(|m| m.get(1)).filter(|u| *u != "console").or_else(|| CISCO_USER.search(says).and_then(|m| m.get(1))) {
+        out.push(("user", u.into()));
+    }
+    if let Some(ip) = CISCO_FROM.search(says).and_then(|m| m.get(1)) {
+        out.push(("src_ip", ip.into()));
+    }
+    out
+}
+
 /// Azure's flow logs of a network security group and of a virtual network: each tuple is a row.
 /// None: this is another file.
 pub fn azure(s: &str, names: &mut Names) -> Option<Vec<Row>> {

@@ -1787,3 +1787,124 @@ detection:
 falsepositives:
 - An administrator who corrects an error in the vault
 level: medium
+---
+title: Mailbox Searched for Passwords by a Script as an Application
+id: 1f68f880-426d-5ae6-b5d7-d2fd16449374
+status: experimental
+description: A script used the sign-in of an application and searched a mailbox for words such as password, secret or API key. Mail products do not search in this way. Somebody who has the secret of the
+  application looks for more accounts. Change the secret and see which mails were read after the search.
+references:
+- https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview
+- https://attack.mitre.org/techniques/T1114/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1114.002
+- attack.t1552
+logsource:
+  product: azure
+  service: intact
+detection:
+  mail:
+    intact.cloud: graph
+    intact.mailbox|re: .+
+    intact.app: 'true'
+    intact.ok: 'true'
+  a:
+    properties.requestUri|re: (?i)[?&](?:\$|%24)search=[^&]*(?:passw|\bpwd\b|passphrase|secret|credential|api(?:[\s+_-]|%20)*key|access(?:[\s+_-]|%20)*key|private(?:[\s+_-]|%20)*key|connection(?:[\s+_-]|%20)*string|\bvpn\b|(?:%22|\b)(?:vpn|pwd|mfa|otp)(?:%22|\b))
+  b:
+    RequestUri|re: (?i)[?&](?:\$|%24)search=[^&]*(?:passw|\bpwd\b|passphrase|secret|credential|api(?:[\s+_-]|%20)*key|access(?:[\s+_-]|%20)*key|private(?:[\s+_-]|%20)*key|connection(?:[\s+_-]|%20)*string|\bvpn\b|(?:%22|\b)(?:vpn|pwd|mfa|otp)(?:%22|\b))
+  by:
+    intact.script: 'true'
+  condition: mail and by and (a or b)
+falsepositives:
+- A search of the security team for passwords in mail
+level: high
+---
+title: Mailbox Searched for Passwords by an Application
+id: c757d20c-6c47-5621-9efc-98b6c04da51a
+status: experimental
+description: An application searched a mailbox for words such as password, secret or API key. Make sure that the company knows this application and that it needs such a search.
+references:
+- https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview
+- https://attack.mitre.org/techniques/T1114/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1114.002
+- attack.t1552
+logsource:
+  product: azure
+  service: intact
+detection:
+  mail:
+    intact.cloud: graph
+    intact.mailbox|re: .+
+    intact.app: 'true'
+    intact.ok: 'true'
+  a:
+    properties.requestUri|re: (?i)[?&](?:\$|%24)search=[^&]*(?:passw|\bpwd\b|passphrase|secret|credential|api(?:[\s+_-]|%20)*key|access(?:[\s+_-]|%20)*key|private(?:[\s+_-]|%20)*key|connection(?:[\s+_-]|%20)*string|\bvpn\b|(?:%22|\b)(?:vpn|pwd|mfa|otp)(?:%22|\b))
+  b:
+    RequestUri|re: (?i)[?&](?:\$|%24)search=[^&]*(?:passw|\bpwd\b|passphrase|secret|credential|api(?:[\s+_-]|%20)*key|access(?:[\s+_-]|%20)*key|private(?:[\s+_-]|%20)*key|connection(?:[\s+_-]|%20)*string|\bvpn\b|(?:%22|\b)(?:vpn|pwd|mfa|otp)(?:%22|\b))
+  by:
+    intact.script: 'true'
+  condition: mail and not by and (a or b)
+falsepositives:
+- A product that looks for passwords in mail
+level: medium
+---
+title: Many Azure Storage Accounts Deleted Within 15 Minutes (counted event)
+name: intact_many_azure_storage_accounts_deleted_within_15_minutes
+id: 02867d57-de2d-54af-9221-b0847a39d77e
+status: experimental
+description: 'Counted by: Many Azure Storage Accounts Deleted Within 15 Minutes'
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/25/storm-3168-agentic-driven-cloud-attacks-using-compromised-service-principals/
+- https://learn.microsoft.com/en-us/azure/storage/common/storage-account-recover
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1490
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: azure
+    intact.op: microsoft.storage/storageaccounts/delete
+    intact.ok: 'true'
+  condition: selection
+level: informational
+---
+title: Many Azure Storage Accounts Deleted Within 15 Minutes
+id: 2994bb5b-2756-5ace-8802-1626d597b540
+status: experimental
+description: One identity deleted 15 or more storage accounts within 15 minutes. All files and backups in them are gone. Stop the identity first. A deleted account can come back for 14 days.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/25/storm-3168-agentic-driven-cloud-attacks-using-compromised-service-principals/
+- https://learn.microsoft.com/en-us/azure/storage/common/storage-account-recover
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1490
+correlation:
+  type: value_count
+  rules:
+  - intact_many_azure_storage_accounts_deleted_within_15_minutes
+  group-by:
+  - intact.actor
+  timespan: 15m
+  condition:
+    gte: 15
+    field: intact.object
+falsepositives:
+- The end of a test environment
+level: high

@@ -186,11 +186,40 @@ pub fn kv_pairs(s: &str) -> Vec<(&str, &str, usize)> {
     out
 }
 
+/// The comma of "UserName=ann, Protocol=Radius" is no part of the name.
 fn bare(v: &str) -> &str {
-    v.trim_matches(['"', '\''])
+    v.strip_suffix(',').filter(|r| !r.is_empty()).unwrap_or(v).trim_matches(['"', '\''])
+}
+
+/// `date=2026-07-26,time=16:51:36,logid="0013"`, the comma form of a firewall: a space for each comma between two pairs.
+fn spaced(line: &str) -> Option<String> {
+    let b = line.as_bytes();
+    let (mut open, mut cuts, mut pairs) = (false, vec![], 0);
+    for (i, c) in b.iter().enumerate() {
+        match c {
+            b'"' => open = !open,
+            b'=' if !open => pairs += 1,
+            b',' if !open => {
+                let n = b[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+                if n > 0 && b.get(i + 1 + n) == Some(&b'=') {
+                    cuts.push(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    // (The commas of one LDAP name are few beside the other pairs.)
+    if cuts.len() < 3 || 10 * cuts.len() < 8 * pairs {
+        return None;
+    }
+    let mut out = line.as_bytes().to_vec();
+    cuts.into_iter().for_each(|i| out[i] = b' ');
+    String::from_utf8(out).ok()
 }
 
 pub fn kv_row(line: &str, c: &mut Cells) -> Line {
+    let other = line.contains(',').then(|| spaced(line)).flatten();
+    let line = other.as_deref().unwrap_or(line);
     let pairs = kv_pairs(line);
     if pairs.len() < 3 {
         return Ok(None);

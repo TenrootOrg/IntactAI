@@ -236,6 +236,14 @@ fn google<'a>(keys: &[(Str, &'a Val)], p: &str, cells: impl Iterator<Item = (&'a
     } else {
         access(&mut out, &k, &low, &service, &who, kind, &project);
         compute(&mut out, &k, &low, &service, &res);
+        if service == "logging.googleapis.com" {
+            // Where a copy of the log goes, or whose key closes it. A project's number does not say which project it is.
+            let there = lower(&k.text(&["request.sink.destination", "request.bucket.cmeksettings.kmskeyname", "request.cmeksettings.kmskeyname"]));
+            let other = there.split_once("projects/").map_or("", |(_, r)| r.split('/').next().unwrap_or(""));
+            if !other.is_empty() && !project.is_empty() && other != project && !other.bytes().all(|b| b.is_ascii_digit()) {
+                out.set("intact.other_project", other.into());
+            }
+        }
         if service == "iamcredentials.googleapis.com" {
             let target = TARGET.search(&res).and_then(|m| m.get(1).map(lower)).unwrap_or_else(|| lower(&t("resource.labels.emailid")));
             if !target.is_empty() && !who.is_empty() {

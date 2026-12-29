@@ -46,7 +46,10 @@ const SQL_COLUMN: &[&str] = &["sqltext", "statement", "statements", "sqlstatemen
     "textdata", "batchtext", "sqlbind", "query"];
 
 lazy_re!(REQUEST, r"([A-Z]{3,10}) (\S+)(?: HTTP/\d(?:\.\d)?)?");
-lazy_re!(NCSA, concat!(r#"(?:^|\s)(\S+) \S+ (\S+) (?:\[\d\d/[A-Z][a-z]{2}/\d{4}[: ][^\]]+\] )?(?:[\w.:-]+ )?"([A-Z]{3,10}) ((?:[^"\s\\]|\\.)(?:[^"\\]|\\.)*?)(?: HTTP/\d(?:\.\d)?)?" (\d{3})"#,
+lazy_re!(NCSA, concat!(r#"(?:^|\s)(\S+) \S+ (\S+) \[\d\d/[A-Z][a-z]{2}/\d{4}[: ][^\]]+\] (?:[\w.:-]+ )?"([A-Z]{3,10}) ((?:[^"\s\\]|\\.)(?:[^"\\]|\\.)*?)(?: HTTP/\d(?:\.\d)?)?" (\d{3})"#,
+    r#"(?: (?:\d+|-)(?: "([^"]*)" "([^"]*)"(?: "([\da-fA-F.:, ]+)")?)?)?"#));
+// Without its date, as a collection of single lines has it: only at the start, with an address
+lazy_re!(UNDATED, concat!(r#"^(\d{1,3}(?:\.\d{1,3}){3}|[\da-fA-F]*:[\da-fA-F:.]+) \S+ (\S+) "([A-Z]{3,10}) ((?:[^"\s\\]|\\.)(?:[^"\\]|\\.)*?)(?: HTTP/\d(?:\.\d)?)?" (\d{3})"#,
     r#"(?: (?:\d+|-)(?: "([^"]*)" "([^"]*)"(?: "([\da-fA-F.:, ]+)")?)?)?"#));
 lazy_re!(ENVOY, r#"\[\d{4}-\d\d-\d\dT[^\]]+\] "([A-Z]{3,10}) ([^"\s]+)[^"]*" (\d{3}) .*? \d+ \d+ (?:\d+|-) (?:\d+|-) "([^"]*)" "([^"]*)" ""#);
 lazy_re!(HAPROXY, r#"(\S+):\d+ \[\d\d/[A-Z][a-z]{2}/\d{4}:[^\]]+\] \S+ \S+/\S+ [\d/+-]+ (\d{3}) \+?\d+ .*"([A-Z]{3,10}) ([^"\s]+)"#);
@@ -197,7 +200,7 @@ fn web_of_line(s: &str, has: Has) -> Option<Row> {
     let (client, method, target, status, agent, referer);
     let mut forwarded = None;
     let own;
-    if let Some(m) = NCSA.search(s) {
+    if let Some(m) = NCSA.search(s).or_else(|| UNDATED.search(s)) {
         (client, method, target, status, referer, agent) = (m.get(1), m.get(3), m.get(4), m.get(5), m.get(6), m.get(7));
         forwarded = m.get(8);
     } else if let Some(m) = UVICORN.search(s) {

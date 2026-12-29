@@ -2030,3 +2030,117 @@ detection:
 falsepositives:
 - A script of a developer with too few rights
 level: medium
+---
+title: GCP Log Sent to Another Place
+id: 37e5feff-5669-5e4a-b1a9-e8aa592ea5b4
+status: experimental
+description: Somebody changed where a log sink writes to. From then on the logs do not arrive at the old place, and the new place gets a copy of each action. Make sure that the new place is yours.
+references:
+- https://unit42.paloaltonetworks.com/cloud-logging-defense-evasion/
+- https://cloud.google.com/logging/docs/export/configure_export_v2
+author: Intact.AI (condition adapted from the cited description)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.collection
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: ConfigServiceV2.UpdateSink
+    intact.ok: 'true'
+    protoPayload.request.updateMask|contains: destination
+  condition: selection
+falsepositives:
+- The move of the log storage
+level: medium
+---
+title: GCP New Log Sink Writes to Another Project
+id: 809c212a-d192-59ca-845c-b54f33acac5c
+status: experimental
+description: 'A new log sink sends the logs of this project to another project. An attacker can do this to see each action in the project. Large companies collect their logs in one project in the same way:
+  make sure that the other project is yours.'
+references:
+- https://unit42.paloaltonetworks.com/cloud-logging-defense-evasion/
+- https://cloud.google.com/logging/docs/export/configure_export_v2
+author: Intact.AI (condition adapted from the cited description)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.discovery
+- attack.t1530
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: ConfigServiceV2.CreateSink
+    intact.ok: 'true'
+    intact.other_project|re: .+
+  condition: selection
+falsepositives:
+- A central project for the logs of the company
+level: medium
+---
+title: GCP Log Storage Closed With a Key of Another Project
+id: 00807b3d-e0a6-556e-ab61-99496184352e
+status: experimental
+description: The storage of the logs now uses an encryption key of another project. The owner of that key can take it away, and then nobody can read the logs. Make sure that the key is yours.
+references:
+- https://unit42.paloaltonetworks.com/cloud-logging-defense-evasion/
+- https://cloud.google.com/logging/docs/export/configure_export_v2
+author: Intact.AI (condition adapted from the cited description)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562.008
+- attack.t1486
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - ConfigServiceV2.UpdateBucket
+    - ConfigServiceV2.UpdateBucketAsync
+    - ConfigServiceV2.CreateBucket
+    - ConfigServiceV2.UpdateCmekSettings
+    intact.ok: 'true'
+    intact.other_project|re: .+
+  condition: selection
+falsepositives:
+- A central project for the keys of the company
+level: high
+---
+title: GCP Audit Log File Written or Deleted by an Account
+id: 6c20c21c-07bf-5c30-b377-ebdcef6a569a
+status: experimental
+description: An account wrote or deleted a file of the audit log in its storage. Only the logging service of Google writes there. A changed or missing file hides what somebody did.
+references:
+- https://unit42.paloaltonetworks.com/cloud-logging-defense-evasion/
+- https://cloud.google.com/logging/docs/export/configure_export_v2
+author: Intact.AI (condition adapted from the cited description)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: ^storage\.objects\.(?:create|delete|update|patch)$
+    intact.ok: 'true'
+    intact.object|re: /objects/(?:.*/)?cloudaudit\.googleapis\.com[/%]
+  service:
+    intact.actor|re: (?i)gcp-sa-logging|cloud-logs@|^cloud-logs
+  no_name:
+    intact.actor|re: ^$
+  condition: selection and not service and not no_name
+falsepositives:
+- A program that deletes old logs or copies them
+level: medium

@@ -50,6 +50,10 @@ def aws(name, at="10:00", who="AKIAEXAMPLEOLD", ip=IP, req=None, resp=None, **kw
             "requestParameters": req, "responseElements": resp, **kw}
 
 
+def log_file(name, at="10:00", bucket="corp-audit", **kw):
+    return aws(name, at, eventSource="s3.amazonaws.com", req={"bucketName": bucket, "key": "AWSLogs/111122223333/CloudTrail/eu-west-1/2026/12/20/a.json.gz"}, **kw)
+
+
 def machine(name, at="10:00", role="app/i-0123456789abcdef0", req=None):
     who = {"type": "AssumedRole", "arn": f"arn:aws:sts::111122223333:assumed-role/{role}", "accountId": "111122223333"}
     return {**aws(name, at, req=req), "eventSource": "ssm.amazonaws.com", "userIdentity": who}
@@ -184,6 +188,11 @@ RULES = {
         [TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW")],
         [[TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW", ip=OFFICE)],                     # the program that got the key
          [aws("CreateAccessKey", "10:02", req={"userName": "ann"}, resp=KEY), aws("GetUser", "10:09", who="AKIAEXAMPLENEW")]]),   # a new key of one's own
+    "AWS Audit Log File Read and Written Back": (
+        [log_file("GetObject"), log_file("PutObject", "10:04")],
+        [[log_file("PutObject"), log_file("GetObject", "10:04")],                                     # CloudTrail's own order
+         [log_file("GetObject"), log_file("PutObject", "10:04", bucket="copy-of-logs")],             # a copy in another place
+         [log_file("GetObject"), log_file("PutObject", "10:04", errorCode="AccessDenied")]]),
     "AWS Machine Read a Protected Value, Then Sent a Command to Other Machines": (
         [machine("GetParameter", req={"name": "/app/key", "withDecryption": True}), machine("SendCommand", "10:01", req={"documentName": "AWS-RunShellScript"})],
         [[machine("GetParameter", req={"name": "/app/key", "withDecryption": False}), machine("SendCommand", "10:01", req={"documentName": "AWS-RunShellScript"})],

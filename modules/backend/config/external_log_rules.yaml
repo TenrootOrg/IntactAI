@@ -101,7 +101,7 @@ native:
 
   - id: named-threat
     reason: "the product named the threat it found (AV / IPS / proxy threat name)"
-    fields: [threatName, threat, virusName, virusNames, virusFound, virus, virusMalware, malwareName, malwareFamily, attack, attackName,
+    fields: [threatName, threat, exploitTechnique, virusName, virusNames, virusFound, virus, virusMalware, malwareName, malwareFamily, attack, attackName,
              threatContentName, detection, signatureMsg, ipsSignature, avName, spywareName]
     match: '(?!(none|n/?a|-|0|unknown|unknown threat|null|not ?found|clean|\(9999\)|allowed)$).*[A-Za-z].*'
     severity: medium
@@ -110,7 +110,7 @@ native:
     only_without_severity: true
     examples:
       fires: [{threatname: "Win32.Backdoor.CobaltStrike"}, {attack: "Backdoor.Cobalt.Strike.Beacon"},
-              {"Threat/Content Name": "Cobalt Strike C2"}]
+              {"Threat/Content Name": "Cobalt Strike C2"}, {exploit_technique: "Exploit/HookBypass", protection_mode: 0}]
       quiet: [{threatname: "None"}, {threat: "-"}, {threatname: "N/A"}, {threat: "Unknown Threat"}]
 
   - id: waf-attack-score
@@ -797,6 +797,131 @@ native:
       fires: [{text: '[**] [1:2010935:3] ET SCAN Suspicious inbound to MSSQL port 1433 [**] [Classification: Potentially Bad Traffic] [Priority: 2] {TCP} 1.2.3.4:1 -> 10.0.0.5:1433'}]
       quiet: [{text: '[**] [1:2002024:20] ET CHAT IRC NICK command [**] [Classification: Misc activity] [Priority: 3] {TCP} 10.0.0.5:1 -> 1.2.3.4:6667'}]
 
+  - id: decoy-service-touched
+    title: "Decoy touched"
+    reason: "an OpenCanary decoy logged a visitor: no user or program needs a decoy. Its own start and stop messages (1000-1999) name no visitor"
+    fields: [logtype]
+    match: '(?!1\d{3}$)\d{4,5}'
+    and:
+      - fields: [node_id]
+        match: '.+'
+      - fields: [src_host]
+        match: '.+'
+    severity: high
+    examples:
+      fires: [{dst_host: "10.0.0.8", dst_port: 22, logtype: 4002, node_id: "files-02", src_host: "10.0.0.31", src_port: 51544}]
+      quiet: [{dst_host: "", logtype: 1001, node_id: "files-02", src_host: ""}, {logtype: 4002, src_host: "10.0.0.31"}]
+
+  - id: decoy-incident
+    title: "Decoy touched"
+    reason: "a decoy machine or a decoy file (a \"canary token\") opened an incident"
+    fields: [incident_id]
+    match: 'incident:.+'
+    and:
+      - fields: [flock_id, canarytoken]
+        match: '.+'
+    severity: high
+    examples:
+      fires: [{incident_id: "incident:sshlogin:0011:10.0.0.31:1720684212", flock_id: "flock:default", description: "SSH Login Attempt"}]
+      quiet: [{incident_id: "INC0012345", description: "SSH Login Attempt"}, {incident_id: "incident:77", description: "Printer"}]
+
+  - id: decoy-network-touched
+    title: "Decoy touched"
+    reason: "a decoy network service, a false document or a false password was used"
+    fields: [logtype]
+    match: '[a-z][a-z0-9_]{1,20}\.\w+'
+    and:
+      - fields: [source]
+        match: 'trapster'
+      - fields: [src_ip]
+        match: '.+'
+    severity: high
+    examples:
+      fires: [{source: "Trapster", logtype: "honeytoken.url", src_ip: "203.0.113.9"}]
+      quiet: [{source: "app", logtype: "http.query", src_ip: "203.0.113.9"}]
+
+  - id: endpoint-attack-technique
+    title: "Endpoint protection saw an attack technique"
+    reason: "the endpoint agent names the technique in the type of the event; its number for the severity counts the other way (0 is the worst)"
+    fields: [TypeComputedMap]
+    match: 'Kerberos\w+|ProcessHollowing|HeapSpray|StackPivot|PpidSpoofing|Ransomware|ProcessAccessWithPrivilegeEscalation|ArpSpoofing|WmiPersistence|AgentOperationCertutil\w+|AgentOperationIoc\w*Match\w*|AgentOperationYara\w*Match\w*'
+    severity: high
+    examples:
+      fires: [{TypeComputedMap: "KerberosPassTheTicket", Severity: 0}, {TypeComputedMap: "AgentOperationYaraFileAnalysisMatch", Severity: 0}]
+      quiet: [{TypeComputedMap: "ProcessExit", Severity: 0}, {TypeComputedMap: "UsbVolumeScanSuccess", Severity: 0}]
+
+  - id: network-detection-critical
+    title: "Network detection product: critical"
+    reason: "the product's analyst or model puts the event into its highest category"
+    fields: [category]
+    match: 'critical'
+    and:
+      - fields: [summariser, pbid]
+        match: '.+'
+    severity: high
+    examples:
+      fires: [{category: "critical", summariser: "HttpAgentSummary", title: "Possible HTTP Command and Control"}, {model.now.category: "Critical", pbid: 26316}]
+      quiet: [{category: "critical", title: "Disk full"}, {category: "informational", summariser: "HttpAgentSummary"}]
+
+  - id: file-disposition-malicious
+    title: "Gateway: malicious file"
+    reason: "the gateway scanned a downloaded file and calls it malicious"
+    fields: [disposition, fileDisposition, ampDisposition]
+    match: 'malicious|malware'
+    severity: medium
+    examples:
+      fires: [{disposition: "malicious", action: "block", url: "http://files.example/a.exe"}]
+      quiet: [{disposition: "clean", action: "allow"}, {disposition: "unknown"}]
+
+  - id: mail-gateway-threat-class
+    title: "Mail gateway: threat in a mail"
+    reason: "the mail gateway files the mail as a threat and says that it found something"
+    fields: [status]
+    match: 'infected|detected'
+    and:
+      - fields: [class]
+        match: 'threat'
+    severity: medium
+    examples:
+      fires: [{class: "THREAT", type: "MultiScan", status: "INFECTED", recipient: "ann@corp.example"}]
+      quiet: [{class: "EVENT", type: "MTA", status: "ACCEPTED"}, {type: "MTA", status: "DETECTED"}]
+
+  - id: mobile-text-message-fraud
+    title: "Fraud by text message"
+    reason: "the protection of the phone reports a text message with a false link or a false manager"
+    fields: [type]
+    match: 'smishing_alert'
+    and:
+      - fields: [change_type]
+        match: 'created'
+    severity: medium
+    examples:
+      fires: [{type: "SMISHING_ALERT", change_type: "CREATED"}]
+      quiet: [{type: "DEVICE", change_type: "CREATED"}, {type: "SMISHING_ALERT", change_type: "UPDATED"}]
+
+  - id: endpoint-inspector-alert
+    title: "Endpoint detection rule fired"
+    reason: "a detection rule of the endpoint product fired; the product calls that level \"warning\""
+    fields: [event_type]
+    match: 'ESET Inspect Alert|EnterpriseInspectorAlert_Event'
+    and:
+      - fields: [severity]
+        match: 'warning'
+    severity: medium
+    examples:
+      fires: [{event_type: "ESET Inspect Alert", severity: "Warning", rulename: "Nslookup wrote a file"}]
+      quiet: [{event_type: "Audit_Event", severity: "Warning"}, {event_type: "ESET Inspect Alert", severity: "Information"}]
+
+  - id: dns-tunnel-of-sensor
+    title: "Network sensor: data in DNS questions"
+    reason: "the network sensor's own log of DNS tunnels: much data in the questions for one domain"
+    fields: [_path]
+    match: 'generic_dns_tunnels'
+    severity: medium
+    examples:
+      fires: [{_path: "generic_dns_tunnels", dns_client: "10.0.0.7", domain: "t.example", bytes: 9632}]
+      quiet: [{_path: "dns", query: "www.example.com"}, {_path: "tunnel"}]
+
   - id: nested-severity
     reason: "a severity written inside a nested result (Chronicle security_result, alert evidence lists)"
     fields: [severity]
@@ -856,6 +981,12 @@ behaviour:
 # own layouts in the local file. A layout with no `columns` names its fields in the
 # line itself, with (?P<name>...) groups.
 layouts:
+  - id: directory-attack-alert
+    reason: "Tenable for Active Directory, syslog: alert, severity and the computers in quotes, then name=value pairs. As text, a DCSync alert had no name and no level"
+    line: '^(?P<syslog_header>[^"]{0,120})"2" "(?P<alert_id>\d+)" "(?P<forest>[^"]*)" "(?P<domain>[^"]*)" "(?P<alert_name>[^"]*)" "(?P<severity>critical|high|medium|low)" "(?P<source_hostname>[^"]*)" "(?P<src_ip>[^"]*)" "(?P<dest_hostname>[^"]*)" "(?P<dst_ip>[^"]*)"(?P<message>.*)$'
+  - id: directory-exposure
+    reason: "The same product's configuration findings: the level says how weak the configuration is, not that somebody attacks"
+    line: '^(?P<syslog_header>[^"]{0,120})"0" "(?P<alert_id>\d+)" "(?P<forest>[^"]*)" "(?P<domain>[^"]*)" "(?P<exposure>[^"]*)" "(?P<exposure_level>critical|high|medium|low)" "(?P<object>[^"]*)" "\d+" "\d+" "(?P<reason>[^"]*)"(?P<message>.*)$'
   - id: suricata-fast
     reason: "Suricata / Snort fast.log. As text, its alerts had no rule name, severity or addresses"
     line: '^(?P<timestamp>\d\d/\d\d/\d{4}-\d\d:\d\d:\d\d)(\.\d+)?\s+(\[(?P<action>Drop|wDrop)\]\s+)?\[\*\*\]\s+\[(?P<signature_id>[\d:]+)\]\s+(?P<signature>.*?)\s+\[\*\*\]\s+(\[Classification: (?P<class>[^\]]*)\]\s+)?\[Priority: (?P<alert_severity>\d+)\]\s+\{(?P<proto>[^}]*)\}\s+(?P<src_ip>[\da-fA-F.:]+?)(:(?P<src_port>\d+))? -> (?P<dst_ip>[\da-fA-F.:]+?)(:(?P<dst_port>\d+))?\s*$'

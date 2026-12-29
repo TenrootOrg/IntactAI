@@ -447,6 +447,7 @@ mod bind {
             for (c, v) in s.iter() {
                 k.scales.insert(c.clone(), match v.as_str() {
                     Some("words") => Scale::Words,
+                    Some("part") => Scale::Part,
                     Some(_) => Scale::Inverted,
                     None => Scale::Top(v.number().unwrap_or(0.0)),
                 });
@@ -506,6 +507,7 @@ mod bind {
         let scales = Row(k.scales.iter().map(|(c, s)| (c.clone(), match s {
             Scale::Top(n) => Val::Float(*n),
             Scale::Words => "words".into(),
+            Scale::Part => "part".into(),
             Scale::Inverted => "inverted".into(),
         })).collect());
         known.set_item("scales", row_to(py, &scales)?)?;

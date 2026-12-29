@@ -303,6 +303,12 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
             by_field[*f].push((*rank, c.name.matches('.').count(), &c.name, i));
         }
     }
+    // CyberArk's audit writes the address of the person into "source"; in other logs that is the machine or the program that sent the row.
+    if cols.iter().any(|c| c.norm == "auditcode") {
+        if let Some((i, c)) = cols.iter().enumerate().find(|(_, c)| c.norm == "source") {
+            by_field[const { field("src_ip") }].push((0, 0, &c.name, i));
+        }
+    }
     by_field.iter_mut().for_each(|l| l.sort_unstable());
 
     let mut out: Vec<(usize, usize)> = Vec::new();         // (field, column)

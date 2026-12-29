@@ -16,6 +16,8 @@ pub enum Scale {
     Top(f64),
     Words,
     Inverted,
+    /// 0.0 to 1.0
+    Part,
 }
 
 /// Severity column -> its scale, from piece to piece of a file
@@ -23,7 +25,10 @@ pub type Scales = FxHashMap<Str, Scale>;
 
 pub fn severity_scale<'a>(col: &str, vals: impl Iterator<Item = &'a Val>) -> Scale {
     // max() as Python counts it: a NaN stays when it is the first
-    let top = vals.filter_map(|v| parse_float(strip(&v.to_text()))).reduce(|a, b| if b > a { b } else { a }).unwrap_or(0.0);
+    let mut part = false;
+    // OCSF: 1 information to 5 critical, 6 fatal, and 99 for "other", which is no level
+    let id = norm(last_part(col)) == "severityid";
+    let top = vals.filter_map(|v| parse_float(strip(&v.to_text()))).filter(|v| !(id && *v == 99.0)).inspect(|v| part |= v.fract() != 0.0).reduce(|a, b| if b > a { b } else { a }).unwrap_or(0.0);
     let own = ["jsonPayload.", "fields.", "body."].iter().find_map(|w| col.strip_prefix(w)).unwrap_or(col);
     let name = norm(own);
     // The systemd journal's syslog level: 6 = information
@@ -38,7 +43,9 @@ pub fn severity_scale<'a>(col: &str, vals: impl Iterator<Item = &'a Val>) -> Sca
         "cefseverity" | "sev" => Scale::Top(10.0),
         // A syslog or a log level (Azure and Windows write 4 for "informational") is no severity scale.
         "level" | "loglevel" | "eventlevel" | "bodylevel" | "pri" | "priority" => Scale::Words,
+        "severityid" if top <= 6.0 => Scale::Top(5.0),
         _ if top > 100.0 => Scale::Words,
+        _ if part && top <= 1.0 => Scale::Part,
         _ => Scale::Top(top),
     }
 }
@@ -65,6 +72,7 @@ pub fn severity(v: &str, scale: Scale) -> Result<Option<&'static str>, Raised> {
     let up_to = |steps: &[(f64, &'static str)], more| steps.iter().find(|(x, _)| n <= *x).map_or(more, |(_, w)| *w);
     Ok(Some(match scale {
         Scale::Words => return Ok(None),
+        Scale::Part => up_to(&[(0.39, "low"), (0.69, "medium"), (0.89, "high")], "critical"),
         Scale::Inverted => match int()? {                  // Snort / Suricata / Firepower: 1 is the worst
             1 => "high",
             2 => "medium",
@@ -72,6 +80,7 @@ pub fn severity(v: &str, scale: Scale) -> Result<Option<&'static str>, Raised> {
             _ => "informational",
         },
         Scale::Top(15.0) => up_to(&[(3.0, "informational"), (6.0, "low"), (9.0, "medium"), (11.0, "high")], "critical"),
+        Scale::Top(t) if t <= 6.0 && n == 99.0 => return Ok(None),
         Scale::Top(t) if t <= 5.0 => ["informational", "low", "medium", "high", "critical"][int()?.saturating_sub(1).clamp(0, 4) as usize],
         Scale::Top(t) if t <= 10.0 => up_to(&[(3.0, "low"), (6.0, "medium"), (8.0, "high")], "critical"),
         _ if n < 40.0 => "low",
@@ -309,6 +318,16 @@ fn nested_hits<'r>(rules: &'r Rules, s: &str, names: &mut FxHashMap<Box<str>, Ke
 /// Has it as many ASCII letters in a row?
 fn letters(s: &str, n: usize) -> bool {
     s.as_bytes().windows(n).any(|w| w.iter().all(u8::is_ascii_alphabetic))
+}
+
+/// A configuration check that passed: its severity says how bad a failure would be, not that something is wrong
+/// (Security Hub, Prowler, Wiz: "severity HIGH, result PASS").
+fn check_passed(r: &Row) -> bool {
+    r.iter().any(|(k, v)| {
+        let Val::Str(s) = v else { return false };
+        let is = |l: &[&str]| l.iter().any(|x| s.eq_ignore_ascii_case(x));
+        is(&["PASS", "PASSED", "COMPLIANT"]) && matches!(&*norm(k), "result" | "status" | "statuscode" | "compliancestatus" | "checkstatus" | "checkresult")
+    }) && r.iter().any(|(k, _)| { let k = norm(k); ["rule", "check", "control", "benchmark", "compliance"].iter().any(|w| k.contains(w)) })
 }
 
 /// `_verdict`: a product's own verdict makes the row a detection
@@ -598,6 +617,9 @@ pub fn normalize(rows: Vec<Row>, mapping: &Mapping, errors: &mut usize, scales: 
         names.read(&r);
         match norm_row(&r, &plan, names) {
             Ok(mut n) => {
+                if check_passed(&r) && rank(&n.text("severity")).unwrap_or(0) > 0 {
+                    n.set("severity", "informational".into());
+                }
                 verdict(&mut n, &hits_of(&r, names));
                 (Item { n, raw: r }, false)
             }

@@ -241,6 +241,9 @@ pub fn indicator_rows<S: AsRef<str> + Sync>(lines: &[S]) -> Vec<Item> {
             if let Some(flow) = super::flows::of_line(ln) {
                 n.0.extend(flow.into_iter().map(|(k, v)| (names.get(k), Val::Str(v))));
             }
+            if ln.contains('%') {
+                super::flows::cisco(ln).into_iter().for_each(|(k, v)| n.set_default(names.get(k), Val::Str(v)));
+            }
             Item { n, raw: Row(vec![(names.get("line"), Val::Int(no as i64)), (names.get("text"), head(ln, 4000).into())]) }
         }).collect()
     }).collect());

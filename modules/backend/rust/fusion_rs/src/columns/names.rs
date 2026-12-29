@@ -16,9 +16,10 @@ pub const FIELDS: [(&str, &str); 18] = [
     ("src_ip", "trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress srcendpointip \
         srcaddr sourceipaddress clientipaddress requestip principalip idorigh actionlocalip localaddressip4 \
         devicelocalip deviceinternalip senderip fromip useripaddress originip ipaddr accessdeviceip \
-        threattargetipv4address localipaddress ip srchost initiatorip"),
+        threattargetipv4address localipaddress ip srchost initiatorip \
+        ipsrc idsrc saddr ipsource srcipaddress connsrcip callingstationid userip metaipaddress remoteaddr originalsrc remoteipdetailsipaddressv4"),
     ("dst_ip", "destinationip destip dstip dst dest destinationaddress serverip sip dstendpointip remoteip \
-        remoteaddress remoteipaddress actionremoteip idresph dstaddr destinationipaddress targetip dsthost responderip"),
+        remoteaddress remoteipaddress actionremoteip idresph dstaddr destinationipaddress targetip dsthost responderip ipdst iddst daddr ipdestination"),
     ("hash", "sha256 sha256hashdata processsha256 actionfilesha256 filesha256 filehashsha256 processhashsha256 \
         sha256hash hashsha256 hash sha1 md5 filehash imphash"),
     ("severity", "severityname severity eventseverity alertseverity threatseverity crlevel risklevelduringsignin \
@@ -28,11 +29,14 @@ pub const FIELDS: [(&str, &str); 18] = [
         suser usr duser deviceusername processuser actoralternateid actoremail actorusername actorsusername \
         useremailaddress principalemail threattargetusername originlogin csusername srcusername srcuser \
         initiatedbyusername accountupn initiatingprocessaccountname targetuseruserid userid login loginname \
-        principal principalname email recipientaddress recipient actor source authorname"),
+        principal principalname email recipientaddress recipient actor source authorname \
+        usrname useroriginator actorname performedbyname sourceuser sourceusername combinedusername metausername lastloggedinusername \
+        agentlastloggedinusername administrator requester susr who"),
     ("host", "endpointhostname computername hostname host computerdnsname devicename dvchostname agentcomputername agentname \
         agenthostname devicehostname computerhostname threattargethostname impactedhost machinename \
         endpointname agentdetectioninfoname metahostname computer endpoint workstation dvchost sourcehost srchostname clienthostname \
-        hostidentifier compromisedentity location source"),
+        hostidentifier compromisedentity location source \
+        logsourcename endpointdevicename sourcehostname shost targethostname srcname pfhost systemtargetname sourcedevicehost"),
     ("domain", "domain dnsquestionname query queryname urldomain clientrequesthost requesthost destinationhostname \
         dhost fqdn sni servername"),
     ("url", "url urlfull requesturl clientrequesturi request uri csuri csuristem urloriginal"),

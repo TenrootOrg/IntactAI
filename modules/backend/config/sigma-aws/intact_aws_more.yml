@@ -1994,3 +1994,68 @@ correlation:
 falsepositives:
 - Several administrators behind the same office address who start their tools together
 level: medium
+---
+title: AWS Audit Log File Written or Deleted by an Account
+id: 803ddb5b-25dd-57a6-a2fc-e1d4868323de
+status: experimental
+description: An account wrote or deleted a file of the audit log (CloudTrail) in its storage. Only CloudTrail itself writes there. A changed or missing file hides what somebody did. Compare the files with
+  the digest files of CloudTrail.
+references:
+- https://unit42.paloaltonetworks.com/cloud-logging-defense-evasion/
+- https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+- attack.t1562.008
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: s3.amazonaws.com
+    eventName:
+    - PutObject
+    - CopyObject
+    - CompleteMultipartUpload
+    - DeleteObject
+    - DeleteObjectVersion
+    requestParameters.key|re: (?:^|/)AWSLogs/(?:o-[a-z0-9]+/)?\d{12}/CloudTrail(?:-Digest)?/
+  service:
+    userIdentity.invokedBy|re: .+
+  service_ip:
+    sourceIPAddress|endswith: .amazonaws.com
+  refused:
+    errorCode|re: .+
+  condition: selection and not service and not service_ip and not refused
+falsepositives:
+- A program that copies the logs of all accounts to one place, or that deletes old logs
+level: medium
+---
+title: AWS New Trail Made
+id: b24bc9b3-1987-5a51-9b3b-f63125e07396
+status: experimental
+description: 'Somebody made a new trail of the audit log (CloudTrail). An attacker can do this to get a copy of each action in the account. Look at the storage that the trail writes to: it must be yours.'
+references:
+- https://unit42.paloaltonetworks.com/cloud-logging-defense-evasion/
+- https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1530
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: cloudtrail.amazonaws.com
+    eventName: CreateTrail
+  refused:
+    errorCode|re: .+
+  condition: selection and not refused
+falsepositives:
+- An administrator who starts the audit log
+level: low

@@ -1995,3 +1995,73 @@ correlation:
 falsepositives:
 - An administrator with few rights who works on this instance
 level: medium
+---
+title: AWS File of a Trail Read
+name: chain_aws_log_file_read
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a61
+status: experimental
+description: An account read a file of the audit log.
+author: Intact.AI
+date: '2026-12-29'
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  read:
+    eventSource: s3.amazonaws.com
+    eventName: GetObject
+    requestParameters.key|re: (?:^|/)AWSLogs/(?:o-[a-z0-9]+/)?\d{12}/CloudTrail(?:-Digest)?/
+  refused:
+    errorCode|re: .+
+  condition: read and not refused
+level: informational
+---
+title: AWS File of a Trail Written
+name: chain_aws_log_file_written
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a62
+status: experimental
+description: An account wrote a file of the audit log.
+author: Intact.AI
+date: '2026-12-29'
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  write:
+    eventSource: s3.amazonaws.com
+    eventName:
+    - PutObject
+    - CompleteMultipartUpload
+    requestParameters.key|re: (?:^|/)AWSLogs/(?:o-[a-z0-9]+/)?\d{12}/CloudTrail(?:-Digest)?/
+  service:
+    userIdentity.invokedBy|re: .+
+  refused:
+    errorCode|re: .+
+  condition: write and not service and not refused
+level: informational
+---
+title: AWS Audit Log File Read and Written Back
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a63
+status: experimental
+description: An account read a file of the audit log (CloudTrail) and then wrote a file with the same name to the same storage. This is how somebody takes own actions out of the log. Compare the file with the digest files of CloudTrail, or with an older version of the file.
+references:
+- https://unit42.paloaltonetworks.com/cloud-logging-defense-evasion/
+- https://attack.mitre.org/techniques/T1565/001/
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.defense-evasion
+- attack.t1070
+- attack.t1565.001
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_aws_log_file_read
+  - chain_aws_log_file_written
+  group-by:
+  - requestParameters.bucketName
+  - requestParameters.key
+  timespan: 1d
+falsepositives:
+- A program that encrypts the old files of the log again
+level: high

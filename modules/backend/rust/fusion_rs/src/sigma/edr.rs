@@ -5,7 +5,7 @@ use super::event::{text, Event, Name};
 use crate::keys::public_ip;
 use crate::json;
 use crate::sigma_name as n;
-use crate::value::{digit, is_space, lower, Row, Str, Val};
+use crate::value::{is_space, lower, Row, Str, Val};
 use crate::own;
 use rayon::prelude::*;
 use std::borrow::Cow;
@@ -86,11 +86,8 @@ fn after<'s>(s: &'s str, prefix: &str) -> Option<&'s str> {
 fn path(p: Option<&Val>) -> Option<Val> {
     let p = p?;
     let t = p.to_text();
-    if let Some(rest) = after(&t, "\\Device\\HarddiskVolume") {
-        let end = rest.trim_start_matches(|c| digit(c).is_some());
-        if end.len() < rest.len() && end.starts_with('\\') {
-            return Some(format!("C:{end}").into());
-        }
+    if let Some(plain) = crate::columns::event::plain_path(&t, false) {
+        return Some(plain.into());
     }
     Some(if p.truthy() { t.into_owned().into() } else { p.clone() })
 }

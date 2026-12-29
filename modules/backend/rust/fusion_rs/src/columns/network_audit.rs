@@ -9,11 +9,11 @@ use std::cell::RefCell;
 
 // -- web application firewall
 const ACTION: &[&str] = &["action", "action_s", "properties.action", "securityaction", "securityactions", "jsonpayload.enforcedsecuritypolicy.outcome",
-    "request_status", "req_status", "act", "deviceaction"];
-const RULE: &[&str] = &["ruleid", "ruleid_s", "properties.ruleid", "rulename", "rulename_s", "properties.rulename"];
-const CLIENT: &[&str] = &["clientip", "clientip_s", "properties.clientip", "httprequest.clientip", "httprequest.remoteip", "ip_client", "src", "sourceip"];
-const URI: &[&str] = &["requesturi", "requesturi_s", "properties.requesturi", "clientrequestpath", "clientrequesturi"];
-const SITE: &[&str] = &["clientrequesthttphost", "hostname_s", "properties.hostname", "host_s", "properties.host", "clientrequesthost", "sourceservicename",
+    "request_status", "req_status", "act", "deviceaction", "attackdata.appliedaction"];
+const RULE: &[&str] = &["ruleid", "ruleid_s", "properties.ruleid", "rulename", "rulename_s", "properties.rulename", "attackdata.rules"];
+const CLIENT: &[&str] = &["clientip", "clientip_s", "properties.clientip", "httprequest.clientip", "httprequest.remoteip", "ip_client", "src", "sourceip", "attackdata.clientip"];
+const URI: &[&str] = &["requesturi", "requesturi_s", "properties.requesturi", "clientrequestpath", "clientrequesturi", "httpmessage.path"];
+const SITE: &[&str] = &["clientrequesthttphost", "hostname_s", "properties.hostname", "host_s", "properties.host", "clientrequesthost", "httpmessage.host", "sourceservicename",
     "http_host", "web_application_name", "vs_name", "destinationhostname", "hostname", "dhost", "dst", "webaclid"];
 /// What names the attack: the rule and its message, never the request (an attacker writes that).
 const WORDS: &[&str] = &["message", "properties.message", "details_msg_s", "properties.details.msg", "details_message_s", "filedetails", "details_file_s",
