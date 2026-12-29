@@ -4,7 +4,7 @@
  *
  * Faceted filter: narrow the fleet by OS + Velociraptor label + online state +
  * name, then include/exclude the *filtered* set ("Select matching (N)" /
- * "Select entire fleet (N)" / "Remove selection"). Selection is a Set model (source of truth) so a client
+ * "Select entire fleet (N)" / "Clear selection"). Selection is a Set model (source of truth) so a client
  * stays selected even while a facet hides its row or it was never loaded.
  *
  * Paged from the server, with no fleet cap (2026-11-25: a 1,000-row cap hid
@@ -67,7 +67,7 @@ class ClientManager {
         this._radioName = `${containerId}-radio`;
         this._refreshing = false;  // a refresh is in flight (repeat clicks ignored)
         this._refreshError = '';   // shown in the bar; the list itself is kept
-        this._loadedAt = null;     // when the fleet was last fetched
+        this._loadedAt = null;     // when the fleet was last fetched (tooltip of Refresh)
 
         // The active case's org changed: this list is another org's fleet now.
         // Drop the selection (those ids are not in the new org) and reload. Only a
@@ -132,7 +132,7 @@ class ClientManager {
 
     /** GET /api/clients. Returns the JSON body, or null on a non-OK answer.
      *  Without `fresh` it is the server's fleet cache (at most 30 s old: one
-     *  Velociraptor query for every picker and tab); the ↻ button asks live. */
+     *  Velociraptor query for every picker and tab); the Refresh button asks live. */
     async _get(params) {
         const q = new URLSearchParams({ include_offline: 'true', ...params });
         const cid = this.caseId && this.caseId();
@@ -195,6 +195,15 @@ class ClientManager {
         this._groups = data.groups || null;
         if (data.facets) this._facets = data.facets;
         this._loadedAt = new Date();
+        this._showUpdateTime();
+    }
+
+    /** The time of the last update is the tooltip of the Refresh button. The button is
+     *  in the header of the module, not in this component. */
+    _showUpdateTime() {
+        const box = (document.getElementById(this.containerId) || {}).parentNode;
+        const button = box && box.querySelector && box.querySelector('button[onclick*="refresh(this)"]');
+        if (button) button.title = `Get the machine list from Velociraptor again. Last update: ${this._loadedAt.toLocaleTimeString()}`;
     }
 
     /** How many selected clients the current filter hides -- the header's
@@ -218,7 +227,7 @@ class ClientManager {
     }
 
     /**
-     * Re-fetch the fleet on demand (the ↻ Refresh button in every picker).
+     * Re-fetch the fleet on demand (the Refresh button in every picker).
      *
      * Keeps everything the operator set: OS/label/online facets, the name
      * filter, and the selection -- except clients that no longer exist, which
@@ -296,9 +305,6 @@ class ClientManager {
         const renderClient = (client) => {
             const isOnline = this._isOnline(client, now);
             const checked = this.selected.has(client.client_id) ? 'checked' : '';
-            const dot = isOnline
-                ? '<span class="inline-block w-2 h-2 bg-green-400 rounded-full"></span>'
-                : '<span class="inline-block w-2 h-2 bg-gray-500 rounded-full"></span>';
             const labels = Array.isArray(client.labels) ? client.labels : [];
             // hostname/os/labels are Velociraptor-reported endpoint metadata —
             // an attacker-renamed/compromised host round-trips this into the
@@ -306,23 +312,20 @@ class ClientManager {
             // previously interpolated raw).
             const safeClientId = escapeHtml(client.client_id || '');
             const safeHostname = escapeHtml(client.hostname || 'Unknown');
-            const safeOs = escapeHtml(client.os || '');
             const labelChips = labels.map(l =>
-                `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-900/50 text-blue-300 border border-blue-800/60">${escapeHtml(l)}</span>`
+                `<span class="text-xs px-1.5 py-0.5 rounded bg-blue-900/50 text-blue-300 border border-blue-800/60">${escapeHtml(l)}</span>`
             ).join(' ');
             return `
                 <label class="flex items-center gap-3 p-2 rounded hover:bg-gray-800 cursor-pointer">
                     <input type="${inputType}"${nameAttr} class="${this.checkboxClass} w-4 h-4 ${inputShape} border-gray-700 bg-gray-900 text-blue-600" value="${safeClientId}" data-hostname="${safeHostname}" ${checked}>
-                    ${dot}
                     <div class="flex-1 min-w-0">
                         <div class="flex items-center gap-2 flex-wrap">
-                            <span class="text-sm text-white">${safeHostname}</span>
-                            <span class="text-xs text-gray-500">${safeOs}</span>
+                            <span class="text-sm text-white" title="Client ID: ${safeClientId}">${safeHostname}</span>
+                            ${isOnline ? '' : '<span class="text-xs text-gray-400">offline</span>'}
                             ${labelChips}
                         </div>
                         ${!isOnline && this.offlineNote ? `<div class="text-xs" style="color:#f87171">${escapeHtml(this.offlineNote)}</div>` : ''}
                     </div>
-                    <span class="text-xs text-gray-600 font-mono truncate">${safeClientId.substring(0, 12)}...</span>
                 </label>
             `;
         };
@@ -332,8 +335,8 @@ class ClientManager {
             const n = (this._groups && typeof this._groups[key] === 'number') ? this._groups[key] : groups[key].length;
             const heading = `
                 <div class="flex items-center gap-2 px-2 pt-2 pb-1 mt-1 border-t border-gray-800 first:border-t-0 first:mt-0 first:pt-0">
-                    <span class="text-xs uppercase tracking-wide text-gray-400 font-semibold">${escapeHtml(key)}</span>
-                    <span class="text-xs text-gray-600">(${n})</span>
+                    <span class="font-semibold" style="font-size:13px">${escapeHtml(key)}</span>
+                    <span class="text-xs text-gray-400">(${n})</span>
                 </div>
             `;
             return heading + groups[key].map(renderClient).join('');
@@ -397,7 +400,7 @@ class ClientManager {
                 ? 'bg-blue-600 text-white border-blue-500'
                 : 'bg-gray-700 text-gray-300 border-gray-600 hover:bg-gray-600';
             // OS and label values are endpoint-reported: escaped in the attribute and the text.
-            return `<button type="button" data-facet="${facet}" data-val="${escapeHtml(val)}" class="text-[11px] px-2 py-0.5 rounded-full border ${cls} transition-colors">${escapeHtml(label)}</button>`;
+            return `<button type="button" data-facet="${facet}" data-val="${escapeHtml(val)}" class="text-xs px-2 py-0.5 rounded-full border ${cls} transition-colors">${escapeHtml(label)}</button>`;
         };
 
         const osChips = osOrder.map(o => chip('os', o, o, this.activeOs.has(o))).join(' ');
@@ -406,20 +409,20 @@ class ClientManager {
 
         // Row 1: facet chips.
         const groups = [];
-        if (osOrder.length) groups.push(`<span class="text-[10px] uppercase tracking-wide text-gray-500 mr-0.5">OS</span>${osChips}`);
-        if (labelOrder.length) groups.push(`<span class="text-[10px] uppercase tracking-wide text-gray-500 mr-0.5">Label</span>${labelChips}`);
+        if (osOrder.length) groups.push(`<span class="text-xs text-gray-400">OS</span>${osChips}`);
+        if (labelOrder.length) groups.push(`<span class="text-xs text-gray-400">Label</span>${labelChips}`);
         groups.push(onlineChip);
-        const chipRow = `<div class="flex flex-wrap items-center gap-1.5">${groups.join('<span class="mx-1 text-gray-700">·</span>')}</div>`;
+        const chipRow = `<div class="flex flex-wrap items-center" style="gap:6px 16px">${groups.map(g => `<div class="flex flex-wrap items-center gap-1.5">${g}</div>`).join('')}</div>`;
 
-        // Row 2: include/exclude (multi-select only) + counts. The ↻ Refresh button
+        // Row 2: include/exclude (multi-select only) + counts. The Refresh button
         // is in each module's header.
         const counts = this._countsText();
         const selectBtns = this.singleSelect ? '' : `
-                <button type="button" data-act="select-shown" class="text-[11px] bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Select matching (${this._filtered})</button>
-                <button type="button" data-act="select-fleet" title="Also selects machines that are offline or that the filter hides" class="text-[11px] bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Select entire fleet (${this.totalClients})</button>
-                <button type="button" data-act="select-none" class="text-[11px] bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Remove selection</button>`;
-        const actions = `<div class="flex flex-wrap gap-2 items-center whitespace-nowrap">${selectBtns}${this._refreshError ? `<span class="text-[11px] text-red-400">${escapeHtml(this._refreshError)}</span>` : ''}</div>`;
-        const actionRow = `<div class="flex items-center justify-between flex-wrap gap-2">${actions}<span class="text-[11px] text-gray-500">${counts}</span></div>`;
+                <button type="button" data-act="select-shown" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Select matching (${this._filtered})</button>
+                <button type="button" data-act="select-fleet" title="Also selects machines that are offline or that the filter hides" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Select entire fleet (${this.totalClients})</button>
+                <button type="button" data-act="select-none" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-0.5 rounded">Clear selection</button>`;
+        const actions = `<div class="flex flex-wrap gap-2 items-center whitespace-nowrap">${selectBtns}${this._refreshError ? `<span class="text-xs text-red-400">${escapeHtml(this._refreshError)}</span>` : ''}</div>`;
+        const actionRow = `<div class="flex items-center justify-between flex-wrap gap-2">${actions}<span class="text-xs text-gray-400">${counts}</span></div>`;
 
         bar.innerHTML = chipRow + actionRow;
     }
@@ -432,16 +435,8 @@ class ClientManager {
     }
 
     _countsText() {
-        const of = `${this._filtered} matching of ${this.totalClients}`;
-        let base = of;
-        if (!this.singleSelect) {
-            base += ` · ${this.selected.size} selected`;
-            if (this._hiddenSelected > 0) base += ` (${this._hiddenSelected} not in this view)`;
-        }
-        if (!this._loadedAt) return base;
-        const p = n => String(n).padStart(2, '0');
-        const t = this._loadedAt;
-        return `${base} · updated ${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())}`;
+        return `${this.selected.size} of ${this.totalClients} machines selected`
+            + (this._hiddenSelected > 0 ? ` (${this._hiddenSelected} not in this view)` : '');
     }
 
     // ------------------------------------------------------------------
@@ -539,10 +534,11 @@ class ClientManager {
     }
 
     /** Ask before acting on many clients: "Select entire fleet" puts the whole
-     *  fleet one click away. */
-    confirmMany(action) {
+     *  fleet one click away. Await it: a promise is always true. */
+    async confirmMany(action) {
         if (this.selected.size <= ClientManager.CONFIRM_ABOVE) return true;
-        return window.confirm(`${action} on ${this.describeSelected()}?\n\nTo change the selection, select Cancel.`);
+        return uiAsk(`${action} on ${this.describeSelected()}?\n\nTo change the selection, select Cancel.`,
+                     { ok: action.split(' ')[0] });          // the verb: Start, Save
     }
 
     /** "N clients (first 10: a, b, …)" -- a dialog that listed every hostname
@@ -595,21 +591,25 @@ ClientManager.FILTER_DEBOUNCE_MS = 200;
 
 window.ClientManager = ClientManager;
 
-/** Before VolWeb ('memory') or Timesketch ('timesketch') starts: ask when the
- *  other one is running. True = go on. A failed check never blocks a start. */
-window.confirmOtherModule = async function (starting) {
+/** Before VolWeb ('memory') or Timesketch ('timesketch') starts: the storage and speed
+ *  warning when the other one is running, or ''. A failed check never blocks a start. */
+window.otherModuleWarning = async function (starting) {
     const other = starting === 'memory' ? 'timesketch' : 'memory';
     const name = { memory: 'VolWeb', timesketch: 'Timesketch' };
     let state;
     try {
         const r = await fetch(`/api/dashboard/module-running/${other}`);
         state = r.ok ? await r.json() : {};
-    } catch (_) { return true; }
-    if (!state.running) return true;
+    } catch (_) { return ''; }
+    if (!state.running) return '';
     const free = state.free_gb == null ? '' : ` ${state.free_gb} GB is free now.`;
-    return window.confirm(
-        `${name[other]} is already running.\n\n`
-        + `IMPORTANT: make sure the Intact server has enough free storage for both.${free}\n\n`
-        + `Both use much RAM and storage. If they run at the same time, they are slower.\n\n`
-        + `Start ${name[starting]} anyway?`);
+    return `${name[other]} is already running. Make sure that the Intact server has enough free storage for both.${free}\n\n`
+        + 'Both use much RAM and storage. If they run at the same time, they are slower.';
+};
+
+/** The same warning as a question. True = go on. */
+window.confirmOtherModule = async function (starting) {
+    const warning = await window.otherModuleWarning(starting);
+    if (!warning) return true;
+    return uiAsk(`Start ${starting === 'memory' ? 'VolWeb' : 'Timesketch'}?\n\n${warning}`, { ok: 'Start' });
 };

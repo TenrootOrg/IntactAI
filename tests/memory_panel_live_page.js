@@ -3,7 +3,7 @@
 // Written after a layered run failed on the operator's FIRST click while every
 // test I had was green: I had only ever dispatched plugins-only runs, by hand,
 // through the API. The page picks the mode itself from the blueprint plus the
-// "Include YARA" checkbox, so the shape the page sends is the thing that was
+// "Run YARA rules" checkbox, so the shape the page sends is the thing that was
 // never tested.
 //
 // This boots index.html in jsdom with the real partial loader, the real Alpine
@@ -173,7 +173,7 @@ const shown = (win, el) => {
   const doc = win.document;
   const store = win.Alpine.store('memory');
   // Scoped to the Memory panel on purpose: the Velociraptor panel has its own
-  // "Add to Case" button, and a document-wide search clicked THAT -- which is
+  // "Add to case" button, and a document-wide search clicked THAT -- which is
   // exactly the sort of thing a fake-DOM harness never notices.
   const byText = (t) => [...doc.querySelectorAll('[data-automation-tab="modules-memory"] button')]
     .find(b => (b.textContent || '').trim().startsWith(t));
@@ -232,9 +232,9 @@ const shown = (win, el) => {
     await sleep(200);
     const txt = (doc.querySelector('[x-show="memoryTab === \'symbols\'"]') || doc.body).textContent;
     check(/On the Intact server/.test(txt), 'the "On this appliance" card is shown');
-    check(store.symLib.packs.every(p => p.dated) && (!store.symLib.packs.length || /pack last updated/.test(txt)),
+    check(store.symLib.packs.every(p => p.dated) && (!store.symLib.packs.length || /Last update/.test(txt)),
           `each pack shows the date of its last update (${store.symLib.packs.map(p => p.name + ' ' + p.dated).join(', ') || 'no pack'})`);
-    check(/per-kernel table/.test(txt), 'the per-kernel count is shown');
+    check(/Tables for single Windows builds/.test(txt), 'the count of single tables is shown');
     check(/Symbol index:/.test(txt) && store.symIndexState() !== 'unknown', `the index state is shown (${store.symIndexLabel()})`);
   }
 
@@ -262,10 +262,10 @@ const shown = (win, el) => {
   console.log('\n-- acquire: the button sends what the form says --');
   store.blueprintId = curated; store.includeYara = true; store.keepDump = true;
   dispatched.length = 0;
-  byText('Acquire & Extract').click();
+  byText('Acquire and analyze').click();
   await sleep(600);
   const acq = dispatched.find(d => d.url.endsWith('/api/memory/run'));
-  check(!!acq, 'pressing Acquire & Extract POSTs /api/memory/run');
+  check(!!acq, 'pressing Acquire and analyze POSTs /api/memory/run');
   if (acq) {
     check(acq.body.mode === 'layered', `it sends mode=layered (sent ${acq.body.mode})`);
     check(acq.body.keep_dump === true, `it sends keep_dump=true (sent ${acq.body.keep_dump})`);
@@ -280,16 +280,16 @@ const shown = (win, el) => {
   console.log(`   kept images on the appliance: ${store.dumps.length}`);
   if (store.dumps.length) {
     const d = store.dumps[0];
-    check(typeof store.dumpLabel(d) === 'string' && store.dumpLabel(d).length > 0,
-          `each row renders a label ("${store.dumpLabel(d)}")`);
+    check([store.dumpSize(d), store.dumpDate(d), store.dumpMachine(d)].every(Boolean),
+          `each row shows size, date and machine ("${store.dumpMachine(d)}")`);
     store.selectedDump = d.name;
     store.includeYara = true;
     await sleep(100);
     dispatched.length = 0;
-    byText('Analyze this image').click();
+    byText('Analyze image').click();
     await sleep(600);
     const re = dispatched.find(x => x.url.endsWith('/api/memory/run'));
-    check(!!re, 'pressing Analyze this image POSTs /api/memory/run');
+    check(!!re, 'pressing Analyze image POSTs /api/memory/run');
     if (re) {
       check(re.body.dump_path === d.name, 'it sends the picked dump_path');
       check(!re.body.client_id, 'it does NOT also send a client_id (the server refuses both)');
@@ -307,11 +307,11 @@ const shown = (win, el) => {
   store.blueprintId = curated; store.includeYara = false; store.keepDump = false;
   await sleep(100);
   dispatched.length = 0;
-  byText('Upload & Analyze').click();
+  byText('Upload and analyze').click();
   await sleep(800);
   const tabAfter = win.Alpine.store('app').currentTab;
   const up = dispatched.find(d => /uploads/.test(d.url));
-  check(!!up, 'pressing Upload & Analyze starts a RESUMABLE upload, not a giant POST');
+  check(!!up, 'pressing Upload and analyze starts a RESUMABLE upload, not a giant POST');
   if (up) {
     check(up.body.purpose === 'memory', `it uploads with purpose=memory (${up.body.purpose})`);
     check(up.body.mode === 'plugin', `it sends the derived mode (${up.body.mode})`);
@@ -334,8 +334,8 @@ const shown = (win, el) => {
   store.adoptId = 'memory_1790012609712';
   await sleep(50);
   dispatched.length = 0;
-  const addBtn = byText('Add to Case');
-  check(!!addBtn, 'the Add to Case button exists');
+  const addBtn = byText('Copy findings to this case');
+  check(!!addBtn, 'the "Copy findings to this case" button exists');
   // This one is relayed for real: it is a read-only refusal for an id that does
   // not exist, and proving the page surfaces the server's message matters.
   if (addBtn) { addBtn.click(); await sleep(4000); }

@@ -9,8 +9,8 @@ Workflows reload is real.
 - memory.js called Alpine.store('workflows').refresh(), which does not exist
   (the store has load()), and carried a poller nothing ever started.
 
-The real x-data methods / store are run in plain node with stubbed fetch, alert
-and $store -- jsdom is not installed on most boxes, so the live-page harnesses skip.
+The real x-data methods / store are run in plain node with stubbed fetch, message
+functions and $store -- jsdom is not installed on most boxes, so the live-page harnesses skip.
 """
 
 import json
@@ -42,7 +42,10 @@ DRIVER = r"""
 const [objSrc, method, responses] = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const out = { alerts: [], tabs: [], calls: [] };
 let i = 0;
-global.alert = m => out.alerts.push(String(m));
+for (const f of ['uiNotice', 'uiFormError', 'uiFieldError']) global[f] = (...a) => out.alerts.push(String(f === 'uiNotice' ? a[0] : a[1]));
+global.uiClearErrors = () => {};
+global.automationError = (work, reason) => `Intact could not ${work}. ${reason}`;
+global.document = { getElementById: () => null };
 global.console.error = () => {};
 global.cloudTimeFilter = () => ({ filter: {} });
 global.FormData = class { append() {} };
@@ -115,8 +118,7 @@ class TestCloudFailuresAreShown(unittest.TestCase):
                 self.assertEqual((out["tabs"], out["alerts"]), (["workflows"], []))
 
     def test_aws_offline_input_locked_while_running(self):
-        tag = re.search(r'<input type="file" @change="uploadAwsLogs\(\$event\)"[^>]*>',
-                        _read("partials/aws.html"), re.S)
+        tag = re.search(r'<input type="file" id="aws-upload"[^>]*>', _read("partials/aws.html"), re.S)
         self.assertIsNotNone(tag)
         self.assertIn(':disabled="awsRunning"', tag.group(0))
 

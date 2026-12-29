@@ -614,9 +614,10 @@ class TestEveryRegistryKnowsTheType(unittest.TestCase):
         self.assertIn(f'"{TYPE}"', read(APP).split("_REAP_TYPES")[1].split("}")[0])
 
     def test_workflows_ui_knows_it(self):
-        self.assertIn(f"{TYPE}:", read(JS), "needs a colour or the chip reads black-on-dark")
+        self.assertIn(f"{TYPE}:", read(JS), "needs a name, or the list shows the raw type")
         html = read(HTML)
-        self.assertIn(f'value="{TYPE}"', html, "needs a type-filter option")
+        self.assertIn(TYPE + ":", read(JS).split("FILTER_TYPES: {")[1].split("}")[0], "needs a type-filter option")
+        self.assertIn("in $store.workflows.FILTER_TYPES", html)
         self.assertIn(f"'{TYPE}'].includes(run.type)", html,
                       "an adopted hunt keeps collecting — Fetch results must be offered")
 
@@ -627,7 +628,7 @@ class TestTheOperatorCanFindIt(unittest.TestCase):
 
     def test_the_tab_exists(self):
         panel = read(PANEL)
-        self.assertIn("forensicsTab = 'adopt'", panel)
+        self.assertIn("openTab('adopt')", panel)
         self.assertIn("forensicsTab === 'adopt'", panel)
         self.assertIn('id="adopt-id"', panel)
         self.assertNotIn('id="adopt-client-id"', panel)
@@ -637,8 +638,7 @@ class TestTheOperatorCanFindIt(unittest.TestCase):
         # endpoint. An operator who thinks it might will not use it during an
         # incident.
         panel = read(PANEL).lower()
-        self.assertTrue("intact collects nothing from the machine" in panel
-                        or "no collection is started" in panel)
+        self.assertIn("it collects nothing from the machine", panel)
 
     def test_it_hands_off_to_the_workflows_tab(self):
         # Progress, the full log and Stop belong on the run row like every other
@@ -788,8 +788,8 @@ class TestThePanelOffersWorkflowIds(unittest.TestCase):
 
     def test_the_same_box_says_it_takes_a_workflow_id(self):
         panel = read(PANEL)
-        self.assertIn("Workflow ID", panel)
-        self.assertIn("Workflows page", panel)
+        self.assertIn("Flow ID, hunt ID or workflow ID", panel)
+        self.assertIn("a workflow ID from Workflows", panel)
         self.assertEqual(1, panel.count('id="adopt-id"'), "one box, not a second field")
 
     def test_the_page_reports_a_multi_collection_pull(self):

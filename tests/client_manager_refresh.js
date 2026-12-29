@@ -16,7 +16,9 @@ function el() {
 }
 function makePage() {
   const container = el();
-  const parent = { insertBefore: (n) => { parent.bar = n; } };
+  // The button of the page: the update time is in its tooltip.
+  const button = { title: '' };
+  const parent = { insertBefore: (n) => { parent.bar = n; }, button, querySelector: s => (/refresh\(this\)/.test(s) ? button : null) };
   container.parentNode = parent;
   const doc = { getElementById: id => (id === 'list' ? container : null), createElement: () => el() };
   return { container, parent, doc };
@@ -75,7 +77,7 @@ async function build(opts = {}) {
     assert(t.m.activeOs.has('Windows') && t.m.search === 'a', 'facets and search are kept');
     assert(t.page.container.innerHTML.includes('ALPHA-NEW'), 'a newly enrolled client appears');
     assert(!t.page.container.innerHTML.includes('>B<'), 'the removed client is gone from the list');
-    assert(/updated \d\d:\d\d:\d\d/.test(t.page.parent.bar.innerHTML), 'the bar says when it was updated');
+    assert(/Last update: \d+:\d\d:\d\d/.test(t.page.parent.button.title), 'the tooltip of Refresh says when it was updated');
   }
 
   // 3. a failed refresh keeps the list and says so, and a later refresh recovers
@@ -98,13 +100,13 @@ async function build(opts = {}) {
     await t.m.load();
     t.serve(client('C.1', 'A'), client('C.9', 'NEW-ONE'));
     t.faults.push({ delay: 30 });
-    const button = { textContent: '↻ Refresh', disabled: false };
+    const button = { textContent: 'Refresh', disabled: false };
     const a = t.m.refresh(button), b = t.m.refresh(button);
     assert.strictEqual(button.textContent, 'In progress…', 'the button says it is working');
     assert.strictEqual(button.disabled, true, 'the button is disabled while working');
     await Promise.all([a, b]);
     assert.strictEqual(t.calls(), 2, 'one load + one refresh, not two refreshes');
-    assert.strictEqual(button.textContent, '↻ Refresh', 'the label comes back');
+    assert.strictEqual(button.textContent, 'Refresh', 'the label comes back');
     assert.strictEqual(button.disabled, false, 'the button is usable again');
     assert(t.page.container.innerHTML.includes('NEW-ONE'), 'the refresh reloaded the list');
   }
@@ -115,9 +117,9 @@ async function build(opts = {}) {
     t.serve(client('C.1', 'A'));
     await t.m.load();
     t.faults.push(new Error('network down'));
-    const button = { textContent: '↻ Refresh', disabled: false };
+    const button = { textContent: 'Refresh', disabled: false };
     await t.m.refresh(button);
-    assert.strictEqual(button.textContent, '↻ Refresh');
+    assert.strictEqual(button.textContent, 'Refresh');
     assert.strictEqual(button.disabled, false);
   }
   console.log('client manager refresh: all checks pass');

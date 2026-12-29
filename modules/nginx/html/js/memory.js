@@ -34,6 +34,7 @@ document.addEventListener('alpine:init', () => {
         includeYara: true,        // independent of blueprint — adds yarascan layer
         // Symbol tables tab: the upload's state and the line under the button
         symUploading: false,
+        symFileName: '',       // the file selected in the upload area
         symLib: null,          // GET /api/memory/symbols: packs (+ their own date), kernels, index
         symLibErr: '',
         symLibLoading: false,
@@ -58,8 +59,8 @@ document.addEventListener('alpine:init', () => {
         // sensible group out of the box without having to type one.
         caseName: 'Volatile Memory ' + new Date().toISOString().split('T')[0],
         selectedClient: '',
-        // Advanced-timeouts disclosure (closed by default). Operators
-        // bump these for very large dumps or slow hardware. Blank or
+        // "Advanced settings" (closed by default). Operators increase the
+        // timeouts for very large dumps or slow hardware. Blank or
         // zero → use server-side default.
         timeoutsOpen: false,
         acquireTimeoutS: null,
@@ -68,6 +69,11 @@ document.addEventListener('alpine:init', () => {
         // This run's CPU cap for the acquisition. The panel fills it with the
         // blueprint's value whenever the blueprint changes; it stays editable.
         cpuLimit: null,
+        /** "Reset to blueprint defaults" shows only while a field holds a value. */
+        settingsChanged() {
+            return [this.acquireTimeoutS, this.pluginTimeoutS, this.yarascanTimeoutS, this.cpuLimit]
+                .some(v => v !== null && v !== undefined && v !== '');
+        },
         blueprintCpu() {
             const bp = this.selectedBlueprint();
             return (bp && bp.settings && bp.settings.cpu_limit) || 50;
@@ -112,6 +118,14 @@ document.addEventListener('alpine:init', () => {
                 window.memoryClientManager = memoryClientManager;
             }
             await Promise.all([this.refreshClients(), this.refreshBlueprints(), this.loadDumps()]);
+        },
+
+        /** The two upload areas. The page calls this once: its elements must exist. */
+        initUploads() {
+            initUploadArea('memory-dropzone', 'memory-upload-file', files => this.setUploadFile(files[0]));
+            initUploadArea('memory-sym-dropzone', 'memory-sym-file', files => {
+                this.symFileName = files[0] ? files[0].name : ''; this.symMsg = '';
+            });
         },
 
         async refreshClients() {
@@ -168,18 +182,23 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
-        dumpLabel(d) {
-            const gb = (d.size_bytes / (1024 * 1024 * 1024));
-            const size = gb >= 1 ? gb.toFixed(1) + ' GB'
-                                 : Math.round(d.size_bytes / (1024 * 1024)) + ' MB';
+        // The columns of the table of kept images.
+        dumpSize(d) {
+            const gb = d.size_bytes / 1073741824;
+            return gb >= 1 ? gb.toFixed(1) + ' GB' : Math.round(d.size_bytes / 1048576) + ' MB';
+        },
+        dumpDate(d) {
             // added_at is the date the image arrived (also in its file name)
-            const when = d.added_at ? d.added_at.replace('_', ' ').replace(/(\d\d)(\d\d)(\d\d)$/, '$1:$2:$3') + ' UTC'
-                       : (d.mtime ? new Date(d.mtime * 1000).toLocaleString() : '');
-            const how = { upload: 'uploaded', velociraptor: 'acquired', migrated: 'kept from before' }[d.source] || '';
-            const o = d.origin;
-            const from = o && (o.client_name || o.run_id) ? `from ${o.client_name || o.run_id}` : 'origin unknown';
-            const dup = d.also_arrived ? `uploaded ${d.also_arrived + 1} times, one copy kept` : '';
-            return [size, [how, when].filter(Boolean).join(' '), from, dup].filter(Boolean).join(' · ');
+            return d.added_at ? d.added_at.replace('_', ' ').replace(/(\d\d)(\d\d)(\d\d)$/, '$1:$2:$3') + ' UTC'
+                 : d.mtime ? new Date(d.mtime * 1000).toLocaleString() : 'not available';
+        },
+        dumpMachine(d) {
+            const o = d.origin || {}, name = o.client_name || o.run_id || 'not available';
+            const how = { upload: 'uploaded', velociraptor: 'acquired', migrated: 'kept before the upgrade' }[d.source];
+            return how ? `${name} (${how})` : name;
+        },
+        dumpNote(d) {
+            return d.also_arrived ? `This image was uploaded ${d.also_arrived + 1} times. Intact keeps one copy.` : '';
         },
 
         // ---- Symbol tables (air-gapped analysis) ----------------------
@@ -256,6 +275,7 @@ document.addEventListener('alpine:init', () => {
             });
             uploader.upload(f);
             input.value = '';
+            this.symFileName = '';
             this.symMsgOk = true;
             this.symMsg = 'Upload in progress…';
         },
@@ -268,20 +288,20 @@ document.addEventListener('alpine:init', () => {
             const owner = o.case_id ? `Kept by case "${o.case_name || o.case_id}"`
                                        + (o.case_id === active ? ' (the active case).' : ' (NOT the active case). Only an Admin can delete it.')
                                     : 'The case that kept it is not known. Only an Admin can delete it.';
-            if (!confirm(`Delete ${d.name} (${this.dumpLabel(d)})?\n\n${owner}\n\nIntact deletes the image from the Intact server. `
-                         + 'Completed analyses keep their results.')) return;
+            if (!await uiAsk(`Delete the image "${d.name}"?\n\nMachine: ${this.dumpMachine(d)}. Size: ${this.dumpSize(d)}. ${owner}\n\n`
+                             + 'You cannot get the image back. Completed analyses keep their results.', { ok: 'Delete', danger: true })) return;
             try {
                 const r = await fetch('/api/memory/dumps/' + encodeURIComponent(d.name), { method: 'DELETE' });
                 const j = await r.json().catch(() => ({}));
-                if (!r.ok) { alert(j.error || ('Intact could not delete the image (HTTP ' + r.status + ').')); return; }
-            } catch (e) { alert('No connection to the Intact server: ' + (e && e.message || e)); return; }
+                if (!r.ok) { uiNotice(automationError('delete the image', j.error || 'HTTP ' + r.status), 'error'); return; }
+            } catch (e) { uiNotice('No connection to the Intact server: ' + (e && e.message || e), 'error'); return; }
             await this.loadDumps();
         },
 
         async startReuse() {
             if (!this.selectedDump) { this.reuseStatus = 'Select an image first.'; return; }
             const badTimeout = this.timeoutError();
-            if (badTimeout) { this.reuseStatus = badTimeout; return; }
+            if (badTimeout) { this.reuseStatus = badTimeout; this.timeoutsOpen = true; return; }
             this.dispatching = true;
             if (!await confirmOtherModule('memory')) { this.dispatching = false; return; }
             this.reuseStatus = '';
@@ -300,13 +320,12 @@ document.addEventListener('alpine:init', () => {
                 });
                 const j = await r.json();
                 if (!r.ok || !j.run_id) {
-                    this.reuseStatus = j.error || `HTTP ${r.status}`;
+                    this.reuseStatus = automationError('start the analysis', j.error || `HTTP ${r.status}`);
                     return;
                 }
-                this.reuseStatus = `Started: ${j.run_id}`;
                 if (Alpine.store('app')?.switchTab) Alpine.store('app').switchTab('workflows');
             } catch (e) {
-                this.reuseStatus = String(e);
+                this.reuseStatus = automationError('start the analysis', e.message);
             } finally {
                 this.dispatching = false;
             }
@@ -330,7 +349,7 @@ document.addEventListener('alpine:init', () => {
                 const j = await r.json();
                 if (!r.ok || !j.run_id) {
                     this.adoptFailed = true;
-                    this.adoptStatus = j.error || `HTTP ${r.status}`;
+                    this.adoptStatus = automationError('copy the findings', j.error || `HTTP ${r.status}`);
                     return;
                 }
                 this.adoptStatus = `Copied ${j.plugin_rows} plugin rows and ${j.yara_hits} YARA hits. Workflows opens now.`;
@@ -340,7 +359,7 @@ document.addEventListener('alpine:init', () => {
                 }, 1200);
             } catch (e) {
                 this.adoptFailed = true;
-                this.adoptStatus = String(e);
+                this.adoptStatus = automationError('copy the findings', e.message);
             } finally {
                 this.adopting = false;
             }
@@ -366,10 +385,11 @@ document.addEventListener('alpine:init', () => {
             const cpu = (this.cpuLimit === null || this.cpuLimit === '') ? this.blueprintCpu() : Number(this.cpuLimit);
             if (!Number.isInteger(cpu) || cpu < 1 || cpu > 100) {
                 this.lastStatus = 'CPU (%) must be a whole number between 1 and 100.';
+                this.timeoutsOpen = true;
                 return;
             }
             const badTimeout = this.timeoutError([this.acquireTimeoutS, 'Acquisition timeout']);
-            if (badTimeout) { this.lastStatus = badTimeout; return; }
+            if (badTimeout) { this.lastStatus = badTimeout; this.timeoutsOpen = true; return; }
             const c = (memoryClientManager && memoryClientManager.getClient(this.selectedClient)) || {};
             // Windows.Memory.Acquisition runs on Windows only: a Linux client was sent
             // the flow without a word and the run came back empty (C-064).
@@ -407,19 +427,18 @@ document.addEventListener('alpine:init', () => {
                 });
                 const j = await r.json();
                 if (!r.ok || !j.run_id) {
-                    this.lastStatus = j.error || `HTTP ${r.status}`;
+                    this.lastStatus = automationError('start the acquisition', j.error || `HTTP ${r.status}`);
                     return;
                 }
                 this.currentRunId = j.run_id;
-                this.lastStatus = `Started: ${j.run_id}`;
                 // Run status lives on the Workflows page like every other
                 // module; switchTab('workflows') reloads it.
                 if (Alpine.store('app')?.switchTab) {
                     Alpine.store('app').switchTab('workflows');
                 }
-                if (j.warning) alert(`The workflow started.\n\n${j.warning}.`);
+                if (j.warning) uiNotice(`The workflow started.\n${j.warning}.`, 'warning');
             } catch (e) {
-                this.lastStatus = String(e);
+                this.lastStatus = automationError('start the acquisition', e.message);
             } finally {
                 this.dispatching = false;
             }
@@ -465,7 +484,7 @@ document.addEventListener('alpine:init', () => {
         async startUpload() {
             if (!this.uploadFile) return;                 // the button is disabled anyway
             if (typeof tus === 'undefined' || typeof TusUploader === 'undefined') {
-                alert('The upload component is not available. Reload the page.');
+                uiNotice('The upload component is not available. Reload the page.', 'error');
                 return;
             }
             this.uploading = true;
@@ -496,9 +515,9 @@ document.addEventListener('alpine:init', () => {
                 onError: (error) => {
                     // A refusal (wrong file type) arrives before onAccepted, while the
                     // operator is still here; a later failure finds them on Workflows,
-                    // where an alert is what reaches them. Same as the Velociraptor import.
+                    // where a message box is what reaches them. Same as the Velociraptor import.
                     this.uploading = false;
-                    alert(`Memory upload failed: ${(error && error.message) || error}`);
+                    uiNotice(`Memory upload failed: ${(error && error.message) || error}`, 'error');
                 },
                 // System-guard block or Workflows Stop: neither reaches onError.
                 onCancel: () => { this.uploading = false; },

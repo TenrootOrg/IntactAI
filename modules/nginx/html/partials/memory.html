@@ -1,50 +1,36 @@
             <div x-show="$store.app.currentTab === 'modules-memory'" data-automation-tab="modules-memory" x-transition class="tab-panel"
-                 x-data="{ memoryTab: 'acquire' }">
-                <div class="flex items-center justify-between mb-2">
-                    <h2 class="text-3xl font-bold text-white">Volatile Memory</h2>
-                </div>
+                 x-data="{ memoryTab: 'acquire' }"
+                 x-init="TabReset.address('modules-memory', ['acquire', 'reuse', 'upload', 'adopt', 'symbols'], () => memoryTab, n => { memoryTab = n; });
+                         $watch('memoryTab', n => {
+                             $store.app.setSub('modules-memory', n);
+                             if (n === 'reuse') $store.memory.loadDumps();
+                             if (n === 'symbols') $store.memory.loadSymbols();
+                         });
+                         $store.memory.initUploads()">
+                <h2 class="text-3xl font-bold text-white mb-2">Volatile Memory</h2>
 
-                <!-- Memory page needs BOTH VolWeb (Volatility 3 + YARA analysis
-                     engine) AND Velociraptor (Windows.Memory.Acquisition artifact
-                     dispatch). Show distinct banners so the operator knows which
-                     side is down. Operator-supplied dump upload still works
-                     without Velociraptor — Velo is only needed for endpoint
-                     acquisition. -->
+                <!-- This page needs VolWeb (Volatility 3 and YARA) and Velociraptor (the acquisition
+                     from a machine). Each has its own message. An upload works without Velociraptor. -->
                 <div x-show="$store.services.statuses['volweb'] === 'stopped'"
-                     class="bg-yellow-900/30 border border-yellow-700 rounded-lg p-4 mb-4 flex items-start gap-3">
-                    <svg class="w-6 h-6 text-yellow-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                     class="bg-yellow-900/30 border border-yellow-700 rounded-lg p-3 mb-4 flex items-start gap-3">
+                    <svg class="w-6 h-6 text-yellow-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
                     </svg>
-                    <div>
-                        <p class="font-semibold text-yellow-200">VolWeb is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">Volatility 3 plugins and YARA scans fail until the VolWeb backend container runs. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_volweb_backend</code>.</p>
-                    </div>
+                    <p class="text-sm text-yellow-100/80"><b class="text-yellow-200">VolWeb is stopped.</b> Volatility 3 plugins and YARA scans fail. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_volweb_backend</code> on the Intact server.</p>
                 </div>
                 <div x-show="$store.services.statuses['velociraptor'] === 'stopped'"
-                     class="bg-yellow-900/30 border border-yellow-700 rounded-lg p-4 mb-6 flex items-start gap-3">
-                    <svg class="w-6 h-6 text-yellow-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                     class="bg-yellow-900/30 border border-yellow-700 rounded-lg p-3 mb-4 flex items-start gap-3">
+                    <svg class="w-6 h-6 text-yellow-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
                     </svg>
-                    <div>
-                        <p class="font-semibold text-yellow-200">Velociraptor is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">Memory acquisition from a machine uses the <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">Windows.Memory.Acquisition</code> artifact, so Velociraptor must run. You can still upload a memory image. To start Velociraptor, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code>.</p>
-                    </div>
+                    <p class="text-sm text-yellow-100/80"><b class="text-yellow-200">Velociraptor is stopped.</b> Collections from machines fail. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code> on the Intact server. You can still upload a memory image.</p>
                 </div>
-                <!-- Velociraptor not installed at all: same upload-path
-                     fallback still works, but operator should know
-                     endpoint acquisition is blocked. Solid red background
-                     + white text so it stays readable on the dashboard's
-                     light tab-content surface (the faded "/30" alpha
-                     palette washes out against pale glass). -->
                 <div x-show="$store.services.statuses['velociraptor'] === 'not_installed'"
-                     class="bg-red-900/30 border border-red-700 rounded-lg p-4 mb-6 flex items-start gap-3">
-                    <svg class="w-6 h-6 flex-shrink-0 mt-0.5 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                     class="bg-red-900/30 border border-red-700 rounded-lg p-3 mb-4 flex items-start gap-3">
+                    <svg class="w-6 h-6 text-red-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
                     </svg>
-                    <div>
-                        <p class="font-semibold text-red-200">Velociraptor is not installed</p>
-                        <p class="text-sm mt-1 text-red-100/80">Memory acquisition from a machine uses the <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">Windows.Memory.Acquisition</code> artifact, so Velociraptor must be installed. You can still upload a memory image. To install Velociraptor, use <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>.</p>
-                    </div>
+                    <p class="text-sm text-red-100/80"><b class="text-red-200">Velociraptor is not installed.</b> Collections from machines fail. To install it, use <b class="text-white">Settings → General → Online upgrade</b>. You can still upload a memory image.</p>
                 </div>
 
                 <div class="max-w-3xl">
@@ -56,22 +42,19 @@
                         and add the findings to the case.
                     </p>
 
-                    <!-- Four ways to get memory into the case. They were stacked
-                         down one page with "OR" dividers, which made the panel a
-                         long scroll where the option you wanted was rarely the one
-                         on screen. Same tab pattern as the Velociraptor panel. -->
-                    <div class="flex gap-1 border-b border-gray-700 mb-6">
+                    <!-- The ways to get memory into the case. Same tabs as the Velociraptor page. -->
+                    <div class="flex flex-wrap gap-1 border-b border-gray-700 mb-6">
                         <button @click="memoryTab = 'acquire'"
                             :class="memoryTab === 'acquire' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-gray-400 hover:text-gray-300'"
                             class="px-4 py-2 text-sm font-medium -mb-px whitespace-nowrap">
                             Acquire from machine
                         </button>
-                        <button @click="memoryTab = 'reuse'; $store.memory.loadDumps()"
+                        <button @click="memoryTab = 'reuse'"
                             :class="memoryTab === 'reuse' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-gray-400 hover:text-gray-300'"
                             class="px-4 py-2 text-sm font-medium -mb-px whitespace-nowrap">
                             Use a kept image
                             <span x-show="$store.memory.dumps.length"
-                                  class="ml-1 text-[10px] bg-gray-700 text-gray-300 rounded px-1.5 py-0.5"
+                                  class="ml-1 text-xs bg-gray-700 text-gray-300 rounded px-1.5 py-0.5"
                                   x-text="$store.memory.dumps.length"></span>
                         </button>
                         <button @click="memoryTab = 'upload'"
@@ -84,212 +67,189 @@
                             class="px-4 py-2 text-sm font-medium -mb-px whitespace-nowrap">
                             Copy from another case
                         </button>
-                        <button @click="memoryTab = 'symbols'; $store.memory.loadSymbols()"
+                        <button @click="memoryTab = 'symbols'"
                             :class="memoryTab === 'symbols' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-gray-400 hover:text-gray-300'"
                             class="px-4 py-2 text-sm font-medium -mb-px whitespace-nowrap">
                             Symbol tables
                         </button>
                     </div>
 
-                    <!-- Card 1 — Blueprint + YARA toggle + Investigation name.
-                         Shared by the three tabs that actually run an analysis;
-                         "Pull from another case" copies finished findings and runs
-                         nothing, so none of it applies there. -->
-                    <div x-show="memoryTab !== 'adopt' && memoryTab !== 'symbols'"
-                         class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
-                        <label class="block text-sm font-medium text-gray-300 mb-1">Blueprint</label>
-                        <select x-model="$store.memory.blueprintId"
-                                class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
-                            <template x-for="b in $store.memory.blueprints" :key="b.id">
-                                <option :value="b.id" x-text="b.name"></option>
-                            </template>
-                        </select>
-                        <p class="text-xs text-gray-500 mt-2"
-                           x-text="($store.memory.selectedBlueprint() || {}).description || ''"></p>
-                        <p class="text-xs text-gray-500 mt-1">
-                            Plugins:
-                            <span class="text-gray-400 font-mono"
-                                  x-text="(() => {
-                                      const bp = $store.memory.selectedBlueprint();
-                                      const ps = (bp && bp.settings && bp.settings.plugin_set) || [];
-                                      if (ps.length === 1 && ps[0] === '*') return 'all available (list from VolWeb at run time)';
-                                      if (ps.length === 0) return 'none (YARA only)';
-                                      return ps.length + ' plugin(s)';
-                                  })()"></span>
-                        </p>
-
-                        <!-- This run's settings: the blueprint supplies the defaults, the
-                             blueprint itself is not changed (same row as the Velociraptor page).
-                             Blank timeouts use the defaults; the YARA scan scales with image size. -->
-                        <!-- Only the fields that the open tab sends: a kept image is not acquired,
-                             and an upload carries no timeouts. -->
-                        <div x-show="memoryTab !== 'upload'" class="mt-2 bg-gray-900 rounded-lg p-3 border border-gray-700"
-                             x-effect="$store.memory.blueprintId; $store.memory.cpuLimit = null">
-                            <div class="grid grid-cols-3 gap-3 text-xs text-gray-400">
-                                <label class="block" x-show="memoryTab === 'acquire'">Acquisition timeout (s)
-                                    <input type="number" min="60" max="86400" step="60" x-model.number="$store.memory.acquireTimeoutS" :placeholder="'default 5400'"
-                                           class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
-                                <label class="block">Plugin timeout (s)
-                                    <input type="number" min="60" max="86400" step="60" x-model.number="$store.memory.pluginTimeoutS" :placeholder="'default 1800'"
-                                           class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
-                                <label class="block">YARA timeout (s)
-                                    <input type="number" min="60" max="86400" step="60" x-model.number="$store.memory.yarascanTimeoutS" :placeholder="'auto'"
-                                           class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
-                                <label class="block" x-show="memoryTab === 'acquire'">CPU (%)
-                                    <input type="number" min="1" max="100" step="1" x-model.number="$store.memory.cpuLimit" :placeholder="'default ' + $store.memory.blueprintCpu()"
-                                           class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
-                            </div>
-                            <p class="text-[10px] text-gray-500 mt-1">An empty field uses the default that it shows. An empty YARA timeout increases with the image size (about 400 s for each GB).</p>
-                            <div class="mt-1 text-right">
-                                <button type="button" @click="$store.memory.acquireTimeoutS = null; $store.memory.pluginTimeoutS = null; $store.memory.yarascanTimeoutS = null; $store.memory.cpuLimit = null"
-                                        class="text-[11px] text-blue-400 hover:text-blue-300">Reset to blueprint defaults</button>
-                            </div>
-                        </div>
-
-                        <!-- YARA toggle — independent of blueprint. Adds the
-                             yarascan "layer" on top of plugin extraction. For
-                             a blueprint with an empty plugin_set (YARA-only
-                             triage), this toggle has no effect — YARA always
-                             runs because there's nothing else to run. -->
-                        <div class="mt-4 pt-4 border-t border-gray-700">
-                            <label class="flex items-center gap-3 cursor-pointer">
-                                <input type="checkbox" x-model="$store.memory.includeYara"
-                                       class="w-4 h-4 rounded border-gray-600 bg-gray-900 text-blue-600 focus:ring-blue-500">
-                                <div>
-                                    <div class="text-sm font-medium text-gray-300">Include YARA</div>
-                                    <div class="text-xs text-gray-500">Run yarascan in parallel with the plugins, for signature detection.</div>
-                                </div>
-                            </label>
-                        </div>
-
-                        <!-- Keep the image — the acquisition is the expensive
-                             part (20+ min and ~9 GB off the endpoint), so an
-                             operator who expects to re-run needs a way to say
-                             "don't reclaim it". Off by default: on is a
-                             standing ~9 GB/host disk cost. The text says where
-                             the file lives and that only ONE copy is kept,
-                             because the obvious worry is storing the same
-                             memory twice (fs + Velociraptor). -->
-                        <!-- Not offered on the "use a kept image" tab: re-analysing
-                             an image the operator deliberately kept always keeps it
-                             (the server forces it), so a checkbox there would be a
-                             lie. Say so instead. -->
-                        <div x-show="memoryTab === 'reuse'" class="mt-4 pt-4 border-t border-gray-700">
-                            <div class="text-xs text-gray-500">
-                                The image that you select stays on the Intact server
-                                after the analysis.
-                            </div>
-                        </div>
-
-                        <div x-show="memoryTab !== 'reuse'" class="mt-4 pt-4 border-t border-gray-700">
-                            <label class="flex items-center gap-3 cursor-pointer">
-                                <input type="checkbox" x-model="$store.memory.keepDump"
-                                       class="w-4 h-4 rounded border-gray-600 bg-gray-900 text-blue-600 focus:ring-blue-500">
-                                <div>
-                                    <div class="text-sm font-medium text-gray-300">Keep the memory image after analysis</div>
-                                    <div class="text-xs text-gray-500">
-                                        The <code class="text-blue-300">.raw</code> file stays on the Intact server in
-                                        <code class="text-blue-300">/data/memory_dumps</code>. You can analyze it again
-                                        without a new acquisition (~9&nbsp;GB for each machine).
-                                        Intact always deletes the copy in Velociraptor.
-                                        To delete the image later, use Settings → General → System Purge.
-                                    </div>
-                                </div>
-                            </label>
-                        </div>
-
-                        <div class="mt-5 pt-4 border-t border-gray-700">
-                            <label class="block text-sm font-medium text-gray-300 mb-2">Investigation name</label>
-                            <input type="text" x-model="$store.memory.caseName"
-                                   class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
-                        </div>
-
-                    </div>
-
-                    <!-- ==================== ACQUIRE TAB ==================== -->
-                    <!-- Card 2 — Target client picker (Timesketch-style markup) -->
-                    <div x-show="memoryTab === 'acquire'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
-                        <div class="velo-org-slot mb-4"></div>
-                        <div class="flex items-center justify-between mb-2">
-                            <label class="block text-sm font-medium text-gray-300">Machine</label>
-                            <button type="button" onclick="window.memoryClientManager ? window.memoryClientManager.refresh(this) : Alpine.store('memory').refreshClients()"
-                                    class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">↻ Refresh</button>
-                        </div>
-                        <!-- Shared faceted client picker (ClientManager, single-select mode).
-                             The facet bar (OS/label chips + online toggle) is injected above
-                             the list container by the component; selection mirrors into
-                             $store.memory.selectedClient via its onChange callback. -->
-                        <input type="text" id="memory-client-search"
-                               oninput="window.memoryClientManager && window.memoryClientManager.filter(this.value)"
-                               placeholder="Filter by name, OS, or label..."
-                               class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white mb-2 focus:border-blue-500 focus:outline-none">
-                        <div id="memory-client-list" class="bg-gray-900 border border-gray-700 rounded-lg p-3 max-h-48 overflow-y-auto space-y-2">
-                            <p class="text-sm text-gray-500">Intact gets the machine list…</p>
-                        </div>
-                    </div>
-
-                    <!-- Dispatch (live acquire) -->
-                    <div x-show="memoryTab === 'acquire'" class="mb-6">
-                        <button @click="$store.memory.startRun()"
-                                :disabled="!$store.memory.selectedClient || $store.memory.dispatching"
-                                class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white">
-                            <span x-show="!$store.memory.dispatching">Acquire &amp; Extract</span>
-                            <span x-show="$store.memory.dispatching">Start in progress…</span>
-                        </button>
-                        <span x-show="$store.memory.lastStatus" class="block mt-3 text-xs text-gray-400" x-text="$store.memory.lastStatus"></span>
-                    </div>
-
-                    <!-- ==================== KEPT IMAGE TAB ====================
-                         The dumps volume is shared, not per-case, so an image
-                         kept by ANY case shows up here — that is also the
-                         "import a memory image from another case" path. -->
-                    <div x-show="memoryTab === 'reuse'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
-                        <div class="flex items-center justify-between mb-2">
+                    <!-- One card for the three tabs that run an analysis. "Copy from another case"
+                         copies completed findings and runs nothing, so none of it applies there. -->
+                    <div x-show="memoryTab !== 'adopt' && memoryTab !== 'symbols'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
+                        <div class="flex flex-col" style="gap:24px">
                             <div>
-                                <label class="block text-sm font-medium text-gray-300">Kept memory images</label>
-                                <p class="text-xs text-gray-500 mt-1">
-                                    The file name shows the date of arrival. If you upload the same image twice,
-                                    Intact keeps one copy. A new analysis does not use the machine,
-                                    and Intact keeps the image after it.
-                                </p>
+                                <label for="memory-blueprint" class="block text-sm font-medium text-gray-300 mb-1">Blueprint</label>
+                                <select id="memory-blueprint" x-model="$store.memory.blueprintId"
+                                        class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
+                                    <template x-for="b in $store.memory.blueprints" :key="b.id">
+                                        <option :value="b.id" x-text="b.name"></option>
+                                    </template>
+                                </select>
+                                <p class="text-xs text-gray-400 mt-2"
+                                   x-text="($store.memory.selectedBlueprint() || {}).description || ''"></p>
                             </div>
-                            <button type="button" @click="$store.memory.loadDumps()"
-                                    class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded whitespace-nowrap"
-                                    title="Search for kept images again">↻ Refresh</button>
-                        </div>
 
-                        <div class="bg-gray-900 border border-gray-700 rounded-lg p-3 max-h-56 overflow-y-auto space-y-2">
-                            <p x-show="$store.memory.dumpsLoading" class="text-sm text-gray-500">Search in progress…</p>
-                            <p x-show="!$store.memory.dumpsLoading && $store.memory.dumps.length === 0"
-                               class="text-sm text-gray-500">
-                                No kept images. To keep an image, select <span class="text-gray-400">Keep the memory image after analysis</span>
-                                on the &quot;Acquire from machine&quot; or &quot;Upload an image&quot; tab before you start.
-                            </p>
-                            <template x-for="d in $store.memory.dumps" :key="d.name">
-                                <label class="flex items-start gap-3 cursor-pointer p-2 rounded hover:bg-gray-800"
-                                       :class="$store.memory.selectedDump === d.name ? 'bg-gray-800 ring-1 ring-purple-500' : ''">
-                                    <input type="radio" name="memory-dump" class="mt-1 w-4 h-4 text-blue-600 bg-gray-900 border-gray-600"
-                                           :value="d.name" x-model="$store.memory.selectedDump">
-                                    <div class="min-w-0 flex-1">
-                                        <div class="text-sm text-gray-200 font-mono truncate" x-text="d.name"></div>
-                                        <div class="text-xs text-gray-500"
-                                             x-text="$store.memory.dumpLabel(d)"></div>
-                                    </div>
-                                    <button type="button" @click.prevent.stop="$store.memory.removeDump(d)"
-                                            class="text-xs text-red-400 hover:text-red-300 border border-red-900 hover:border-red-700 rounded px-2 py-1 whitespace-nowrap"
-                                            title="Delete this image from the Intact server">Delete</button>
-                                </label>
-                            </template>
-                        </div>
+                            <!-- ==================== ACQUIRE TAB ==================== -->
+                            <div x-show="memoryTab === 'acquire'">
+                                <!-- Velociraptor org. In this group and not on its own: with one org it is empty, and a gap would stay. -->
+                                <div class="velo-org-slot"></div>
+                                <div class="flex items-center justify-between mb-2">
+                                    <label for="memory-client-search" class="block text-sm font-medium text-gray-300">Select a scope <span class="text-xs text-gray-400 font-normal">(one machine)</span></label>
+                                    <button type="button" onclick="window.memoryClientManager ? window.memoryClientManager.refresh(this) : Alpine.store('memory').refreshClients()"
+                                            class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded whitespace-nowrap disabled:opacity-60" title="Get the machine list from Velociraptor again">Refresh</button>
+                                </div>
+                                <!-- Shared machine picker (ClientManager, single-select): it adds the filter
+                                     chips above the list and sets $store.memory.selectedClient. -->
+                                <input type="text" id="memory-client-search"
+                                       oninput="window.memoryClientManager && window.memoryClientManager.filter(this.value)"
+                                       placeholder="Filter by name, OS, or label..."
+                                       class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none mb-2">
+                                <div id="memory-client-list" class="bg-gray-900 border border-gray-700 rounded-lg p-3 max-h-96 overflow-y-auto space-y-2">
+                                    <p class="text-sm text-gray-500">Intact gets the machine list…</p>
+                                </div>
+                            </div>
 
-                        <div class="pt-4 mt-4 border-t border-gray-700">
-                            <button @click="$store.memory.startReuse()"
-                                    :disabled="!$store.memory.selectedDump || $store.memory.dispatching"
-                                    class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white">
-                                Analyze this image
-                            </button>
-                            <span x-show="$store.memory.reuseStatus" class="block mt-3 text-xs text-gray-400"
-                                  x-text="$store.memory.reuseStatus"></span>
+                            <!-- ==================== KEPT IMAGE TAB ====================
+                                 The storage of the images is shared, not per case, so an image that ANY
+                                 case kept shows here: also the way to use the image of another case. -->
+                            <div x-show="memoryTab === 'reuse'">
+                                <div class="flex items-center justify-between mb-2">
+                                    <div class="text-sm font-medium text-gray-300">Kept memory images</div>
+                                    <button type="button" @click="$store.memory.loadDumps()"
+                                            class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded whitespace-nowrap" title="Search for kept images again">Refresh</button>
+                                </div>
+                                <div class="bg-gray-900 border border-gray-700 rounded-lg p-3 max-h-96 overflow-y-auto">
+                                    <p x-show="$store.memory.dumpsLoading && !$store.memory.dumps.length" class="text-sm text-gray-400">Intact gets the list of images…</p>
+                                    <p x-show="!$store.memory.dumpsLoading && $store.memory.dumps.length === 0"
+                                       class="text-sm text-gray-400">
+                                        No kept images. To keep an image, select <b>Keep the memory image after analysis</b>
+                                        on the &quot;Acquire from machine&quot; or &quot;Upload an image&quot; tab before you start.
+                                    </p>
+                                    <table x-show="$store.memory.dumps.length" class="w-full text-xs text-gray-300">
+                                        <thead><tr class="text-left text-gray-400">
+                                            <th class="px-2 py-1 font-medium">Name</th>
+                                            <th class="px-2 py-1 font-medium">Size</th>
+                                            <th class="px-2 py-1 font-medium">Date</th>
+                                            <th class="px-2 py-1 font-medium">Machine</th>
+                                            <th></th>
+                                        </tr></thead>
+                                        <tbody>
+                                            <template x-for="d in $store.memory.dumps" :key="d.name">
+                                                <tr class="border-t border-gray-700 hover:bg-gray-800 cursor-pointer align-top"
+                                                    @click="$store.memory.selectedDump = d.name"
+                                                    :class="$store.memory.selectedDump === d.name ? 'bg-gray-800' : ''"
+                                                    :title="$store.memory.dumpNote(d)">
+                                                    <td class="px-2 py-2"><label class="flex items-start gap-2 cursor-pointer">
+                                                        <input type="radio" name="memory-dump" class="mt-0.5 flex-shrink-0 text-blue-600 bg-gray-900 border-gray-600"
+                                                               :value="d.name" x-model="$store.memory.selectedDump">
+                                                        <span class="font-mono break-all" x-text="d.name"></span></label></td>
+                                                    <td class="px-2 py-2 whitespace-nowrap" x-text="$store.memory.dumpSize(d)"></td>
+                                                    <td class="px-2 py-2" x-text="$store.memory.dumpDate(d)"></td>
+                                                    <td class="px-2 py-2" x-text="$store.memory.dumpMachine(d)"></td>
+                                                    <td class="px-2 py-2 text-right">
+                                                        <button type="button" @click.prevent.stop="$store.memory.removeDump(d)"
+                                                                class="text-xs text-red-400 hover:text-red-300 border border-red-900 hover:border-red-700 rounded px-2 py-1 whitespace-nowrap"
+                                                                title="Delete this image from the Intact server">Delete</button></td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <!-- No checkbox here: the server always keeps an image that somebody kept. -->
+                                <p class="text-xs text-gray-400 mt-2">Intact keeps the image after the analysis.</p>
+                            </div>
+
+                            <!-- ==================== UPLOAD TAB ==================== -->
+                            <div x-show="memoryTab === 'upload'"
+                                 title="The ZIP is from Prepare Download in Velociraptor or from an offline collector. Intact finds the memory image in the ZIP and reads the machine name from the image.">
+                                <div class="text-sm font-medium text-gray-300 mb-1">Memory image file</div>
+                                <div id="memory-dropzone" role="button" tabindex="0" aria-labelledby="memory-dropzone-text"
+                                     @keydown.enter.prevent="$el.click()" @keydown.space.prevent="$el.click()"
+                                     :class="$store.memory.uploading ? 'opacity-60 pointer-events-none' : ''"
+                                     class="border-2 border-dashed border-gray-600 rounded-lg p-8 text-center hover:border-blue-500 transition-colors cursor-pointer">
+                                    <input type="file" id="memory-upload-file" accept=".raw,.bin,.mem,.dmp,.zip" class="hidden"
+                                           :disabled="$store.memory.uploading">
+                                    <svg class="mx-auto h-12 w-12 mb-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                                    </svg>
+                                    <p id="memory-dropzone-text" class="text-sm break-all" :class="$store.memory.uploadFile ? 'text-blue-400 font-medium' : 'text-gray-400'"
+                                       x-text="$store.memory.uploadFile ? `${$store.memory.uploadFile.name} (${$store.memory.uploadSizeLabel()})` : 'Click to select a file, or drag it here'"></p>
+                                    <p class="text-xs text-gray-400 mt-1">Raw image (.raw, .bin, .mem, .dmp) or a ZIP from Velociraptor</p>
+                                </div>
+                                <p class="text-xs text-gray-400 mt-2">Keep this page open until the upload is completed. If the connection stops, upload the file again.</p>
+                            </div>
+
+                            <!-- Off for a blueprint without plugins: that one always runs YARA. -->
+                            <label x-show="$store.memory.derivedMode() !== 'yara'" class="flex items-start gap-3 cursor-pointer"
+                                   title="Intact runs the YARA scan at the same time as the plugins.">
+                                <input type="checkbox" x-model="$store.memory.includeYara"
+                                       class="mt-0.5 w-4 h-4 rounded border-gray-600 bg-gray-900 text-blue-600 focus:ring-blue-500">
+                                <span class="text-sm font-medium text-gray-300">Run YARA rules</span>
+                            </label>
+
+                            <!-- Off at first: each kept image uses disk space until somebody deletes it. -->
+                            <label x-show="memoryTab !== 'reuse'" class="flex items-start gap-3 cursor-pointer"
+                                   title="Intact always deletes the copy in Velociraptor.">
+                                <input type="checkbox" x-model="$store.memory.keepDump"
+                                       class="mt-0.5 w-4 h-4 rounded border-gray-600 bg-gray-900 text-blue-600 focus:ring-blue-500">
+                                <span>
+                                    <span class="block text-sm font-medium text-gray-300">Keep the memory image after analysis</span>
+                                    <span class="block text-xs text-gray-400">This uses about 9 GB for each machine. To delete the image later, use Settings → General → System purge.</span>
+                                </span>
+                            </label>
+
+                            <!-- Only the fields that the open tab sends: a kept image is not acquired, and an
+                                 upload has no timeouts. The blueprint supplies the values and does not change. -->
+                            <details :open="$store.memory.timeoutsOpen" @toggle="$store.memory.timeoutsOpen = $el.open"
+                                     x-effect="$store.memory.blueprintId; $store.memory.cpuLimit = null">
+                                <summary class="text-sm text-gray-300 cursor-pointer">Advanced settings</summary>
+                                <div x-show="memoryTab !== 'upload'" class="grid grid-cols-2 gap-3 mt-2 text-xs text-gray-400">
+                                    <label class="block" x-show="memoryTab === 'acquire'">Acquisition timeout (seconds)
+                                        <input type="number" min="60" max="86400" step="60" x-model.number="$store.memory.acquireTimeoutS" :placeholder="'default 5400'"
+                                               class="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white text-sm focus:border-blue-500 focus:outline-none"></label>
+                                    <label class="block">Plugin timeout (seconds)
+                                        <input type="number" min="60" max="86400" step="60" x-model.number="$store.memory.pluginTimeoutS" :placeholder="'default 1800'"
+                                               class="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white text-sm focus:border-blue-500 focus:outline-none"></label>
+                                    <label class="block" title="If this field is empty, the timeout increases with the image size (about 400 s for each GB).">YARA timeout (seconds)
+                                        <input type="number" min="60" max="86400" step="60" x-model.number="$store.memory.yarascanTimeoutS" :placeholder="'auto'"
+                                               class="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white text-sm focus:border-blue-500 focus:outline-none"></label>
+                                    <label class="block" x-show="memoryTab === 'acquire'">CPU (%)
+                                        <input type="number" min="1" max="100" step="1" x-model.number="$store.memory.cpuLimit" :placeholder="'default ' + $store.memory.blueprintCpu()"
+                                               class="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white text-sm focus:border-blue-500 focus:outline-none"></label>
+                                </div>
+                                <button type="button" x-show="memoryTab !== 'upload' && $store.memory.settingsChanged()"
+                                        @click="$store.memory.acquireTimeoutS = null; $store.memory.pluginTimeoutS = null; $store.memory.yarascanTimeoutS = null; $store.memory.cpuLimit = null"
+                                        class="mt-2 text-xs text-blue-400 hover:text-blue-300">Reset to blueprint defaults</button>
+                                <label class="block mt-3 text-xs text-gray-400">Name of the analysis
+                                    <input type="text" x-model="$store.memory.caseName"
+                                           class="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white text-sm focus:border-blue-500 focus:outline-none"></label>
+                            </details>
+
+                            <!-- Start: one button for each tab. The progress is on the Workflows page. -->
+                            <div x-show="memoryTab === 'acquire'">
+                                <p x-show="$store.memory.lastStatus" role="alert" class="mb-2 text-sm text-red-400" x-text="$store.memory.lastStatus"></p>
+                                <button @click="$store.memory.startRun()"
+                                        :disabled="!$store.memory.selectedClient || $store.memory.dispatching"
+                                        class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white">
+                                    <span x-text="$store.memory.dispatching ? 'In progress…' : 'Acquire and analyze'"></span>
+                                </button>
+                            </div>
+                            <div x-show="memoryTab === 'reuse'">
+                                <p x-show="$store.memory.reuseStatus" role="alert" class="mb-2 text-sm text-red-400" x-text="$store.memory.reuseStatus"></p>
+                                <button @click="$store.memory.startReuse()"
+                                        :disabled="!$store.memory.selectedDump || $store.memory.dispatching"
+                                        class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white">
+                                    <span x-text="$store.memory.dispatching ? 'In progress…' : 'Analyze image'"></span>
+                                </button>
+                            </div>
+                            <div x-show="memoryTab === 'upload'">
+                                <button @click="$store.memory.startUpload()"
+                                        :disabled="!$store.memory.uploadFile || $store.memory.uploading"
+                                        class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white">
+                                    <span x-text="$store.memory.uploading ? 'In progress…' : 'Upload and analyze'"></span>
+                                </button>
+                            </div>
                         </div>
                     </div>
 
@@ -300,7 +260,7 @@
                          it here. See services/memory/symbols.py. -->
                     <div x-show="memoryTab === 'symbols'" class="space-y-4 mb-4">
                         <div class="bg-gray-800 rounded-lg p-6 border border-gray-700">
-                            <label class="block text-sm font-medium text-gray-300">Symbol tables (air-gapped analysis)</label>
+                            <div class="text-sm font-medium text-gray-300">Symbol tables (air-gapped analysis)</div>
                             <p class="text-xs text-gray-400 mt-1">
                                 Volatility uses the symbol table of the exact Windows build of the image. If the Intact server is
                                 air-gapped, upload the table here.
@@ -310,36 +270,46 @@
                                 <code class="text-blue-300 break-all">https://downloads.volatilityfoundation.org/volatility3/symbols/windows.zip</code>
                                 (840 MB, Volatility Foundation). Then upload the <code>.zip</code> file. Do not extract it.
                             </p>
-                            <p class="text-[11px] text-gray-500 mt-2">
+                            <p class="text-xs text-gray-400 mt-2">
                                 This pack includes Windows builds up to October 2019. For a newer
                                 build, upload its <code>.pdb</code> file from Microsoft or a <code>.json.xz</code> file.
                             </p>
                         </div>
 
-                        <!-- What THIS appliance has (2026-10-05: "mention the version or date of
-                             the table on this machine"). A pack's date is its last update, from
-                             the zip itself — not the day it reached this box. -->
+                        <!-- What THIS server has (2026-10-05: "mention the version or date of
+                             the table on this machine"). The date of a pack is its last update, from
+                             the zip itself, not the day it arrived here (that is the tooltip). -->
                         <div class="bg-gray-800 rounded-lg p-6 border border-gray-700">
                             <div class="flex items-center justify-between mb-2">
-                                <label class="block text-sm font-medium text-gray-300">On the Intact server</label>
-                                <button type="button" @click="$store.memory.loadSymbols()" class="text-xs text-gray-400 hover:text-gray-200">↻ Refresh</button>
+                                <div class="text-sm font-medium text-gray-300">On the Intact server</div>
+                                <button type="button" @click="$store.memory.loadSymbols()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded whitespace-nowrap" title="Get the list of symbol tables again">Refresh</button>
                             </div>
                             <p x-show="$store.memory.symLibLoading && !$store.memory.symLib" class="text-xs text-gray-400">Intact gets the list of symbol tables…</p>
-                            <p x-show="$store.memory.symLibErr" class="text-xs text-red-400" x-text="$store.memory.symLibErr"></p>
+                            <p x-show="$store.memory.symLibErr" role="alert" class="text-xs text-red-400" x-text="$store.memory.symLibErr"></p>
                             <template x-if="$store.memory.symLib">
-                                <div class="text-xs text-gray-300 space-y-1.5">
-                                    <template x-for="p in $store.memory.symLib.packs" :key="p.name">
-                                        <div><b x-text="p.name"></b> —
-                                            <span x-text="p.tables.toLocaleString() + ' Windows tables'"></span> ·
-                                            <span>pack last updated <b class="text-gray-100" x-text="$store.memory.symDate(p.dated)"></b></span> ·
-                                            <span x-text="Math.round(p.size / 1048576) + ' MB'"></span> ·
-                                            <span class="text-gray-400" x-text="'on the Intact server since ' + $store.memory.symDate(p.added)"></span></div>
-                                    </template>
+                                <div class="text-xs text-gray-300 space-y-2">
+                                    <table x-show="$store.memory.symLib.packs.length" class="w-full">
+                                        <thead><tr class="text-left text-gray-400">
+                                            <th class="py-1 font-medium">Name</th>
+                                            <th class="py-1 font-medium">Windows tables</th>
+                                            <th class="py-1 font-medium">Last update</th>
+                                            <th class="py-1 font-medium">Size</th>
+                                        </tr></thead>
+                                        <tbody>
+                                            <template x-for="p in $store.memory.symLib.packs" :key="p.name">
+                                                <tr class="border-t border-gray-700" :title="'On the Intact server since ' + $store.memory.symDate(p.added)">
+                                                    <td class="py-1 break-all" x-text="p.name"></td>
+                                                    <td class="py-1" x-text="p.tables.toLocaleString()"></td>
+                                                    <td class="py-1" x-text="$store.memory.symDate(p.dated)"></td>
+                                                    <td class="py-1" x-text="Math.round(p.size / 1048576) + ' MB'"></td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
                                     <div x-show="!$store.memory.symLib.packs.length" class="text-gray-400">No symbol pack installed.</div>
-                                    <div><b x-text="$store.memory.symLib.kernels"></b> per-kernel table(s)
-                                        <span class="text-gray-400" x-show="$store.memory.symLib.newest_kernel"
-                                              x-text="'— last added to the Intact server ' + $store.memory.symDate(($store.memory.symLib.newest_kernel || {}).added)"></span>
-                                        <span class="text-gray-500">(one for each Windows build: an analysis downloads it from Microsoft, or you upload it here)</span></div>
+                                    <div title="An analysis downloads such a table from Microsoft, or you upload it.">Tables for single Windows builds: <b x-text="$store.memory.symLib.kernels"></b><span
+                                        x-show="$store.memory.symLib.newest_kernel"
+                                        x-text="' (last one added ' + $store.memory.symDate(($store.memory.symLib.newest_kernel || {}).added) + ')'"></span></div>
                                     <div>Symbol index: <b :class="$store.memory.symIndexState() === 'ready' ? 'text-green-400' : 'text-yellow-400'"
                                                           x-text="$store.memory.symIndexLabel()"></b></div>
                                 </div>
@@ -347,92 +317,57 @@
                         </div>
 
                         <div class="bg-gray-800 rounded-lg p-6 border border-gray-700">
-                            <label class="block text-sm font-medium text-gray-300 mb-2">Upload a symbol file</label>
-                            <div class="flex gap-2 items-center flex-wrap">
-                                <input type="file" accept=".zip,.pdb,.xz,.json" x-ref="symFile"
-                                       class="flex-1 text-sm text-gray-300 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-gray-700 file:text-gray-200">
-                                <button type="button" @click="$store.memory.uploadSymbol($refs.symFile)"
-                                        :disabled="$store.memory.symUploading"
-                                        class="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 px-4 py-2 rounded text-sm font-medium text-white">
-                                    <span x-text="$store.memory.symUploading ? 'In progress…' : 'Upload'"></span>
-                                </button>
+                            <div class="text-sm font-medium text-gray-300 mb-2">Upload a symbol file</div>
+                            <div id="memory-sym-dropzone" role="button" tabindex="0" aria-labelledby="memory-sym-dropzone-text"
+                                 @keydown.enter.prevent="$el.click()" @keydown.space.prevent="$el.click()"
+                                 :class="$store.memory.symUploading ? 'opacity-60 pointer-events-none' : ''"
+                                 class="border-2 border-dashed border-gray-600 rounded-lg p-8 text-center hover:border-blue-500 transition-colors cursor-pointer mb-4">
+                                <input type="file" accept=".zip,.pdb,.xz,.json" x-ref="symFile" id="memory-sym-file" class="hidden"
+                                       :disabled="$store.memory.symUploading">
+                                <svg class="mx-auto h-12 w-12 mb-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                                    </svg>
+                                <p id="memory-sym-dropzone-text" class="text-sm break-all" :class="$store.memory.symFileName ? 'text-blue-400 font-medium' : 'text-gray-400'"
+                                   x-text="$store.memory.symFileName || 'Click to select a file, or drag it here'"></p>
+                                <p class="text-xs text-gray-400 mt-1">.zip, .pdb, .json.xz or .json</p>
                             </div>
-                            <p x-show="$store.memory.symMsg" class="text-xs mt-2"
+                            <button type="button" @click="$store.memory.uploadSymbol($refs.symFile)"
+                                    :disabled="!$store.memory.symFileName || $store.memory.symUploading"
+                                    class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white">
+                                <span x-text="$store.memory.symUploading ? 'In progress…' : 'Upload'"></span>
+                            </button>
+                            <p x-show="$store.memory.symMsg" class="text-sm mt-2" role="status"
                                :class="$store.memory.symMsgOk ? 'text-green-400' : 'text-red-400'" x-text="$store.memory.symMsg"></p>
                         </div>
                     </div>
 
-                    <!-- ==================== UPLOAD TAB ==================== -->
-                    <div x-show="memoryTab === 'upload'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
-                        <label class="block text-sm font-medium text-gray-300 mb-1">Memory image file</label>
-                        <p class="text-xs text-gray-500 mb-3">
-                            Use a raw memory image (<code class="text-blue-300">.raw</code>,
-                            <code class="text-blue-300">.bin</code>, <code class="text-blue-300">.mem</code>,
-                            <code class="text-blue-300">.dmp</code>), a ZIP from Velociraptor
-                            <em>Prepare Download</em> or an offline collector ZIP. Intact finds the
-                            <code class="text-blue-300">PhysicalMemory</code> file in the ZIP.
-                        </p>
-                        <div class="flex items-center gap-3 bg-gray-900 border border-dashed border-gray-600 rounded px-4 py-4">
-                            <input type="file"
-                                   accept=".raw,.bin,.mem,.dmp,.zip"
-                                   @change="$store.memory.setUploadFile($event.target.files[0])"
-                                   class="flex-1 text-sm text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded file:border-0 file:bg-indigo-600 file:text-white file:hover:bg-indigo-700 file:cursor-pointer">
-                            <span x-show="$store.memory.uploadFile" class="text-xs text-teal-400 whitespace-nowrap"
-                                  x-text="$store.memory.uploadFile ? ($store.memory.uploadFile.name + ' — ' + $store.memory.uploadSizeLabel()) : ''"></span>
-                        </div>
-
-                        <p class="text-xs text-gray-500 mt-3">
-                            Intact reads the machine name from the image. The findings go with the
-                            other evidence of that machine in the case.
-                        </p>
-                        <p class="text-xs text-gray-500 mt-2">
-                            Keep this page open until the upload is completed. If the connection stops, upload the file again.
-                            <span class="text-gray-400">Workflows</span> opens automatically and shows the progress, the logs
-                            and the errors.
-                        </p>
-
-                        <div class="pt-4 mt-4 border-t border-gray-700">
-                            <button @click="$store.memory.startUpload()"
-                                    :disabled="!$store.memory.uploadFile || $store.memory.uploading"
-                                    class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white">
-Upload &amp; Analyze
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- ==================== PULL-BY-ID TAB ====================
-                         Mirrors the Velociraptor tab's "Add by ID", but copies
-                         the findings snapshot rather than re-reading from a
-                         server: VolWeb does not keep the YARA results once the
-                         image is reclaimed. -->
+                    <!-- ==================== COPY-BY-ID TAB ====================
+                         Same as "Add by ID" on the Velociraptor page, but it copies the saved
+                         findings and does not read them from a server again: VolWeb does not keep
+                         the YARA results after the image is deleted. -->
                     <div x-show="memoryTab === 'adopt'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
-                        <p class="text-xs text-gray-500 mb-3">
+                        <p class="text-sm text-gray-400 mb-4">
                             Copy the findings of a memory workflow to this case: the Volatility plugin rows and the YARA hits.
                             Intact does not run the workflow again. The memory image and the VolWeb
                             evidence stay with the original workflow.
                         </p>
-                        <label class="block text-sm font-medium text-gray-300 mb-2">Workflow ID</label>
-                        <input type="text" x-model="$store.memory.adoptId"
+                        <label for="memory-adopt-id" class="block text-sm font-medium text-gray-300 mb-2">Workflow ID</label>
+                        <input type="text" id="memory-adopt-id" x-model="$store.memory.adoptId"
                                @keydown.enter="$store.memory.adoptRun()"
                                placeholder="memory_1790012609712"
-                               class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white font-mono focus:border-blue-500 focus:outline-none">
-                        <p class="text-xs text-gray-500 mt-1">Copy it from the Workflows page of the case that ran it.</p>
+                               class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none font-mono">
+                        <p class="text-xs text-gray-400 mt-1">Copy it from the Workflows page of the case that ran it.</p>
 
-                        <div class="pt-4 mt-4 border-t border-gray-700">
+                        <div class="mt-6">
+                            <p x-show="$store.memory.adoptStatus" role="status" class="mb-2 text-sm"
+                               :class="$store.memory.adoptFailed ? 'text-red-400' : 'text-gray-400'"
+                               x-text="$store.memory.adoptStatus"></p>
                             <button @click="$store.memory.adoptRun()"
                                     :disabled="!$store.memory.adoptId || $store.memory.adopting"
                                     class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white">
-                                <span x-show="!$store.memory.adopting">Add to Case</span>
-                                <span x-show="$store.memory.adopting">Copy in progress…</span>
+                                <span x-text="$store.memory.adopting ? 'In progress…' : 'Copy findings to this case'"></span>
                             </button>
-                            <span x-show="$store.memory.adoptStatus" class="block mt-3 text-xs"
-                                  :class="$store.memory.adoptFailed ? 'text-red-400' : 'text-gray-400'"
-                                  x-text="$store.memory.adoptStatus"></span>
                         </div>
                     </div>
-
-                    <!-- Run status is shown on the Workflows page (like every
-                         other module), not here. Dispatching auto-navigates
-                         there — see memory.js startRun()/uploadAndAnalyze(). -->
                 </div>
             </div>

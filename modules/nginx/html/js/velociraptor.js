@@ -2,143 +2,12 @@
  * Velociraptor Module - Artifacts, hunts, offline collectors
  */
 
-// Artifact mapping
-const artifactNames = {
-    'bestpractice': 'Custom.Intact.AI.BestPractice'
-};
-
-// Run artifact hunt
-async function runArtifact(artifactId) {
-    const artifactName = artifactNames[artifactId] || artifactId;
-
-    const hash = `#/hunts/new?artifact=${encodeURIComponent(artifactName)}`;
-    const veloUrl = window.VeloOrg ? window.VeloOrg.guiUrl(hash)      // in the top-bar org
-        : `https://${window.baseHost}/velociraptor/app/index.html${hash}`;
-
-    if (confirm(`Intact opens Velociraptor to create a hunt for ${artifactName}.\n\nContinue?`)) {
-        window.open(veloUrl, '_blank');
-
-        const statusEl = document.getElementById(`${artifactId}-status`);
-        statusEl.classList.remove('hidden');
-        statusEl.innerHTML = '<span class="text-blue-400">→ Velociraptor opens the page for the new hunt.</span>';
-    }
-}
-
-
-// BestPractice Hunt Functions
-function toggleAllBestPractice(checked) {
-    document.querySelectorAll('.bestpractice-checkbox').forEach(cb => cb.checked = checked);
-    updateBestPracticeCount();
-}
-
-function updateBestPracticeCount() {
-    const count = document.querySelectorAll('.bestpractice-checkbox:checked').length;
-    document.getElementById('bestpractice-count').textContent = count;
-}
-
-async function runBestPracticeHunts() {
-    const blueprintId = document.getElementById('bestpractice-blueprint-select').value;
-    if (!blueprintId) {
-        alert('Select a blueprint first.');
-        return;
-    }
-
-    const blueprint = await getBlueprintById(blueprintId, 'velociraptor');
-    if (!blueprint || !blueprint.artifacts || blueprint.artifacts.length === 0) {
-        alert('The selected blueprint has no artifacts.');
-        return;
-    }
-
-    const artifacts = blueprint.artifacts;
-    const expireMinutes = blueprint.settings?.hunt_expiry || 120;
-    const timeoutSeconds = blueprint.settings?.timeout || 3600;
-    const cpuLimit = blueprint.settings?.cpu_limit || 50;
-
-    if (!confirm(`Run "${blueprint.name}" (${artifacts.length} artifacts)?\n\nExpiry: ${expireMinutes} minutes\nTimeout: ${timeoutSeconds} seconds\nCPU Limit: ${cpuLimit}%`)) {
-        return;
-    }
-
-    const statusDiv = document.getElementById('bestpractice-status');
-    statusDiv.classList.remove('hidden');
-    statusDiv.innerHTML = '<span class="text-yellow-400">Intact starts the hunts…</span>';
-
-    try {
-        const response = await fetch('/api/velociraptor/bestpractice', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                artifacts: artifacts,
-                blueprint_name: blueprint.name,
-                expire_minutes: expireMinutes,
-                timeout_seconds: timeoutSeconds,
-                cpu_limit: cpuLimit
-            })
-        });
-
-        const data = await response.json();
-        if (response.ok) {
-            const huntId = escapeHtml(data.hunt_id || '');
-            statusDiv.innerHTML = `<span class="text-green-400">Bulk hunt created${huntId ? ': ' + huntId : ''} (${artifacts.length} artifacts). Workflows opens now.</span>`;
-
-            setTimeout(() => {
-                switchTab('workflows');
-                loadWorkflows();
-                statusDiv.classList.add('hidden');
-            }, 1500);
-        } else {
-            statusDiv.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(data.error)}</span>`;
-        }
-    } catch (error) {
-        statusDiv.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(error.message)}</span>`;
-    }
-}
-
-async function showBestPracticeStatus() {
-    const statusDiv = document.getElementById('bestpractice-status');
-    statusDiv.classList.remove('hidden');
-    statusDiv.innerHTML = '<span class="text-gray-400">Intact gets the hunt list…</span>';
-
-    try {
-        const response = await fetch('/api/velociraptor/hunts/status');
-        const data = await response.json();
-        if (response.ok && data.hunts) {
-            const huntList = data.hunts.slice(0, 5).map(h =>
-                `${escapeHtml(h.description || h.hunt_id)}: ${escapeHtml(h.state || 'unknown')}`
-            ).join('<br>');
-            statusDiv.innerHTML = huntList || '<span class="text-gray-400">No recent hunts</span>';
-        } else {
-            statusDiv.innerHTML = '<span class="text-gray-400">No hunt status available</span>';
-        }
-    } catch (error) {
-        statusDiv.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(error.message)}</span>`;
-    }
-}
-
 // ============================================================================
 // Offline Collector Functions
 // ============================================================================
 
 let offlineConfigs = [];
 let selectedImportFile = null;
-
-async function switchOfflineTab(tabName) {
-    console.log('[Velociraptor] switchOfflineTab:', tabName);
-    document.querySelectorAll('.offline-tab-content').forEach(tab => {
-        tab.classList.add('hidden');
-    });
-    // The markup's blue active style (purple was added and the blue never
-    // removed, so Generate carried both after a switch, GUI audit C-033).
-    document.querySelectorAll('[id^="offline-tab-btn-"]').forEach(btn => {
-        btn.classList.remove('text-blue-400', 'border-b-2', 'border-blue-400', 'text-purple-400', 'border-purple-400');
-        btn.classList.add('text-gray-400');
-    });
-    document.getElementById(`offline-tab-${tabName}`).classList.remove('hidden');
-    const activeBtn = document.getElementById(`offline-tab-btn-${tabName}`);
-    activeBtn.classList.add('text-blue-400', 'border-b-2', 'border-blue-400');
-    activeBtn.classList.remove('text-gray-400');
-
-    if (tabName === 'generate') await populateConfigDropdown();
-}
 
 // Load offline collector blueprints from unified forensics API
 async function loadOfflineBlueprints() {
@@ -177,42 +46,35 @@ function populateConfigDropdown() {
     return loadOfflineCollectorBlueprints();
 }
 
-// Toggle the encryption inputs + explainer based on the selected scheme.
+// Show the field and the note of the selected encryption.
 function onOfflineEncSchemeChange(scheme) {
-    const pwWrap = document.getElementById('offline-enc-password-wrap');
-    const expl = document.getElementById('offline-enc-explain');
-    const explText = document.getElementById('offline-enc-explain-text');
-    const explain = {
-        password: "Symmetric: one password encrypts and decrypts, and you can import on any server. All persons who import use this password, so protect it.",
-        x509: "Asymmetric: uses the certificate of THIS Intact server, which decrypts on import without a password. To import on a DIFFERENT server, copy data/velociraptor (the CA) to it, or use Password."
-    };
-    if (pwWrap) pwWrap.classList.toggle('hidden', scheme !== 'password');
-    if (expl && explText) {
-        if (explain[scheme]) { explText.textContent = explain[scheme]; expl.classList.remove('hidden'); }
-        else expl.classList.add('hidden');
-    }
+    document.getElementById('offline-enc-password-wrap')?.classList.toggle('hidden', scheme !== 'password');
+    document.getElementById('offline-enc-x509-note')?.classList.toggle('hidden', scheme !== 'x509');
 }
 
 async function generateOfflineCollector() {
+    const btn = document.getElementById('offline-gen-btn');
+    uiClearErrors(btn.closest('.bg-gray-800'));
     const configId = document.getElementById('offline-gen-config').value;
     // The radio group encodes both OS and variant in a single value
     // formatted "os:variant" (e.g. "linux:musl"). Six valid pairs
-    // total — see the index.html "Target build" block. No JS filtering
+    // total — see "Target build" in partials/velociraptor.html. No JS filtering
     // is needed because the impossible combos simply aren't listed.
     const targetVal = document.querySelector('input[name="offline-gen-target"]:checked')?.value || 'windows:standard';
     const [os, variant] = targetVal.split(':');
 
     if (!configId) {
-        alert('Select a blueprint.');
+        uiFieldError(document.getElementById('offline-gen-config'), 'Select a blueprint.');
         return;
     }
 
     const statusEl = document.getElementById('offline-gen-status');
     statusEl.classList.remove('hidden');
-    const variantTag = variant === 'standard'
-        ? ''
-        : ` <span class="text-${variant === 'legacy' ? 'purple' : 'orange'}-400">(${variant})</span>`;
-    statusEl.innerHTML = `<span class="text-yellow-400">Collector generation for ${os} in progress...</span>${variantTag}`;
+    statusEl.innerHTML = `<span class="text-yellow-400">Collector generation for ${{ windows: 'Windows', linux: 'Linux', darwin: 'macOS' }[os]} in progress…</span>`;
+    const failed = reason => {
+        statusEl.classList.add('hidden');
+        uiFormError(btn, automationError('generate the collector', reason));
+    };
 
     try {
         // Always use the install.sh-bundled binary (source=offline). The
@@ -232,7 +94,7 @@ async function generateOfflineCollector() {
         if (ptRaw) {
             const pt = parseInt(ptRaw, 10);
             if (isNaN(pt) || pt < 60 || pt > 86400) {
-                alert('No-progress timeout must be between 60 and 86400 seconds (or empty for the default).');
+                uiFieldError(document.getElementById('offline-progress-timeout'), 'No-progress timeout must be between 60 and 86400 seconds (or empty for the default).');
                 statusEl.classList.add('hidden'); return;
             }
             body.progress_timeout = pt;
@@ -242,7 +104,7 @@ async function generateOfflineCollector() {
         const encScheme = document.getElementById('offline-enc-scheme')?.value || 'none';
         if (encScheme === 'password') {
             const pw = document.getElementById('offline-enc-password')?.value || '';
-            if (!pw) { alert('Enter an encryption password (or set Encryption to None).'); statusEl.classList.add('hidden'); return; }
+            if (!pw) { uiFieldError(document.getElementById('offline-enc-password'), 'Enter an encryption password (or set Encryption to None).'); statusEl.classList.add('hidden'); return; }
             body.encryption_scheme = 'password';
             body.encryption_password = pw;
         } else if (encScheme === 'x509') {
@@ -259,16 +121,16 @@ async function generateOfflineCollector() {
 
         const data = await response.json();
         if (response.ok && data.success) {
-            statusEl.innerHTML = `<span class="text-green-400">✓ Generation started.</span><br><span class="text-gray-400">See the progress in Workflows. Click the completed workflow to see the download link.</span>`;
+            statusEl.innerHTML = `<span class="text-green-400">Generation started.</span><br><span class="text-gray-400">See the progress in Workflows. Click the completed workflow to see the download link.</span>`;
             // Switch to workflows view after a longer delay
             setTimeout(() => {
                 Alpine.store('app').switchTab('workflows');
             }, 2500);
         } else {
-            statusEl.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(data.error || 'Generation failed')}</span>`;
+            failed(data.error);
         }
     } catch (error) {
-        statusEl.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(error.message)}</span>`;
+        failed(error.message);
     }
 }
 
@@ -276,8 +138,11 @@ async function generateOfflineCollector() {
 function handleOfflineFileSelect(event) {
     const file = event.target.files[0];
     if (file) {
+        const zone = document.getElementById('offline-dropzone');
+        uiClearErrors(zone.parentNode);
         if (!file.name.toLowerCase().endsWith('.zip')) {
-            alert('Select a ZIP file.');
+            // Later: the change event still goes up to the area, and it clears the error.
+            setTimeout(() => uiFieldError(zone, 'Select a ZIP file.'));
             return;
         }
         selectedImportFile = file;
@@ -286,11 +151,6 @@ function handleOfflineFileSelect(event) {
         dropzoneText.innerHTML = `<span class="text-blue-400 font-medium">${escapeHtml(file.name)}</span><br><span class="text-xs">${sizeStr}</span>`;
         document.getElementById('offline-import-btn').disabled = false;
     }
-}
-
-// Legacy function for backward compatibility
-function handleFileSelect(event) {
-    handleOfflineFileSelect(event);
 }
 
 // Initialize offline import dropzone with drag & drop
@@ -339,7 +199,7 @@ function initOfflineImportDropzone() {
 // Import offline collector results using tus protocol
 function importOfflineResults() {
     if (!selectedImportFile) {
-        alert('Select a file to import.');
+        uiFieldError(document.getElementById('offline-dropzone'), 'Select a file to import.');
         return;
     }
 
@@ -364,8 +224,8 @@ function importOfflineResults() {
         // The form was reset when the server took the file; it can hold the next one now.
         onSuccess: () => {},
         onError: (error) => {
-            // Error will be logged in workflow, but show alert for immediate feedback
-            alert(`Upload failed: ${error.message}`);
+            // The workflow logs it too. The user can be on a different page by now.
+            uiNotice(`Upload failed: ${error.message}`, 'error');
             resetOfflineImport();
         },
         onCancel: () => resetOfflineImport(),      // the System-workspace guard, or Stop
@@ -389,7 +249,7 @@ function resetOfflineImport() {
     const dropzoneText = document.getElementById('offline-dropzone-text');
     const fileInput = document.getElementById('offline-import-file');
 
-    if (label) label.textContent = 'Import Results';
+    if (label) label.textContent = 'Import results';
     if (importBtn) importBtn.disabled = false;
     if (dropzoneText) dropzoneText.textContent = 'Click to select a ZIP file, or drag it here';
     if (fileInput) fileInput.value = '';
@@ -421,7 +281,8 @@ async function adoptVelociraptorId() {
     statusDiv.classList.remove('hidden');
 
     if (!ident) {
-        statusDiv.innerHTML = '<span class="text-red-400">Enter a flow ID, hunt ID or workflow ID.</span>';
+        statusDiv.classList.add('hidden');
+        uiFieldError(idInput, 'Enter a flow ID, hunt ID or workflow ID.');
         return;
     }
 
@@ -466,7 +327,7 @@ async function adoptVelociraptorId() {
             + `${escapeHtml(data.error || 'Request failed')}</span>`;
         btn.disabled = false;
     } catch (error) {
-        statusDiv.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(error.message)}</span>`;
+        statusDiv.innerHTML = `<span class="text-red-400">${escapeHtml(automationError('add this ID', error.message))}</span>`;
         btn.disabled = false;
     }
 }

@@ -1,46 +1,28 @@
             <div x-show="$store.app.currentTab === 'modules-timesketch'" data-automation-tab="modules-timesketch" x-transition class="tab-panel">
-                <div class="flex items-center justify-between mb-2">
-                    <h2 class="text-3xl font-bold text-white">TimeSketch</h2>
-                </div>
+                <h2 class="text-3xl font-bold text-white mb-2">Timesketch</h2>
 
-                <!-- Stopped-container warnings. TimeSketch needs BOTH its own
-                     server (for sketch / timeline ingest) AND Velociraptor (for
-                     the KAPE collection step). Show both banners independently
-                     so the operator sees exactly which side is down. -->
+                <!-- Timesketch needs its own server (sketches, timelines) and Velociraptor (the
+                     collection). Each has its own message, so that it is clear which one is stopped. -->
                 <div x-show="$store.services.statuses['timesketch'] === 'stopped'"
-                     class="bg-yellow-900/30 border border-yellow-700 rounded-lg p-4 mb-4 flex items-start gap-3">
-                    <svg class="w-6 h-6 text-yellow-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                     class="bg-yellow-900/30 border border-yellow-700 rounded-lg p-3 mb-4 flex items-start gap-3">
+                    <svg class="w-6 h-6 text-yellow-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
                     </svg>
-                    <div>
-                        <p class="font-semibold text-yellow-200">TimeSketch is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">Intact cannot create sketches or import timelines until the TimeSketch container runs. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_timesketch_web</code>.</p>
-                    </div>
+                    <p class="text-sm text-yellow-100/80"><b class="text-yellow-200">Timesketch is stopped.</b> Intact cannot create sketches or import timelines. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_timesketch_web</code> on the Intact server.</p>
                 </div>
                 <div x-show="$store.services.statuses['velociraptor'] === 'stopped'"
-                     class="bg-yellow-900/30 border border-yellow-700 rounded-lg p-4 mb-6 flex items-start gap-3">
-                    <svg class="w-6 h-6 text-yellow-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                     class="bg-yellow-900/30 border border-yellow-700 rounded-lg p-3 mb-4 flex items-start gap-3">
+                    <svg class="w-6 h-6 text-yellow-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
                     </svg>
-                    <div>
-                        <p class="font-semibold text-yellow-200">Velociraptor is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">The KAPE collection uses the <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">Windows.KapeFiles.Targets</code> artifact, so the Velociraptor server must run. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code>.</p>
-                    </div>
+                    <p class="text-sm text-yellow-100/80"><b class="text-yellow-200">Velociraptor is stopped.</b> Collections from machines fail. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code> on the Intact server.</p>
                 </div>
-                <!-- Velociraptor entirely absent: TimeSketch nav-item stays
-                     visible (it's gated on the timesketch container), but
-                     the KAPE-collection workflow this page drives can't fire
-                     without Velociraptor. Solid red so it stays readable
-                     on the light tab-content surface. -->
                 <div x-show="$store.services.statuses['velociraptor'] === 'not_installed'"
-                     class="bg-red-900/30 border border-red-700 rounded-lg p-4 mb-6 flex items-start gap-3">
-                    <svg class="w-6 h-6 flex-shrink-0 mt-0.5 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                     class="bg-red-900/30 border border-red-700 rounded-lg p-3 mb-4 flex items-start gap-3">
+                    <svg class="w-6 h-6 text-red-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
                     </svg>
-                    <div>
-                        <p class="font-semibold text-red-200">Velociraptor is not installed</p>
-                        <p class="text-sm mt-1 text-red-100/80">The KAPE collection uses the <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">Windows.KapeFiles.Targets</code> artifact, so Velociraptor must be installed. To install it, use <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>. Or set <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">modules.velociraptor.enabled: true</code> in config.yaml and run install.sh again.</p>
-                    </div>
+                    <p class="text-sm text-red-100/80"><b class="text-red-200">Velociraptor is not installed.</b> Collections from machines fail. To install it, use <b class="text-white">Settings → General → Online upgrade</b>. Or set <code class="bg-gray-800 px-1.5 py-0.5 rounded text-red-200">modules.velociraptor.enabled: true</code> in config.yaml and run install.sh again.</p>
                 </div>
 
                 <!-- Same frame as the Velociraptor page: mode tabs, one line of what the
@@ -49,58 +31,39 @@
                     <div class="flex border-b border-gray-700 mb-4">
                         <button type="button" id="ts-mode-automation-tab" onclick="setTimesketchMode('automation')"
                             class="px-4 py-2 text-sm font-medium transition-colors border-b-2 border-blue-500 text-blue-400">
-                            Full Automation
+                            Collect from machines
                         </button>
                         <button type="button" id="ts-mode-upload-tab" onclick="setTimesketchMode('upload')"
                             class="px-4 py-2 text-sm font-medium transition-colors text-gray-400 hover:text-gray-200">
-                            Upload Triage
+                            Upload a collection
                         </button>
                     </div>
                     <!-- The tabs set these; toggleTimesketchMode() and the upload code read them. -->
                     <div class="hidden">
-                        <input type="radio" name="ts-mode" value="automation" checked onchange="toggleTimesketchMode()">
-                        <input type="radio" name="ts-mode" value="upload" onchange="toggleTimesketchMode()">
+                        <input type="radio" name="ts-mode" value="automation" checked data-keep onchange="toggleTimesketchMode()">
+                        <input type="radio" name="ts-mode" value="upload" data-keep onchange="toggleTimesketchMode()">
                     </div>
-                    <p id="ts-mode-desc" class="text-gray-400 mb-6 text-sm">Run a triage collection on machines and import it into TimeSketch as a timeline</p>
+                    <p id="ts-mode-desc" class="text-gray-400 mb-6 text-sm">Run a triage collection on machines and import it into Timesketch as a timeline</p>
 
                     <div class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
-                        <div class="space-y-4">
+                        <div class="flex flex-col" style="gap:24px">
                             <!-- Blueprint (shared) -->
                             <div>
-                                <label class="block text-sm font-medium text-gray-300 mb-1">Blueprint</label>
+                                <label for="timesketch-blueprint-select" class="block text-sm font-medium text-gray-300 mb-1">Blueprint</label>
                                 <select id="timesketch-blueprint-select" onchange="onTimesketchBlueprintChange()" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     <option value="">Intact gets the blueprint list…</option>
                                 </select>
-                                <p class="text-xs text-gray-500 mt-1">Select a blueprint. It sets the triage target and the Plaso configuration.</p>
-                                <div id="timesketch-blueprint-info" class="mt-2 bg-gray-900 rounded-lg p-3 border border-gray-700 text-xs text-gray-400 hidden">
-                                    <span id="ts-blueprint-kape" class="inline-block bg-gray-800 px-2 py-1 rounded mr-2"></span>
-                                    <span id="ts-blueprint-plaso" class="inline-block bg-gray-800 px-2 py-1 rounded"></span>
-                                    <!-- This run's CPU on the endpoint: the blueprint's value is the
-                                         default, the blueprint itself is not changed. -->
-                                    <div id="ts-run-settings">
-                                        <div class="grid grid-cols-3 gap-3 mt-2 text-xs text-gray-400">
-                                            <label class="block">Timeout (s)
-                                                <input type="number" id="ts-run-timeout" min="60" max="604800" step="1" class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
-                                            <label class="block">CPU (%)
-                                                <input type="number" id="ts-run-cpu" min="1" max="100" step="1" class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
-                                        </div>
-                                        <div class="mt-1 text-right">
-                                            <button type="button" onclick="resetTimesketchRunSettings()" class="text-[11px] text-blue-400 hover:text-blue-300">Reset to blueprint defaults</button>
-                                        </div>
-                                    </div>
-                                </div>
                             </div>
 
                             <!-- ============ AUTOMATION MODE SECTION ============ -->
-                            <div id="ts-automation-section" class="space-y-4">
-                                <div class="velo-org-slot mb-4"></div>
+                            <div id="ts-automation-section" class="flex flex-col" style="gap:24px">
                                 <!-- Clients -->
                                 <div>
+                                    <!-- Velociraptor org. In this group and not on its own: with one org it is empty, and a gap would stay. -->
+                                    <div class="velo-org-slot"></div>
                                     <div class="flex items-center justify-between mb-2">
-                                        <label class="block text-sm font-medium text-gray-300">Machines</label>
-                                        <div class="flex gap-2">
-                                            <button type="button" onclick="timesketchClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">↻ Refresh</button>
-                                        </div>
+                                        <label for="timesketch-client-search" class="block text-sm font-medium text-gray-300">Select a scope</label>
+                                        <button type="button" onclick="timesketchClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">Refresh</button>
                                     </div>
                                     <input type="text" id="timesketch-client-search" placeholder="Filter by name, OS, or label..."
                                         oninput="filterTimesketchClients(this.value)"
@@ -109,27 +72,15 @@
                                         <p class="text-sm text-gray-500">Intact gets the machine list…</p>
                                     </div>
                                 </div>
-
-                                <!-- Sketch: one per case, named by the backend after the run's case -->
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-300 mb-1">Sketch</label>
-                                    <p class="text-sm text-white"><span class="ts-case-sketch">the active case</span></p>
-                                    <p class="text-xs text-gray-500 mt-1">All timelines of this case go into one sketch with the name of the case.</p>
-                                </div>
-
-                                <button onclick="runTimeSketchWorkflow()" class="w-full mt-4 px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700">
-                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path>
-                                    </svg>
-                                    Start Collection & Timeline Import
-                                </button>
                             </div>
 
                             <!-- ============ UPLOAD MODE SECTION ============ -->
                             <div id="ts-upload-section" class="hidden space-y-4">
                                 <div>
                                     <label class="block text-sm font-medium text-gray-300 mb-1">Triage collection file</label>
-                                    <div id="ts-upload-dropzone" class="border-2 border-dashed border-gray-600 rounded-lg p-8 text-center cursor-pointer hover:border-blue-500 transition-colors">
+                                    <div id="ts-upload-dropzone" role="button" tabindex="0" aria-labelledby="ts-dropzone-text"
+                                         @keydown.enter.prevent="$el.click()" @keydown.space.prevent="$el.click()"
+                                         class="border-2 border-dashed border-gray-600 rounded-lg p-8 text-center cursor-pointer hover:border-blue-500 transition-colors">
                                         <input type="file" id="ts-kape-file" accept=".zip" class="hidden">
                                         <svg class="w-12 h-12 mx-auto mb-3 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
@@ -138,19 +89,42 @@
                                         <p class="text-xs text-gray-500 mt-2">Velociraptor offline collection or triage output (all sizes; keep this page open until the upload is completed)</p>
                                     </div>
                                 </div>
+                            </div>
 
-                                <!-- Sketch (Upload mode): the case's, as in automation -->
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-300 mb-1">Sketch</label>
-                                    <p class="text-sm text-white"><span class="ts-case-sketch">the active case</span></p>
-                                    <p class="text-xs text-gray-500 mt-1">All timelines of this case go into one sketch with the name of the case. The name of the timeline is the hostname in the collection.</p>
+                            <!-- This run only: the blueprint supplies the values and does not change. An
+                                 upload has no collection, so the first line and the two fields hide. -->
+                            <details id="timesketch-blueprint-info" class="hidden">
+                                <summary class="text-sm text-gray-300 cursor-pointer">Advanced settings</summary>
+                                <p id="ts-blueprint-kape" class="text-xs text-gray-400 mt-2"></p>
+                                <p id="ts-blueprint-plaso" class="text-xs text-gray-400 mt-1"></p>
+                                <div id="ts-run-settings" oninput="showTimesketchReset()">
+                                    <div class="grid grid-cols-3 gap-3 mt-2 text-xs text-gray-400">
+                                        <label class="block" title="Velociraptor stops the collection on one machine after this time.">Timeout (seconds)
+                                            <input type="number" id="ts-run-timeout" min="60" max="604800" step="1" class="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white text-sm focus:border-blue-500 focus:outline-none"></label>
+                                        <label class="block">CPU (%)
+                                            <input type="number" id="ts-run-cpu" min="1" max="100" step="1" class="w-full bg-gray-900 border border-gray-600 rounded px-2 py-1 text-white text-sm focus:border-blue-500 focus:outline-none"></label>
+                                    </div>
+                                    <button type="button" id="ts-run-reset" onclick="resetTimesketchRunSettings()" class="hidden mt-2 text-xs text-blue-400 hover:text-blue-300">Reset to blueprint defaults</button>
                                 </div>
+                            </details>
 
-                                <button id="ts-upload-btn" onclick="uploadKapeToTimesketch()" class="w-full mt-4 px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700">
+                            <!-- One sketch for each case; the backend gives it the name of the case. -->
+                            <div id="ts-automation-start">
+                                <p class="text-sm text-gray-400 mb-3">Intact adds the timeline to the sketch of this case: <span class="ts-case-sketch">the active case</span></p>
+                                <button id="ts-start-btn" onclick="runTimeSketchWorkflow()" class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700 disabled:opacity-50">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path>
+                                    </svg>
+                                    Start collection
+                                </button>
+                            </div>
+                            <div id="ts-upload-start" class="hidden">
+                                <p class="text-sm text-gray-400 mb-3" title="The name of the timeline is the hostname in the collection.">Intact adds the timeline to the sketch of this case: <span class="ts-case-sketch">the active case</span></p>
+                                <button id="ts-upload-btn" onclick="uploadKapeToTimesketch()" class="w-full px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700">
                                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path>
                                     </svg>
-                                    <span id="ts-upload-label">Upload & Import to TimeSketch</span>
+                                    <span id="ts-upload-label">Upload and import</span>
                                 </button>
                             </div>
                         </div>

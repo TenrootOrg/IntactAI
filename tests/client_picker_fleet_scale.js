@@ -36,7 +36,7 @@ const settle = () => sleep(20);
   const dom = new JSDOM(`<body>${read('partials/velociraptor.html')}</body>`, { runScripts: 'dangerously' });
   const w = dom.window, doc = w.document;
   const asked = [];
-  w.confirm = msg => { asked.push(msg); return false; };
+  w.uiAsk = async msg => { asked.push(msg); return false; };
   const api = fakeClientsApi(fleet.slice());
   w.fetch = api.fetch;
   w.eval(escSrc + '\nwindow.escapeHtml = escapeHtml;');
@@ -55,7 +55,7 @@ const settle = () => sleep(20);
   assert.strictEqual(boxes().filter(b => b.checked).length, 0, 'a box is ticked on load');
   assert.strictEqual(boxes().length, 200, `rendered ${boxes().length} rows, want 200`);
   assert.ok(api.calls.every(u => /limit=200/.test(u)), 'a request without a page size: ' + api.calls);
-  assert.ok(new RegExp(`${ONLINE} matching of ${N}`).test(bar.textContent), 'counts: ' + bar.textContent);
+  assert.ok(new RegExp(`Select matching \\(${ONLINE}\\)[^]*0 of ${N} machines selected`).test(bar.textContent), 'counts: ' + bar.textContent);
 
   // 2. "Show more" fetches the next page only
   const more = list.querySelector('[data-act="show-more"]');
@@ -90,7 +90,7 @@ const settle = () => sleep(20);
   await click(selAll());
   assert.strictEqual(cm.getSelected().length, ONLINE, 'select all matching missed clients never loaded');
   await click(bar.querySelector('[data-act="select-none"]'));
-  assert.strictEqual(cm.getSelected().length, 0, 'Remove selection left clients selected');
+  assert.strictEqual(cm.getSelected().length, 0, 'Clear selection left clients selected');
 
   // 6. a ticked row survives a filter that hides it; selecting matches adds to it
   boxes().find(b => b.value === 'C.00030').click();
@@ -110,14 +110,14 @@ const settle = () => sleep(20);
   assert.strictEqual(fleetBtn.textContent, `Select entire fleet (${N})`);
   await click(fleetBtn);
   assert.strictEqual(cm.getSelected().length, N, 'Select entire fleet must take the whole fleet');
-  assert.ok(new RegExp(`${N} selected \\(${N - ONLINE} not in this view\\)`).test(bar.textContent),
+  assert.ok(new RegExp(`${N} of ${N} machines selected \\(${N - ONLINE} not in this view\\)`).test(bar.textContent),
             'offline clients selected without a word: ' + bar.textContent);
-  assert.strictEqual(cm.confirmMany('Start the collection'), false);
+  assert.strictEqual(await cm.confirmMany('Start the collection'), false);
   assert.ok(new RegExp(`on ${N} machines \\(first 10: HOST-`).test(asked[0]) && !/C\.\d{5},/.test(asked[0]),
             'question: ' + asked[0]);
   assert.ok(asked[0].length < 300, `question is ${asked[0].length} chars`);
   await click(bar.querySelector('[data-act="select-none"]'));
-  assert.strictEqual(cm.getSelected().length, 0, 'Remove selection left clients selected');
+  assert.strictEqual(cm.getSelected().length, 0, 'Clear selection left clients selected');
 
   // 8. facet chips filter on the server and combine
   await click(bar.querySelector('[data-facet="os"][data-val="Linux"]'));
@@ -125,7 +125,7 @@ const settle = () => sleep(20);
   assert.ok(boxes().length > 0 && boxes().every(b => cm.getClient(b.value).os === 'linux'
             && cm.getClient(b.value).labels.includes('dc')), 'OS + label chips did not combine');
   await click(bar.querySelector('[data-facet="online"]'));
-  assert.ok(/133 matching of 20000/.test(bar.textContent), 'Linux + dc incl. offline: ' + bar.textContent);
+  assert.ok(/Select matching \(133\)/.test(bar.textContent), 'Linux + dc incl. offline: ' + bar.textContent);
   await click(bar.querySelector('[data-facet="os"][data-val="Linux"]'));
   await click(bar.querySelector('[data-facet="label"][data-val="dc"]'));
   await click(bar.querySelector('[data-facet="online"]'));
