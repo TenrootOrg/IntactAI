@@ -430,7 +430,7 @@ fn no_value(kind: Kind, v: Option<&Val>) -> bool {
 
 // The number of a firewall rule ("9") or a flag ("alert": "no"): another column has the name
 lazy_re!(NOT_A_NAME, r"\s*(\d{1,3}|yes|no|true|false)\s*", I);
-lazy_re!(NO_RULE, r"\s*(-|none|n/?a|null|unknown|yes|no|true|false|\(\d+\)|0)\s*", I);
+lazy_re!(NO_RULE, r"\s*(-|_|alerts?\.?|threats\.|activities\.|none|n/?a|null|unknown|yes|no|true|false|\(\d+\)|0)\s*", I);
 // Google SecOps gives the rule as a list of objects
 lazy_re!(RULE_IN_LIST, r#""(?:rule_?name|title|name)": ?"([^"]{3,200})""#, I);
 // The machine in front of the pairs of a syslog line; not the program ("sshd[12]:") and not the level of the log
@@ -573,8 +573,16 @@ fn norm_row(r: &Row, plan: &Plan, names: &Names) -> Result<Row, Raised> {
         let msg = or_empty(n.get("message"));
         let msg = strip(&msg);
         // The row's own words first: Firepower's intrusion message is the signature.
+        const SAYS_WHAT: [&str; 7] = ["alertsummary", "eventsubtype", "activity", "summary", "threatclass", "class", "alertdescription"];
+        let said = || SAYS_WHAT.iter().find_map(|w| r.iter().find(|(k, v)| norm(k) == *w && v.as_str().is_some_and(|t| (5..=160).contains(&chars(strip(t))) && letters(t, 4)))).map(|(_, v)| v.clone());
         let rule = if (8..=160).contains(&chars(msg)) && letters(msg, 4) { msg.into() }
-                   else { Val::from(format!("{}: {}", plan.slots[col as usize], or_none(cell(col)))) };
+                   else if let Some(v) = said() {
+                       // The level of a firewall's line about one connection says how loud the line is, not that it is an attack.
+                       if v.as_str().is_some_and(|t| lower(t).starts_with("traffic:")) {
+                           n.set("severity", "low".into());
+                       }
+                       v
+                   } else { Val::from(format!("{}: {}", plan.slots[col as usize], or_none(cell(col)))) };
         n.set("rule", rule);
     }
     if !n.has("ts") {

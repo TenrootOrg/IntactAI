@@ -1295,6 +1295,208 @@ native:
       fires: [{processName: "tracee", eventName: "hooked_syscall", hostName: "node4"}]
       quiet: [{processName: "bash", eventName: "execve", hostName: "node4"}]
 
+  - id: ise-log-deleted
+    title: "Log of the network access server deleted or stopped"
+    reason: "Cisco ISE decides who can join the network: its log files were deleted, or it no longer sends its log to the collector"
+    fields: [SyslogMessage, text, message, msg, Message, line]
+    match: '(?is).*\s(58015|59101|59102|59103|59207)\s+(notice|info|warn|warning|error|debug|fatal)\s.*'
+    severity: medium
+    examples:
+      fires: [{message: "Dec 20 10:00:00 ise1 CISE_Administrative_and_Operational_Audit 0000000123 1 0 2026-12-20 10:00:00.973 +00:00 0371018375 59102 NOTICE System-Management: Log files deleted, ConfigVersionId=585, UserName=ann"}]
+      quiet: [{message: "Dec 20 10:00:00 ise1 CISE_Administrative_and_Operational_Audit 0000000123 1 0 2026-12-20 10:00:00.973 +00:00 0371018375 52001 NOTICE Configuration-Changes: Changed configuration, ConfigVersionId=585, UserName=ann"}]
+  - id: ise-administrator-password
+    title: "Password of a network access administrator set again"
+    reason: "somebody set a new password for an administrator of Cisco ISE, the server that decides who can join the network"
+    fields: [SyslogMessage, text, message, msg, Message, line]
+    match: '(?is).*\s58019\s+(notice|info|warn|warning|error|debug|fatal)\s.*'
+    severity: medium
+    examples:
+      fires: [{message: "Dec 20 10:00:00 ise1 CISE_Administrative_and_Operational_Audit 0000000123 1 0 2026-12-20 10:00:00.973 +00:00 0371018375 58019 NOTICE System-Management: ISE administrator password has been reset, ConfigVersionId=585"}]
+      quiet: [{message: "Dec 20 10:00:00 ise1 CISE_Administrative_and_Operational_Audit 0000000123 1 0 2026-12-20 10:00:00.973 +00:00 0371018375 51000 NOTICE Administrator-Login: Administrator authentication failed, ConfigVersionId=585"}]
+  - id: cloud-proxy-malware
+    title: "Malware or an exploit seen by the cloud proxy"
+    reason: "the cloud proxy (Netskope) found malware in a file, a connection to a control server, or an attack on a program"
+    fields: [alert_type]
+    match: 'malware|ctep|c2|ips'
+    severity: medium
+    examples:
+      fires: [{alert_type: "Malware", alert: "yes", action: "alert"}, {alert_type: "ctep", action: "block"}]
+      quiet: [{alert_type: "policy"}, {alert_type: "Security Assessment"}]
+
+  - id: cloud-proxy-bad-page
+    title: "Dangerous page opened"
+    reason: "the cloud proxy (Netskope) knows the page as dangerous"
+    fields: [alert_type]
+    match: 'malsite'
+    severity: low
+    examples:
+      fires: [{alert_type: "malsite", action: "block"}]
+      quiet: [{alert_type: "policy"}]
+
+  - id: cloud-proxy-data-rule
+    title: "Rule for secret data broken"
+    reason: "the cloud proxy (Netskope) saw data that a rule of the company protects"
+    fields: [alert_type]
+    match: 'dlp'
+    severity: low
+    examples:
+      fires: [{alert_type: "DLP", alert_name: "File shared publicly"}]
+      quiet: [{alert_type: "policy"}]
+
+  - id: duo-trust-monitor
+    title: "Unusual sign-in event found by Duo"
+    reason: "Duo compared the event with the normal behaviour of the user: a sign-in, a new phone, or a user who no longer needs the second factor"
+    fields: [type]
+    match: 'auth|device_registration|bypass_status'
+    and:
+      - fields: [sekey]
+        match: 'SE\w{8,}'
+    severity: medium
+    examples:
+      fires: [{type: "bypass_status", sekey: "SEXXXXXXXXXX", state: "new"}]
+      quiet: [{type: "bypass_status"}, {type: "auth", sekey: ""}]
+
+  - id: backup-infected
+    title: "Malware in a backup"
+    reason: "the backup program (Veeam) or its scanner marked the backup of this machine as infected. Do not restore from it, and examine the machine"
+    fields: [Severity]
+    match: 'infected'
+    and:
+      - fields: [MachineBackupObjectId, MalwareEventType, DetectionTimeUtc]
+        match: '.+'
+    severity: high
+    examples:
+      fires: [{Severity: "Infected", MalwareEventType: "Unknown", MachineDisplayName: "srv1", Engine: "ESET"}]
+      quiet: [{Severity: "Clean", MalwareEventType: "Unknown"}, {Severity: "Infected"}]
+
+  - id: backup-suspicious
+    title: "Unusual change in a backup"
+    reason: "the backup program (Veeam) saw many encrypted or deleted files, or a trace of ransomware, in the backup of this machine"
+    fields: [Severity]
+    match: 'suspicious'
+    and:
+      - fields: [MachineBackupObjectId, MalwareEventType, DetectionTimeUtc]
+        match: '.+'
+    severity: medium
+    examples:
+      fires: [{Severity: "Suspicious", MalwareEventType: "EncryptedData", MachineDisplayName: "srv1"}]
+      quiet: [{Severity: "Informative", MalwareEventType: "Unknown"}]
+
+  - id: web-sandbox-callback
+    title: "Connection of malware to its control server"
+    reason: "the malware sensor (FireEye, Trellix) saw a program on this computer speak with the server of an attacker"
+    fields: [Activity, name, DeviceEventClassID, cefName]
+    match: 'malware-callback|infection-match'
+    and:
+      - fields: [DeviceVendor, cefVendor, vendor, DeviceProduct]
+        match: 'fireeye|trellix|mps|cms'
+    severity: high
+    examples:
+      fires: [{DeviceVendor: "FireEye", Activity: "malware-callback"}]
+      quiet: [{DeviceVendor: "FireEye", Activity: "riskware-object"}, {name: "malware-callback"}]
+
+  - id: web-sandbox-malware
+    title: "Malware seen by the malware sensor"
+    reason: "the malware sensor (FireEye, Trellix) saw a dangerous page or file on its way to this computer"
+    fields: [Activity, name, DeviceEventClassID, cefName]
+    match: 'web-infection|malware-object|domain-match|ips-event'
+    and:
+      - fields: [DeviceVendor, cefVendor, vendor, DeviceProduct]
+        match: 'fireeye|trellix|mps|cms'
+    severity: medium
+    examples:
+      fires: [{DeviceVendor: "FireEye", Activity: "web-infection"}]
+      quiet: [{DeviceVendor: "FireEye", Activity: "riskware-object"}]
+
+  - id: firewall-known-bad-allowed
+    title: "Connection to a known dangerous address"
+    reason: "the firewall in Azure knows the address as dangerous and did not stop the connection"
+    fields: [ThreatDescription, properties.ThreatDescription]
+    match: 'ThreatIntel:.*'
+    and:
+      - fields: [Action, properties.Action]
+        match: 'allow|alert'
+    severity: medium
+    examples:
+      fires: [{ThreatDescription: "ThreatIntel: Bot networks", Action: "Alert"}]
+      quiet: [{ThreatDescription: "ThreatIntel: Bot networks", Action: "Deny"}]
+
+  - id: firewall-known-bad-stopped
+    title: "Connection to a known dangerous address stopped"
+    reason: "the firewall in Azure knows the address as dangerous and stopped the connection. Find out which program asked for it"
+    fields: [ThreatDescription, properties.ThreatDescription]
+    match: 'ThreatIntel:.*'
+    and:
+      - fields: [Action, properties.Action]
+        match: 'deny'
+    severity: low
+    examples:
+      fires: [{ThreatDescription: "ThreatIntel: Bot networks", Action: "Deny"}]
+      quiet: [{ThreatDescription: "", Action: "Deny"}]
+
+  - id: secret-found-in-text
+    title: "Password or key found where it can be read"
+    reason: "a scanner for secrets found a password or a key in a chat, a ticket, a document or in code. Replace it, and look at who used it"
+    fields: [secret_type, secretType, secret_type_display_name]
+    match: '.+'
+    and:
+      - fields: [exposed_value, exposure_location, exposedValue, finding_location, line_number]
+        match: '.+'
+    severity: medium
+    examples:
+      fires: [{secret_type: "GENERIC_CREDS", exposed_value: "password = x", line_number: "129"}]
+      quiet: [{secret_type: "GENERIC_CREDS", action: "rotated"}]
+
+  - id: vm-copy-of-domain-controller
+    title: "Copy of a domain controller made in vCenter"
+    reason: "somebody made a copy of a virtual machine that has the name of a domain controller. Attackers read the passwords of the whole domain from its disk, and the domain controller itself sees nothing"
+    fields: [fullFormattedMessage, description, message, msg, text, Message, SyslogMessage, line]
+    match: '(?is).*?(\b[\w-]*?dc-?\d{1,3}\b[\w.-]* cloned to |\bcloning [\w-]*?dc-?\d{1,3}\b|\b[\w-]*domain-?controller[\w.-]* cloned to ).*'
+    severity: medium
+    examples:
+      fires: [{fullFormattedMessage: "DC01 cloned to tmp on esx1 in Main"}, {message: "Cloning srv-dc2 on esx1, in Main to tmp on esx1"}]
+      quiet: [{fullFormattedMessage: "web01 cloned to web02 on esx1 in DC1"}]
+
+  - id: host-runs-unsigned-programs
+    title: "ESXi told to start programs that were not installed"
+    reason: "a setting of the host was switched off: it now also starts programs that did not come with an installed package. Ransomware for ESXi needs this"
+    fields: [fullFormattedMessage, description, message, msg, text, Message, SyslogMessage, line]
+    match: '(?is).*execInstalledOnly\W{0,40}.{0,60}?(false|\b1\b.{0,12}\b0\b|disabled).*'
+    severity: high
+    examples:
+      fires: [{message: "Advanced option VMkernel.Boot.execInstalledOnly changed from TRUE to FALSE"}]
+      quiet: [{message: "Advanced option VMkernel.Boot.execInstalledOnly changed from FALSE to TRUE"}]
+
+  - id: host-lockdown-off
+    title: "Lockdown mode of an ESXi host switched off"
+    reason: "the host again accepts a direct sign-in, not only the control by vCenter"
+    fields: [fullFormattedMessage, description, message, msg, text, Message, SyslogMessage, line]
+    match: '(?is).*(lockdown mode (has been |was )?disabled|vim\.event\.HostLockdownDisabled|esx\.audit\.lockdownmode\.disabled|administrator access to the host has been enabled).*'
+    severity: medium
+    examples:
+      fires: [{message: "Lockdown mode has been disabled on host esx1"}]
+      quiet: [{message: "Lockdown mode has been enabled on host esx1"}]
+
+  - id: host-ssh-on
+    title: "SSH or the shell of an ESXi host switched on"
+    reason: "a person can now sign in to the host with a command line. Attackers switch this on before they encrypt the virtual machines; administrators also do it for repairs"
+    fields: [fullFormattedMessage, description, message, msg, text, Message, SyslogMessage, line]
+    match: '(?is).*(SSH access has been enabled|esx\.audit\.(ssh|shell)\.enabled|the ESXi (command line )?shell .{0,40}has been enabled).*'
+    severity: low
+    examples:
+      fires: [{message: "SSH access has been enabled on the host esx1"}]
+      quiet: [{message: "SSH access has been disabled on the host esx1"}]
+
+  - id: vcenter-local-account
+    title: "Local account made or made administrator in vCenter"
+    reason: "the sign-in system of vCenter got a new local account, or an account became an administrator. Attackers make such an account and delete it some minutes later"
+    fields: [fullFormattedMessage, description, message, msg, text, Message, SyslogMessage, line]
+    match: '(?is).*(creating local person user |adding users? .{0,80}to local group .{0,8}administrators).*'
+    severity: medium
+    examples:
+      fires: [{description: "Creating local person user 'tmpadm' with details", type: "com.vmware.sso.PrincipalManagement"}]
+      quiet: [{description: "User Administrator@VSPHERE.LOCAL logged in", type: "com.vmware.sso.LoginSuccess"}]
+
   - id: nested-severity
     reason: "a severity written inside a nested result (Chronicle security_result, alert evidence lists)"
     fields: [severity]

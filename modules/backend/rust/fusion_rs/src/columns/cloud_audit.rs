@@ -415,7 +415,7 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
         let who = ["upns", "upn", "appidg", "appid"].iter().find_map(|end| r.keys.iter().find(|(k, _)|
             (k.starts_with("identity") || k.starts_with("properties.identity") || k.starts_with("azure.")) && k.contains("claim") && k.ends_with(end)))
             .map(|(_, v)| *v).filter(|v| v.truthy()).or_else(|| r.get(&["calleripaddress", "source.ip"]));
-        let what = r.text(&["ids", "requesturis", "properties.id", "properties.requesturi", "resource"]);
+        let what = r.text(&["ids", "requesturis", "properties.id", "properties.requesturi", "id", "requesturi", "resource"]);
         let item = VAULT_ITEM.find(&what).map_or(&*what, |(a, b)| &what[a..b]);       // without its version
         let who = or_empty(who);
         let said = r.text(&["resultsignature", "resulttype"]);

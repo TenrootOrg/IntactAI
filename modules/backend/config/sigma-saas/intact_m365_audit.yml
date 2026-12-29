@@ -2538,3 +2538,183 @@ detection:
 falsepositives:
 - A script of the organisation that uses the account of a person
 level: medium
+---
+title: M365 Very Many Mails Sent by One User (counted event)
+name: intact_m365_very_many_mails_sent_by_one_user
+id: 8d2d0dda-4ade-5721-b740-3349adc5f93a
+status: experimental
+description: 'Counted by: M365 Very Many Mails Sent by One User'
+references:
+- https://blog.talosintelligence.com/ir-trends-q2-2026/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.initial-access
+- attack.t1534
+- attack.t1566
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Workload: Exchange
+    Operation:
+    - Send
+    - SendAs
+    - SendOnBehalf
+  condition: selection
+level: informational
+---
+title: M365 Very Many Mails Sent by One User
+id: 547021dd-4b19-58db-8bcd-59a0a0a820f1
+status: experimental
+description: One user sent 100 or more mails in 10 minutes. A stolen mailbox sends phishing to all contacts in this way. Look at the subject of the mails and at the last sign-ins of this user.
+references:
+- https://blog.talosintelligence.com/ir-trends-q2-2026/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.initial-access
+- attack.t1534
+- attack.t1566
+correlation:
+  type: event_count
+  rules:
+  - intact_m365_very_many_mails_sent_by_one_user
+  group-by:
+  - UserId
+  timespan: 10m
+  condition:
+    gte: 100
+falsepositives:
+- A mail to many customers from a normal mailbox
+level: medium
+---
+title: Power Platform Rule Against Data Loss Removed
+id: 6db41404-854d-5461-b5c6-9958ba1d6185
+status: experimental
+description: A rule that says which connectors an app or a flow can use was deleted. A flow can then send company data to a private mailbox or a storage outside.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Microsoft%20Business%20Applications
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.exfiltration
+- attack.t1562
+- attack.t1567
+logsource:
+  product: m365
+  service: audit
+detection:
+  op:
+    Operation:
+    - GovernanceApiPolicyOperation
+    - DeleteDlpPolicy
+  del:
+    PropertyCollection|contains: DeleteDlpPolicy
+  condition: op and del
+falsepositives:
+- An administrator who replaces an old rule
+level: medium
+---
+title: Power Platform Wall to Other Companies Switched Off
+id: 308cff18-9414-559a-9944-cc3b621bd0b7
+status: experimental
+description: The setting that stops connections between the apps of this company and other companies was switched off. An app of an outsider can now read data, and own flows can send data out.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Microsoft%20Business%20Applications
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.exfiltration
+- attack.t1562
+- attack.t1537
+logsource:
+  product: m365
+  service: audit
+detection:
+  op:
+    Operation: TenantIsolationOperation
+  'off':
+    PropertyCollection|re: (?i)isolation_policy\.enabled\W{1,12}(?:Value\W{1,8})?False
+  condition: op and off
+falsepositives:
+- An administrator who connects a partner
+level: medium
+---
+title: Dataverse Audit Log Deleted
+id: efa239f6-dbf6-5036-a727-b36b53664b9d
+status: experimental
+description: A person deleted the record of changes in the business data (Dataverse, Dynamics 365). What happened to the data before this moment can no longer be seen there.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Microsoft%20Business%20Applications
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Message:
+    - DeleteRecordChangeHistory
+    - DeleteAuditData
+  condition: selection
+falsepositives:
+- A clean-up to save space
+level: medium
+---
+title: Dataverse Many Records Deleted (counted event)
+name: intact_dataverse_many_records_deleted
+id: ebb55b2e-89aa-5154-b1ba-598dab7399d1
+status: experimental
+description: 'Counted by: Dataverse Many Records Deleted'
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Microsoft%20Business%20Applications
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Workload:
+    - CRM
+    - Dynamics365
+    - Dataverse
+    Message: Delete
+  condition: selection
+level: informational
+---
+title: Dataverse Many Records Deleted
+id: adcd615d-fd69-5220-a332-29e801768c52
+status: experimental
+description: One account deleted 500 or more records of the business data (Dataverse, Dynamics 365) in an hour.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Microsoft%20Business%20Applications
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_dataverse_many_records_deleted
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 500
+falsepositives:
+- A planned clean-up
+level: medium

@@ -734,6 +734,13 @@ pub fn guess_type(rows: &[Item]) -> &'static str {
     if !rows.is_empty() && best.1 as f64 >= 0.3 * rows.len().min(5000) as f64 { best.0 } else { "other" }
 }
 
+/// A table with names and its own time (a statistic of a sensor, a policy change): as text, that time is lost.
+/// (Not for lines of names and values: the text rules read those.)
+pub fn timed_table(rows: &[Item]) -> bool {
+    let timed = |r: &&Item| r.raw.len() > 2 && !r.raw.iter().all(|(k, _)| is_unnamed(k)) && !r.raw.has("_line") && !r.raw.has("_text") && r.n.get("ts").is_some_and(Val::truthy);
+    2 * rows.iter().filter(timed).count() >= rows.len()
+}
+
 /// `recognized`: understood well enough to keep as structured rows?
 pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
     let Some(r0) = rows.first() else { return Ok(false) };

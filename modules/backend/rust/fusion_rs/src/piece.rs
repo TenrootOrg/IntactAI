@@ -248,7 +248,7 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
         }
     });
     let big = fmt.to_uppercase();
-    if !out.is_empty() && (given || cloudtrail || ai_log(&out) || columns::recognized(&out)?) {
+    if !out.is_empty() && (given || cloudtrail || ai_log(&out) || columns::recognized(&out)? || matches!(&*fmt, "json" | "csv" | "tsv") && columns::timed_table(&out)) {
         sum.set("via", if given { "reader" } else { "parser" }.into());
         let Some(Val::Dict(m)) = sum.get("mapping") else { unreachable!() };
         let cols: Vec<String> = m.iter().map(|(f, c)| format!("{f}={}", c.to_text())).collect();

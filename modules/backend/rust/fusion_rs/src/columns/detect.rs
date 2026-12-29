@@ -357,7 +357,8 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
     let kinds: Vec<Option<usize>> = cols.par_iter().enumerate().with_min_len(4).map(|(i, c)| {
         // A translated / egress address is neither end of the connection.
         if used.contains(&i) || &*c.name == "_line" || c.vals.is_empty() || TRANSLATED.is_match(&c.name) { None } else {
-            c.main_shape().filter(|k| !(KINDS[*k] == Shape::Hash && NO_HASH.is_match(&c.name) || KINDS[*k] == Shape::Domain && NO_DOMAIN.is_match(&c.name)))
+            c.main_shape().filter(|k| !(KINDS[*k] == Shape::Hash && NO_HASH.is_match(&c.name) || KINDS[*k] == Shape::Domain && NO_DOMAIN.is_match(&c.name)
+                || KINDS[*k] == Shape::Ip && c.norm.contains("version")))                       // "23.1.2.400" of an agent
         }
     }).collect();
     let mut by_shape: [Vec<usize>; KINDS.len()] = Default::default();

@@ -227,6 +227,15 @@ class Network(unittest.TestCase):
                for i in range(150)]
         self.assertIn(("Possible DNS tunnelling", "medium"), found(jl(evs)))
 
+    def test_shorter_names_are_a_tunnel_when_they_ask_for_text(self):
+        def asked(kind, base):
+            rnd = random.Random(9)
+            return found(jl([{"ts": BASE + i * 23, "id.orig_h": "10.0.0.5", "id.resp_h": "10.0.0.2", "qtype_name": kind,
+                              "query": "".join(rnd.choice("abcdefghijklmnopqrstuvwxyz234567") for _ in range(29)) + f".{i}.{base}"} for i in range(70)]))
+        self.assertIn(("Possible DNS tunnelling", "medium"), asked("TXT", "telemetry.example.net"))
+        self.assertEqual([], asked("A", "telemetry.example.net"))
+        self.assertEqual([], asked("TXT", "x.sophosxl.net"))
+
     def test_reverse_dns_sweep_is_recon_not_a_tunnel(self):
         evs = [{"ts": BASE + i, "id.orig_h": "10.0.0.66", "id.resp_h": "10.0.0.2",
                 "query": f"{i % 250}.{i // 250}.0.10.in-addr.arpa", "qtype_name": "PTR"} for i in range(300)]

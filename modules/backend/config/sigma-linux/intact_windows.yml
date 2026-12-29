@@ -5098,3 +5098,480 @@ detection:
 falsepositives:
 - A company that uses public addresses inside its own network
 level: high
+---
+title: Many Documents of a Share Opened in a Few Minutes (counted event)
+name: intact_many_documents_of_a_share_opened_in_a_few_minutes
+id: 12a437dc-d897-5700-8fb7-97ecf90ad529
+status: experimental
+description: 'Counted by: Many Documents of a Share Opened in a Few Minutes'
+references:
+- https://github.com/Cisco-Talos/EvidenceForge
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1039
+- attack.t1074
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 5145
+    RelativeTargetName|re: (?i)\.(?:docx?|xlsx?|pptx?|pdf|csv|rtf|odt|ods|msg|eml|pst|vsdx?|dwg|kdbx|zip|7z|bak|sql|mdb|accdb)$
+    AccessList|contains: '%%4416'
+  computer:
+    SubjectUserName|endswith: $
+  own:
+    SubjectUserName|re: (?i)^(?:.*(?:backup|bkp|veeam|scan|index|search|svc|sync|dlp).*)$
+  condition: selection and not computer and not own
+level: informational
+---
+title: Many Documents of a Share Opened in a Few Minutes
+id: 70d6e0f9-2224-58fa-844c-281e31aff460
+status: experimental
+description: One account opened 40 or more different documents of a shared folder in 5 minutes. A person reads some documents, a copy takes all of them. Look at what this computer sent out afterwards, and
+  at the time of the day.
+references:
+- https://github.com/Cisco-Talos/EvidenceForge
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1039
+- attack.t1074
+correlation:
+  type: value_count
+  rules:
+  - intact_many_documents_of_a_share_opened_in_a_few_minutes
+  group-by:
+  - SubjectUserName
+  - IpAddress
+  timespan: 5m
+  condition:
+    gte: 40
+    field: RelativeTargetName
+falsepositives:
+- A person who moves a folder; a backup with the account of a person
+level: medium
+---
+title: Security Program Removed by Command
+id: 504dbcd5-ac21-5fb1-98a1-e3011383b5cb
+status: experimental
+description: A command removed the security program of the computer without a question to the user. Ransomware groups do this directly before they encrypt. If no change of the product was planned, isolate
+  the computer.
+references:
+- https://blog.talosintelligence.com/ir-trends-q3-2026/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  path:
+    CommandLine|re: (?i)\\(?:Cisco\\AMP|Sophos|CrowdStrike|SentinelOne|Cylance|ESET|Malwarebytes|Bitdefender|Trend Micro|Symantec|McAfee|Trellix|Palo Alto Networks\\Traps|Cybereason|Carbon ?Black|CarbonBlack|Elastic\\Agent|FireEye|WithSecure|F-Secure|Webroot|Huntress|Panda
+      Security|Kaspersky Lab|Fortinet\\FortiEDR)[^\"]*\\\S*(?:uninst\w*|setup|remove\w*|elastic-agent)\.exe\"?\s+.*(?:/S\b|/R\b|/quiet|/silent|/q[nb]?\b|--quiet|--silent|--force|-f\b|/remove|--password|uninstall)
+  guid:
+    CommandLine|re: (?i)\b(?:msiexec(?:\.exe)?\"?\s.*/x\b.*|wmic\s+product\s.*(?:call\s+uninstall).*)(?:sophos|crowdstrike|sentinel|cylance|eset|bitdefender|cortex|symantec|mcafee|trellix|carbon ?black|malwarebytes)
+  condition: path or guid
+falsepositives:
+- A change to another product
+level: medium
+---
+title: Programs Stopped From Another Computer
+id: 3ac015f3-1110-598e-8c54-4e3c9befb4bc
+status: experimental
+description: A command that came from another computer stopped a program by force. Ransomware groups stop security programs and databases in this way on each computer. Find the computer that sent the command.
+references:
+- https://blog.talosintelligence.com/ir-trends-q3-2026/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562.001
+- attack.t1489
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  what:
+    Image|re: (?i)\\(?:taskkill|sc|net1?|pskill(?:64)?)\.exe$
+    CommandLine|re: (?i)(?:taskkill\S*\s.*/f\b|\bstop\s|\bconfig\s.*start=\s*disabled|pskill)
+  from:
+    ParentImage|re: (?i)\\(?:PSEXESVC|paexec\S*|csexecsvc|RemComSvc|WmiPrvSE|wsmprovhost|winrshost)\.exe$
+  own:
+    CommandLine|re: (?i)\b(?:ccmexec|ccmsetup|wuauserv|bits|spooler|gupdate\w*)\b
+  condition: what and from and not own
+falsepositives:
+- A tool of the IT team that updates programs
+level: medium
+---
+title: Code Rules of Windows Changed by Command
+id: bfd89dcc-2129-500a-97ab-f7938cd98eeb
+status: experimental
+description: A command loaded a new rule file for Application Control from a folder of a user, a shared folder or another computer. Attackers use such rules to block the security program. Look at which
+  programs the rule file blocks.
+references:
+- https://blog.talosintelligence.com/ir-trends-q3-2026/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)\bcitool(?:\.exe)?\"?\s+.*(?:--update-policy|-up)\s+\"?(?:[A-Z]:\\(?:Users|ProgramData|Temp|PerfLogs|Windows\\Temp)\\|\\\\)
+  condition: selection
+falsepositives:
+- An administrator who tests new rules
+level: medium
+---
+title: Installer From a Bare Internet Address Started
+id: 8b0404c2-ed1d-5299-ab95-07590b49473d
+status: experimental
+description: One command got an installer from a server that has only an address and no name, and started it without a window. Attackers do this through a remote control program. Isolate the computer and
+  look at who controlled it.
+references:
+- https://blog.talosintelligence.com/ir-trends-q3-2026/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.command-and-control
+- attack.t1105
+- attack.t1218.007
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  what:
+    CommandLine|re: (?i)https?://\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?/\S*\.msi\b.*\bmsiexec|\bmsiexec(?:\.exe)?\"?\s.*https?://\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?/
+  private:
+    CommandLine|re: (?i)https?://(?:10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)
+  condition: what and not private
+falsepositives:
+- A supplier with a server that has no name
+level: high
+---
+title: Key of the Certificate Authority Saved by Command
+id: b089da8a-66a1-508d-8afc-754d215b4dee
+status: experimental
+description: A command saved the private key of the certificate authority to a file. Who has this key can make a valid certificate for each user of the domain, and a new password does not help against it.
+  If no backup was planned, replace the certificates of the authority.
+references:
+- https://posts.specterops.io/certified-pre-owned-d95910965cd2
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/FalconFriday
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1649
+- attack.t1552.004
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: \certutil.exe
+    CommandLine|re: (?i)\s[-/]backup(?:key)?(?:\s|$)
+  condition: selection
+falsepositives:
+- A planned backup of the certificate authority
+level: high
+---
+title: Certificate Authority Told to Accept Any User Name
+id: a0505804-f723-5151-98eb-d98df7658d0b
+status: experimental
+description: 'A command changed the certificate authority: each person who asks for a certificate can now write the name of another user in it, also the name of an administrator. Set the value back and
+  look at the certificates that were issued after this moment.'
+references:
+- https://posts.specterops.io/certified-pre-owned-d95910965cd2
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/FalconFriday
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1649
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)-setreg\s+\"?(?:policy|ca)\\\w*EditFlags\"?\s+\"?\+?EDITF_ATTRIBUTESUBJECTALTNAME2
+  condition: selection
+falsepositives:
+- An old manual for certificates of web servers
+level: high
+---
+title: Certificate Template Lets the User Write the Name
+id: 9d0cf789-1b17-53f0-97a2-2c670a3dc22d
+status: experimental
+description: 'A template for certificates was changed: the person who asks can write the name that the certificate is for. With such a certificate, a normal user signs in as an administrator. Compare the
+  template with the old version.'
+references:
+- https://posts.specterops.io/certified-pre-owned-d95910965cd2
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/FalconFriday
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1649
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID:
+    - 4899
+    - 4900
+    NewTemplateContent|contains: ENROLLEE_SUPPLIES_SUBJECT
+  before:
+    OldTemplateContent|contains: ENROLLEE_SUPPLIES_SUBJECT
+  condition: selection and not before
+falsepositives:
+- A new template for web servers
+level: medium
+---
+title: Private Key of the Computer Exported by a Person
+id: dda9890b-4196-592b-849f-a239d5646316
+status: experimental
+description: A person exported a private key that belongs to the computer. It can be the key of a web server, of the VPN or of the certificate authority. Attackers sign in or read traffic with it.
+references:
+- https://posts.specterops.io/certified-pre-owned-d95910965cd2
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/FalconFriday
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.004
+- attack.t1649
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 5059
+    KeyType:
+    - '%%2499'
+    - Machine key.
+    Operation:
+    - '%%2464'
+    - Export of persistent cryptographic key.
+  computer:
+    SubjectUserName|endswith: $
+  service:
+    SubjectUserSid:
+    - S-1-5-18
+    - S-1-5-19
+    - S-1-5-20
+  condition: selection and not computer and not service
+falsepositives:
+- An administrator who moves a certificate to a new server
+level: medium
+---
+title: Shared Folder Opened for Everyone
+id: 803d8e59-d3de-5030-ba58-4421dba341a6
+status: experimental
+description: 'The rights of a shared folder were changed: each account, or a person without an account, can now write in it. Attackers put a tool there for other computers, or collect data in it.'
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/FalconFriday
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.lateral-movement
+- attack.t1222.001
+- attack.t1021.002
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 5143
+    NewSD|re: (?i)\(A;[^;)]*;(?:FA|GA|0x1f01ff|0x1301bf);[^;)]*;[^;)]*;(?:WD|AN|S-1-1-0|S-1-5-7)\)
+  before:
+    OldSD|re: (?i)\(A;[^;)]*;(?:FA|GA|0x1f01ff|0x1301bf);[^;)]*;[^;)]*;(?:WD|AN|S-1-1-0|S-1-5-7)\)
+  condition: selection and not before
+falsepositives:
+- A new shared folder that the file rights protect
+level: medium
+---
+title: Group Policy Linked to the Whole Domain or the Domain Controllers
+id: 23440294-1def-54e4-b251-8321e3ffbfdc
+status: experimental
+description: A person connected a group policy to the top of the domain or to the domain controllers. Its settings and scripts then run on all these computers. Ransomware groups start their program with
+  it. Look at what the policy does.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Windows%20Security%20Events
+- https://attack.mitre.org/techniques/T1484/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.defense-evasion
+- attack.t1484.001
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 5136
+    AttributeLDAPDisplayName|re: (?i)^gPLink$
+    OperationType:
+    - '%%14674'
+    - Value Added
+    ObjectDN|re: (?i)^(?:DC=|OU=Domain Controllers,DC=)
+  condition: selection
+falsepositives:
+- An administrator who works on the policies of the domain
+level: medium
+---
+title: Web Shell in a Setting of Exchange
+id: 8670d057-1291-5ead-befb-8a344ae95a3d
+status: experimental
+description: A setting of Exchange that must hold a web address holds a script. When Exchange writes its settings to a file, this file is a web shell. Isolate the server.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Windows%20Security%20Events
+- https://www.microsoft.com/en-us/security/blog/2021/03/02/hafnium-targeting-exchange-servers/
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1505.003
+- attack.t1190
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 5136
+    AttributeValue|re: (?i)<script\b|runat\s*=|Page_Load|eval\s*\(
+    AttributeLDAPDisplayName|re: (?i)^msExch\w*(?:Url|HostName|Name)$
+  condition: selection
+falsepositives:
+- Not known
+level: critical
+---
+title: Scheduled Task Hidden by a Deleted Registry Value
+id: 4a04484e-db30-558a-8be8-dde01109ab03
+status: experimental
+description: The value that lets Windows show a scheduled task was deleted. The task still starts, but no list shows it. Look in the registry below TaskCache at what the task starts.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Windows%20Security%20Events
+- https://www.microsoft.com/en-us/security/blog/2022/04/12/tarrask-malware-uses-scheduled-tasks-for-defense-evasion/
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1564
+- attack.t1053.005
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4657
+    ObjectName|re: (?i)\\Schedule\\TaskCache\\Tree\\
+    ObjectValueName: SD
+    OperationType:
+    - '%%1906'
+    - Registry value deleted
+  condition: selection
+falsepositives:
+- Not known
+level: high
+---
+title: Windows Component of One User Points to a File in a User Folder
+id: 8c77fbdc-d249-5f64-8fbf-671e125dbf50
+status: experimental
+description: A program wrote for one user which file Windows loads for a component. The file is in a folder where each program can write. Windows then loads the file in trusted programs at each start. Examine
+  the file.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/FalconFriday
+- https://attack.mitre.org/techniques/T1546/015/
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1546.015
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  selection:
+    TargetObject|re: (?i)^(?:HKU\\S-1-5-21-[\d-]+(?:_Classes|\\Software\\Classes)|HKCU\\Software\\Classes|HKEY_CURRENT_USER\\Software\\Classes)\\(?:Wow6432Node\\)?CLSID\\\{[0-9a-f-]{36}\}\\(?:InprocServer32|LocalServer32)(?:\\\(Default\))?$
+    Details|re: (?i)(?:\\AppData\\(?:Roaming|Local\\Temp|LocalLow)\\|\\Users\\Public\\|\\ProgramData\\[^\\]+$|\\Windows\\Temp\\|\\Downloads\\|%appdata%|%temp%).*\.(?:dll|ocx|exe|cpl|dat|tmp|bin)\b
+  known:
+    Details|re: (?i)\\AppData\\Roaming\\(?:Zoom|Dropbox|Microsoft\\(?:Teams|AddIns)|Spotify|Webex|WebEx)\\
+  condition: selection and not known
+falsepositives:
+- A program that installs only for one user
+level: medium
+---
+title: Computer Started in Safe Mode
+id: a8d69073-f87d-5402-b4b8-3acdf29f3358
+status: experimental
+description: Windows started in Safe Mode. Most security programs do not run there. Ransomware starts the computer in this way before it encrypts. Look at who changed the start of the computer.
+references:
+- https://iimp0ster.github.io/detection-chokepoints/attack-chains/ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562.009
+logsource:
+  product: windows
+  service: system
+detection:
+  selection:
+    EventID: 12
+    Provider_Name|endswith: Kernel-General
+    BootMode:
+    - '1'
+    - '2'
+  condition: selection
+falsepositives:
+- A technician who repairs the computer
+level: medium
+---
+title: Scheduled Task Starts a Program From the Domain Share
+id: 70381eda-0c93-5461-94a6-6606be79fd0e
+status: experimental
+description: A task starts a program from the share that all computers of the domain read (NETLOGON or SYSVOL). Ransomware groups put their program there and start it on all computers at one moment. Examine
+  the program, and look at which computers have the task.
+references:
+- https://iimp0ster.github.io/detection-chokepoints/attack-chains/ransomware/
+- https://iimp0ster.github.io/detection-chokepoints/attack-chains/identity-domination/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1053.005
+- attack.t1570
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID:
+    - 4698
+    - 4702
+    TaskContent|re: (?is)<Command>\s*\"?\\\\[^\\<]+\\(?:NETLOGON|SYSVOL)\\[^<]*\.(?:exe|dll|scr|com)\b
+  condition: selection
+falsepositives:
+- A tool that the IT team starts from the domain share
+level: medium

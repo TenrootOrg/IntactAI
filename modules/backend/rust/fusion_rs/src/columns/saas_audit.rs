@@ -118,7 +118,7 @@ lazy_re!(GITHUB_ACTION, r"[a-z0-9_]+\.[a-z0-9_]+");
 
 type Product = (&'static str, &'static [&'static str], &'static [&'static str]);
 /// `_PRODUCTS`: product, all of these fields, one of these
-const PRODUCTS: [Product; 65] = [
+const PRODUCTS: [Product; 67] = [
     ("keycloak", &["type", "realmid"], &["clientid", "userid", "ipaddress", "error", "sessionid"]),
     ("keycloak", &["operationtype", "resourcetype", "resourcepath"], &["realmid", "authdetailsuserid", "authdetailsipaddress", "authipaddress", "authuserid"]),
     ("pingone", &["actiontype", "resultstatus"], &["recordedat", "actorsuserid", "actorsusername", "actorsclientid", "correlationid"]),
@@ -165,6 +165,8 @@ const PRODUCTS: [Product; 65] = [
     ("circleci", &["action", "occurredat"], &["actorname", "actortype", "requestipaddress"]),
     ("terraform_cloud", &["resourcetype", "resourceaction", "authtype"], &["authdescription", "authaccessorid", "resourceid"]),
     ("docker_hub", &["account", "action", "actor"], &["name", "timestamp"]),
+    ("sentinelone", &["activitytype", "primarydescription"], &["siteid", "accountid", "agentid", "activityuuid"]),
+    ("sap_btp", &["category", "tenant"], &["messageuuid", "subaccountname", "spaceid", "alsserviceid", "formatversion"]),
     ("pingid", &["actors", "resources", "recorded"], &["resultstatus", "resultmessage"]),
     ("gmail", &["rfc2822messageid"], &["nummessageattachments", "sourceaddress", "flattenedtriggeredrulesinfo"]),
     ("proofpoint", &["malwarescore", "phishscore"], &["impostorscore", "spamscore"]),
@@ -188,11 +190,11 @@ const PRODUCTS: [Product; 65] = [
 
 /// Names, one bit each
 #[derive(Clone, Copy, Default, PartialEq)]
-struct Set([u64; 4]);
+struct Set([u64; 5]);
 impl Set {
     fn one(i: usize) -> Set {
         let mut s = Set::default();
-        s.0[i / 64] = 1 << (i % 64);        // more than 256 names: a panic in the first test
+        s.0[i / 64] = 1 << (i % 64);        // more than 320 names: a panic in the first test
         s
     }
     fn has_all(self, o: Set) -> bool {
@@ -535,6 +537,9 @@ fn says(p: &str, f: &Row) -> Said {
         "circleci" => ([&["action"], &["actorname", "actorid"], &["targetname"], &["requestipaddress"], &["success"]], None, None),
         "terraform_cloud" => ([&["resourceaction"], &["authdescription", "authaccessorid"], &["resourcetype", "resourceid"], &[], &[]], None, None),
         "docker_hub" => ([&["action"], &["actor"], &["name"], &[], &[]], None, None),
+        "sentinelone" => ([&["activitytype"], &["datafieldsusername", "datausername", "datafieldsbyuser", "databyuser"], &["datafieldscomputername", "datacomputername", "primarydescription"],
+                           &["datafieldsipaddress", "dataipaddress"], &[]], None, None),
+        "sap_btp" => ([&["objecttype", "messageobjecttype", "category"], &["username", "user"], &["objectid", "messageobjectid", "subaccountname"], &["ip", "messageip"], &["status", "messagestatus"]], None, None),
         "pingid" => ([&["resultmessage"], &["actorsname"], &["resourcesdevicemodel", "resourcesuseragent"], &["resourcesipaddress"], &["resultstatus"]], None, None),
         "gmail" => ([&["actiontype"], &["sourceaddress"], &["subject"], &["connectioninfoclientip"], &[]], None, None),
         "proofpoint" => ([&["quarantinefolder", "quarantinerule"], &["recipient", "toaddresses"], &["sender", "fromaddress"], &["senderip"], &[]], None, None),

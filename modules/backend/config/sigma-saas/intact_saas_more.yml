@@ -559,3 +559,479 @@ detection:
 falsepositives:
 - A program that copies data to a warehouse
 level: low
+---
+title: Tailscale Access Rules Changed
+id: df372c53-b055-516e-a973-1ab3a198aa52
+status: experimental
+description: The rules that say who can reach which machine in the private network were changed. An attacker opens the way to the servers with this. Compare the old rules with the new rules.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Tailscale%20(CCF)
+- https://tailscale.com/kb/1203/audit-logging
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: tailscale
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - UPDATE
+    - DELETE
+    saas.targettype: TAILNET
+    saas.targetproperty:
+    - ACL
+    - POLICY_FILE
+  condition: selection
+falsepositives:
+- An administrator who works on the network
+level: medium
+---
+title: Tailscale Name Servers Changed
+id: 86cce3e7-a76f-521b-a851-9ff043aac985
+status: experimental
+description: The machines of the private network now ask other name servers. Who controls the name server can send each program to a false address.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Tailscale%20(CCF)
+- https://tailscale.com/kb/1203/audit-logging
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1557
+- attack.t1584.002
+logsource:
+  product: tailscale
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - UPDATE
+    - CREATE
+    saas.targetproperty:
+    - DNS_NAMESERVERS
+    - DNS_SPLIT_DNS
+    - DNS_CONFIG
+  condition: selection
+falsepositives:
+- An administrator who changes the name servers
+level: medium
+---
+title: Tailscale Key for a Program Created
+id: 87ca4ea0-a93a-5ffd-bc46-08176aaf8689
+status: experimental
+description: A new key lets a program control the private network, or lets a new machine join it, without a person who signs in. It stays valid after the account of its owner is closed.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Tailscale%20(CCF)
+- https://tailscale.com/kb/1203/audit-logging
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: tailscale
+  service: intact
+detection:
+  selection:
+    intact.event: CREATE
+    saas.targettype:
+    - API_KEY
+    - OAUTH_CLIENT
+    - AUTH_KEY
+  condition: selection
+falsepositives:
+- An administrator who connects a new machine or tool
+level: low
+---
+title: Tailscale Key With the Right to Change the Network Created
+id: c01c1cee-867f-50d6-ba42-ca46feb1f19d
+status: experimental
+description: A new key for a program can change the private network (a scope that ends in write, or all scopes). An attacker keeps the control with such a key. Ask its owner which program uses it.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Tailscale%20(CCF)
+- https://tailscale.com/kb/1203/audit-logging
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: tailscale
+  service: intact
+detection:
+  selection:
+    intact.event: CREATE
+    saas.targettype:
+    - API_KEY
+    - OAUTH_CLIENT
+  write:
+    saas.actiondetails|re: (?i)scopes?.*(?::write|\ball\b)
+  new:
+    saas.newscopes|re: (?i):write|\ball\b
+  condition: selection and (write or new)
+falsepositives:
+- A tool that manages the network
+level: medium
+---
+title: Tailscale Check of the Machines Removed
+id: dc46f4b4-07f3-5271-9747-f2477271b8f3
+status: experimental
+description: The connection to the program that says whether a machine is healthy was removed or changed. Machines without protection can then join.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Tailscale%20(CCF)
+- https://tailscale.com/kb/1203/audit-logging
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: tailscale
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - DELETE
+    - UPDATE
+    - DISABLE
+    saas.targettype|startswith: POSTURE
+  condition: selection
+falsepositives:
+- A change to another program
+level: medium
+---
+title: Tailscale Many Keys Cancelled (counted event)
+name: intact_tailscale_many_keys_cancelled
+id: d68948a0-8847-5a9c-a672-6f22e52f3a92
+status: experimental
+description: 'Counted by: Tailscale Many Keys Cancelled'
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Tailscale%20(CCF)
+- https://tailscale.com/kb/1203/audit-logging
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+logsource:
+  product: tailscale
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - REVOKE
+    - DELETE
+    saas.targettype:
+    - API_KEY
+    - OAUTH_CLIENT
+    - AUTH_KEY
+  condition: selection
+level: informational
+---
+title: Tailscale Many Keys Cancelled
+id: 25cd20a5-8dfe-5e59-82e0-d3e10982208c
+status: experimental
+description: One account cancelled 5 or more keys in an hour. It can be a clean-up, or somebody who locks the owners out.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Tailscale%20(CCF)
+- https://tailscale.com/kb/1203/audit-logging
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+correlation:
+  type: event_count
+  rules:
+  - intact_tailscale_many_keys_cancelled
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+falsepositives:
+- A clean-up of old keys
+level: medium
+---
+title: SentinelOne Part of the Protection Turned Off
+id: c4b7892f-2299-58bf-b2d0-9442551b009c
+status: experimental
+description: 'A user of the console turned off a part of the protection: the protection of the program itself, the recording of events, or the snapshots. Attackers with a console account do this before
+  they start. Ask the person.'
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SentinelOne
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: sentinelone
+  service: intact
+detection:
+  selection:
+    saas.primarydescription|re: (?i)\b(?:anti.?tamper\w*|deep visibility|agent logging|snapshots?|engine\w*|firewall|device control)\b.*\b(?:to off|to disabled)\b|\bturned off\b.*\b(?:deep visibility|anti.?tamper\w*|agent
+      logging|snapshots?|engine\w*)|\b(?:protection level|mitigation mode|policy mode)\b.*\bto detect\b
+  condition: selection
+falsepositives:
+- A test group without a part of the protection
+level: medium
+---
+title: SentinelOne Secret Word of an Agent Shown
+id: 31db4244-66de-53d0-be48-5a0604723ca4
+status: experimental
+description: A user of the console looked at the secret word of an agent. With this word, a person can stop and remove the protection on the computer.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SentinelOne
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: sentinelone
+  service: intact
+detection:
+  id:
+    intact.event: '64'
+  text:
+    saas.primarydescription|re: (?i)\b(?:viewed|show\w*|retrieved|exported)\b.*\bpassphrase
+  condition: id or text
+falsepositives:
+- The help desk repairs an agent
+level: medium
+---
+title: SentinelOne Exclusion Added
+id: 8b0d2062-dd8e-5042-919e-0294e035add7
+status: experimental
+description: A user of the console told the protection to ignore a file, a folder or a signer. Attackers add the folder of their tool. Look at what is ignored.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SentinelOne
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: sentinelone
+  service: intact
+detection:
+  selection:
+    saas.primarydescription|re: (?i)\badded\b.*\bexclusion
+  condition: selection
+falsepositives:
+- A program that the protection stops by mistake
+level: medium
+---
+title: SentinelOne Detection Rule Deleted or Switched Off
+id: e2291390-a454-59ef-ae1b-afab9a795035
+status: experimental
+description: A user of the console deleted an own detection rule, switched it off, or took a file off the block list.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SentinelOne
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: sentinelone
+  service: intact
+detection:
+  id:
+    intact.event:
+    - '3602'
+    - '3020'
+  text:
+    saas.primarydescription|re: (?i)\bstatus of the\b.*\brule\b.*\bto disabl
+  condition: id or text
+falsepositives:
+- The team replaces an old rule
+level: medium
+---
+title: SentinelOne Agent Removed From the Console
+id: 5b2b937e-5aab-5873-836c-e43345547215
+status: experimental
+description: The console told an agent to remove itself, or agreed that it is removed. The computer then has no protection.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SentinelOne
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: sentinelone
+  service: intact
+detection:
+  id:
+    intact.event:
+    - '51'
+    - '52'
+  text:
+    saas.primarydescription|re: (?i)\b(?:issued|approved)\b.*\buninstall\b
+  condition: id or text
+falsepositives:
+- An old computer
+level: low
+---
+title: SentinelOne Agent Removed From Many Computers (counted event)
+name: intact_sentinelone_agent_removed_from_many_computers
+id: e969cd2b-e2d9-538b-96f7-8592d348e99c
+status: experimental
+description: 'Counted by: SentinelOne Agent Removed From Many Computers'
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SentinelOne
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: sentinelone
+  service: intact
+detection:
+  id:
+    intact.event:
+    - '51'
+    - '52'
+  text:
+    saas.primarydescription|re: (?i)\b(?:issued|approved)\b.*\buninstall\b
+  condition: id or text
+level: informational
+---
+title: SentinelOne Agent Removed From Many Computers
+id: 244f532d-2948-50f7-b9b2-c6a83c268e26
+status: experimental
+description: The console removed the agent of 5 or more computers in an hour. Before ransomware starts, attackers do this for all computers. If no change of the product was planned, close the console account
+  and isolate it.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SentinelOne
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+correlation:
+  type: value_count
+  rules:
+  - intact_sentinelone_agent_removed_from_many_computers
+  group-by:
+  - saas.siteid
+  timespan: 1h
+  condition:
+    gte: 5
+    field: saas.agentid
+falsepositives:
+- A planned change to another product
+level: high
+---
+title: SAP BTP Administrator Role Given
+id: c4d751dc-9ed1-5cd1-9f2e-95ad73aa9d4a
+status: experimental
+description: 'An account got a role that controls a part of the SAP cloud: the subaccount, its connections or its passwords for other systems.'
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SAP%20BTP
+- https://help.sap.com/docs/btp/sap-business-technology-platform/audit-logging-in-cloud-foundry-environment
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: sap_btp
+  service: intact
+detection:
+  selection:
+    saas.objecttype: xs_rolecollection2user
+    saas.objectidcrudtype: CREATE
+    saas.objectidrolecollectionname|re: '(?i)(?:Subaccount(?: Service)?|Connectivity and Destination|Destination|Cloud Connector|Global Account|Security) Administrator'
+  condition: selection
+falsepositives:
+- A new administrator
+level: medium
+---
+title: SAP BTP Source of the Sign-ins Changed
+id: 77012a6c-e019-58bd-a938-610875fbc1a3
+status: experimental
+description: The system that says who a user is was added or changed for a part of the SAP cloud. An attacker who controls this system can sign in as each user.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SAP%20BTP
+- https://help.sap.com/docs/btp/sap-business-technology-platform/audit-logging-in-cloud-foundry-environment
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1484.002
+logsource:
+  product: sap_btp
+  service: intact
+detection:
+  selection:
+    saas.objecttype: IdentityProvider
+    saas.objectidcrudtype:
+    - CREATE
+    - UPDATE
+  condition: selection
+falsepositives:
+- An administrator who connects the sign-in of the company
+level: medium
+---
+title: SAP BTP Malware in a Development Space
+id: 1b7a3f4e-91b0-5196-9e8b-eae8389437a2
+status: experimental
+description: The scanner of the SAP cloud found malware in the space of a developer. Isolate the space and look at which packages the developer installed.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SAP%20BTP
+- https://help.sap.com/docs/btp/sap-business-technology-platform/audit-logging-in-cloud-foundry-environment
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.initial-access
+- attack.t1195.001
+logsource:
+  product: sap_btp
+  service: intact
+detection:
+  selection:
+    saas.data|re: (?is)\bfindings\b.*\bmalware\b|\bmalware\b.*\bfindings\b|malware (?:was )?(?:found|detected)
+  condition: selection
+falsepositives:
+- A test file
+level: high
+---
+title: SAP BTP Access Rules of the Integration Changed
+id: 3dfffc98-b189-5d13-962b-4c9e7470bb18
+status: experimental
+description: The rules that say who can read the data that flows between the SAP systems were changed or deleted.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/SAP%20BTP
+- https://help.sap.com/docs/btp/sap-business-technology-platform/audit-logging-in-cloud-foundry-environment
+author: Azure Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562
+logsource:
+  product: sap_btp
+  service: intact
+detection:
+  selection:
+    saas.objecttype:
+    - Access Policy
+    - Artifact Reference
+    saas.action:
+    - Change
+    - Delete
+  condition: selection
+falsepositives:
+- The team of the integration works on the rules
+level: medium

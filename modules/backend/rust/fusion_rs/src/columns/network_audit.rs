@@ -14,9 +14,9 @@ const RULE: &[&str] = &["ruleid", "ruleid_s", "properties.ruleid", "rulename", "
 const CLIENT: &[&str] = &["clientip", "clientip_s", "properties.clientip", "httprequest.clientip", "httprequest.remoteip", "ip_client", "src", "sourceip", "attackdata.clientip"];
 const URI: &[&str] = &["requesturi", "requesturi_s", "properties.requesturi", "clientrequestpath", "clientrequesturi", "httpmessage.path"];
 const SITE: &[&str] = &["clientrequesthttphost", "hostname_s", "properties.hostname", "host_s", "properties.host", "clientrequesthost", "httpmessage.host", "sourceservicename",
-    "http_host", "web_application_name", "vs_name", "destinationhostname", "hostname", "dhost", "dst", "webaclid"];
+    "http_host", "web_application_name", "vs_name", "destinationhostname", "hostname", "host", "dhost", "dst", "webaclid"];
 /// What names the attack: the rule and its message, never the request (an attacker writes that).
-const WORDS: &[&str] = &["message", "properties.message", "details_msg_s", "properties.details.msg", "details_message_s", "filedetails", "details_file_s",
+const WORDS: &[&str] = &["message", "properties.message", "details_msg_s", "details_msg", "properties.details.msg", "details_message_s", "details_message", "filedetails", "details_file_s", "details_file",
     "properties.details.file", "rulegroup", "properties.rulegroup", "description", "attack_type", "sig_names", "main_type", "sub_type", "cefname", "msg",
     "filetype", "activity", "terminatingruleid", "terminatingrulematchdetails", "jsonpayload.enforcedsecuritypolicy.preconfiguredexprids",
     "jsonpayload.previewsecuritypolicy.preconfiguredexprids", "nonterminatingmatchingrules", "rulegrouplist"];

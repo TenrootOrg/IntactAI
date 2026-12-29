@@ -539,6 +539,61 @@ class RecordInsideARecord(unittest.TestCase):
         self.assertNotIn(rows({**row, "RoleName": "Directory Readers"})[0]["n"].get("severity"), ("high", "critical"))
 
 
+class ColumnsWithTheirType(unittest.TestCase):
+    """Log Analytics writes `user_s`, `port_d`, `seen_t [UTC]` for the columns of an own table, and `_` for a level of a record."""
+
+    def read(self, row, n=5):
+        return X._read_piece("c", "r", json.dumps([row] * n), lambda *a, **k: None, use_model=False)[0]
+
+    def test_the_names_are_those_of_the_product(self):
+        r = self.read({"TimeGenerated [UTC]": "7/4/2026, 4:17:14.956 AM", "user_s": "ann", "source_ip_s": "203.0.113.9", "port_d": 443, "port_s": "x", "md5_g": "00112233-4455-6677-8899-aabbccddeeff",
+                       "session_id_g": "00112233-4455-6677-8899-aabbccddeeff"})[0]
+        self.assertEqual((r["n"]["ts"][:19], r["n"]["user"], r["n"]["src_ip"]), ("2026-07-04T04:17:14", "ann", "203.0.113.9"))
+        self.assertEqual((r["raw"]["md5"], r["raw"]["session_id"]), ("00112233445566778899aabbccddeeff", "00112233-4455-6677-8899-aabbccddeeff"))
+        self.assertEqual({str(r["raw"][k]) for k in ("port", "port_s")}, {"443", "x"}, "two columns of one name are both kept")
+
+    def test_zeek_and_okta_get_their_dots_back(self):
+        z = self.read({"TimeGenerated": "2026-08-25T06:28:36Z", "id_orig_h": "10.0.0.5", "id_orig_p": 50000, "id_resp_h": "203.0.113.9", "id_resp_p": 53, "query": "a.example", "qtype_name": "A"})[0]
+        self.assertEqual((z["n"]["src_ip"], z["n"]["dst_ip"], z["raw"]["id.resp_p"]), ("10.0.0.5", "203.0.113.9", 53))
+        o = self.read({"TimeGenerated": "2026-08-25T06:28:36Z", "eventType_s": "user.session.start", "actor_alternateId_s": "ann@example.org", "client_ipAddress_s": "203.0.113.9", "outcome_result_s": "SUCCESS"})[0]
+        self.assertEqual((o["raw"]["actor.alternateId"], o["raw"]["client.ipAddress"]), ("ann@example.org", "203.0.113.9"))
+
+    def test_a_record_in_a_cell_gives_its_values(self):
+        r = self.read({"TimeGenerated [UTC]": "15/06/2026, 11:38:23.423", "Action": "ALLOW", "HttpRequest": json.dumps({"clientIp": "203.0.113.9", "uri": "/a"})})[0]
+        self.assertEqual((r["n"]["ts"][:19], r["n"]["src_ip"], r["raw"]["HttpRequest"][:2]), ("2026-06-15T11:38:23", "203.0.113.9", '{"'))
+
+    def test_a_line_of_names_and_values_keeps_its_text_rules(self):
+        line = "<134>1 1647479537.31 AP_1 airmarshal_events type=ssid_spoofing_detected ssid='Guest' vap='1' bssid='AA:BB:CC:00:11:22' channel='1' rssi='15'"
+        r = X._read_piece("c", "r", "\n".join([line] * 3), lambda *a, **k: None, use_model=False)[0][0]
+        self.assertIn("Wireless", str(r["n"].get("rule")), "its own time does not make it a table")
+
+    def test_the_line_of_a_device_in_a_cell_is_read(self):
+        for line, key, want in (('{"LogTime":"x","Username":"ann","ClientIP":"203.0.113.9","Status":"FAILED"}', "Username", "ann"),
+                                ('203.0.113.9 - - [17/May/2026:08:05:26 +0000] "GET /admin HTTP/1.1" 404 324 "-" "curl/8.0"', "cs-uri-stem", "/admin"),
+                                ('<134>1 1687012366.34 fw1 flows deny src=203.0.113.9 dst=10.0.0.7 protocol=tcp sport=51989 dport=8009', "src", "203.0.113.9")):
+            r = self.read({"TimeGenerated": "2026-08-25T06:28:36Z", "Computer": "collector", "RawData": line})[0]
+            self.assertEqual((str(r["raw"][key]), r["raw"]["RawData"]), (want, line))
+        r = self.read({"TimeGenerated": "2026-08-25T06:28:36Z", "Computer": "web1", "RawData": "The service was stopped because of an error with code=7"})[0]
+        self.assertNotIn("code", r["raw"], "a sentence is no record")
+
+    def test_a_finding_is_named_by_what_was_found(self):
+        base = {"TimeGenerated": "2026-08-25T06:28:36Z", "Computer": "fw1", "agent_version": "23.1.2.400"}
+        for more, want in (({"EventSubType": "Duplicate IP", "EventType": "Alert", "Severity": "High"}, ("Duplicate IP", "high")),
+                           ({"alertSummary": "Ensure that a log profile exists", "severity": "HIGH"}, ("Ensure that a log profile exists", "high")),
+                           ({"event_name_s": "Alerts.", "ruleInfo_name_s": "Archive in a user folder", "ruleInfo_severity_s": "Medium", "x_s": "1"}, ("Archive in a user folder", "medium")),
+                           ({"Activity": "traffic:forward deny", "OriginalLogSeverity": "High"}, ("traffic:forward deny", "low"))):
+            n = self.read({**base, **more})[0]["n"]
+            self.assertEqual((n["rule"], n["severity"]), want)
+            self.assertNotIn("src_ip", n, "the version of a program is no address")
+
+    def test_names_of_other_tables_stay(self):
+        self.assertIn("flags_s", self.read({"time": "2026-08-25T06:28:36Z", "user": "ann", "flags_s": "1", "a_b": "2", "size_d": "3", "x_g": "4"})[0]["raw"])
+
+    def test_a_table_with_a_time_and_no_person_or_machine_stays_a_table(self):
+        r = self.read({"ts": "2026-08-25T06:28:36Z", "disk": "sda", "used": 10, "free": 20})[0]
+        self.assertEqual((r["n"]["ts"][:19], r["raw"]["disk"]), ("2026-08-25T06:28:36", "sda"))
+
+
 class LineInAColumn(unittest.TestCase):
     """The export of a log platform has its own columns and the line as it arrived in one more, under any name."""
 

@@ -1806,3 +1806,78 @@ detection:
 falsepositives:
 - An old script of the organisation that signs in with the identity of an Office program
 level: medium
+---
+title: Entra Sign-in Key of a Device Added
+id: a3095e54-2c0b-57e0-9309-aba91e272bce
+status: experimental
+description: An account got a new key for Windows Hello for Business. With it, the device signs in without the password, and a new password does not stop it. Look at whether the user has a new computer,
+  and at the sign-in before it.
+references:
+- https://iimp0ster.github.io/detection-chokepoints/attack-chains/aitm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556
+- attack.t1098.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^add windows hello for business credential
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A person has a new computer
+level: low
+---
+title: Entra Many Devices Added by One Account (counted event)
+name: intact_entra_many_devices_added_by_one_account
+id: d76fe31d-0666-5adc-9ee1-9ef271d2f8b5
+status: experimental
+description: 'Counted by: Entra Many Devices Added by One Account'
+references:
+- https://iimp0ster.github.io/detection-chokepoints/attack-chains/identity-domination/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(?:add device|register device)$
+    intact.ok: 'true'
+  condition: selection
+level: informational
+---
+title: Entra Many Devices Added by One Account
+id: d63dd12f-8bfa-582a-9f2e-5fd09d471ac6
+status: experimental
+description: 'One account added 8 or more devices in an hour. Attackers add devices for the accounts that they control: a known device passes the rules for sign-ins. Look at the names of the devices and
+  remove the unknown ones.'
+references:
+- https://iimp0ster.github.io/detection-chokepoints/attack-chains/identity-domination/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+correlation:
+  type: event_count
+  rules:
+  - intact_entra_many_devices_added_by_one_account
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 8
+falsepositives:
+- A technician who prepares many new computers
+level: medium

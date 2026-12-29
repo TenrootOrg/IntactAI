@@ -16,7 +16,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("atlassian", "Atlassian audit log"), ("box", "Box events"), ("dropbox", "Dropbox team events"), ("onepassword", "1Password events"),
     ("bitwarden", "Bitwarden events"), ("databricks", "Databricks audit log"), ("mongodb_atlas", "MongoDB Atlas events"), ("openai", "OpenAI audit log"),
     ("anthropic", "Anthropic activity log"), ("notion", "Notion audit log"), ("zoom", "Zoom operation log"), ("zendesk", "Zendesk audit log"),
-    ("tailscale", "Tailscale audit log"), ("asana", "Asana audit log"), ("wiz", "Wiz audit log"), ("crowdstrike_audit", "CrowdStrike Falcon audit log"),
+    ("tailscale", "Tailscale audit log"), ("sentinelone", "SentinelOne console activity log"), ("sap_btp", "SAP BTP audit log"), ("asana", "Asana audit log"), ("wiz", "Wiz audit log"), ("crowdstrike_audit", "CrowdStrike Falcon audit log"),
     ("zscaler", "Zscaler administrator log"), ("tines", "Tines audit log"), ("netskope", "Netskope administrator log"),
     ("carbonblack_audit", "Carbon Black audit log"), ("sublime", "Sublime Security audit log"), ("snyk", "Snyk audit log"),
     ("oracle_cloud", "Oracle Cloud audit log"), ("alibaba_cloud", "Alibaba Cloud ActionTrail"), ("circleci", "CircleCI audit log"),

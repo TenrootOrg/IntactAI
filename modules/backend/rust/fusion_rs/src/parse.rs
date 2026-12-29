@@ -525,7 +525,99 @@ fn carried(rows: &mut [Row]) {
 /// Such a line is read as the log it is: JSON, or the line of a web server. The collector's own columns stay, and so
 /// does the line: some rules read the words. (Google's "textPayload" has a reader of its own.) Without this
 /// an attack on a web site in a container was a text in "log", which no rule reads (2026-12-28).
+/// The name of a column as the product wrote it. Log Analytics adds the type to each column of an own table
+/// (`user_s`, `port_d`, `md5_g`, `seen_t [UTC]`), and writes a level of a record as `_`: with these names no rule and no reader knows the log.
+fn plain_name(k: &str, dots: bool) -> Option<String> {
+    let bare = k.strip_suffix(" [UTC]").unwrap_or(k);
+    let name = match bare.rsplit_once('_') {
+        Some((n, "s" | "d" | "g" | "b" | "t")) if n.chars().any(char::is_alphanumeric) => n,
+        _ => bare,
+    };
+    let name = match name {
+        "id_orig_h" => "id.orig_h".into(),
+        "id_orig_p" => "id.orig_p".into(),
+        "id_resp_h" => "id.resp_h".into(),
+        "id_resp_p" => "id.resp_p".into(),
+        n if dots => n.replace('_', "."),
+        n => n.to_string(),
+    };
+    (name != k).then_some(name)
+}
+
+fn typed_names(rows: &mut [Row]) {
+    let typed = |k: &str| k.trim_end_matches(" [UTC]").rsplit_once('_').is_some_and(|(_, t)| matches!(t, "s" | "d" | "g" | "b" | "t"));
+    let own = rows.iter().take(50).any(|r| r.iter().any(|(k, _)| k.starts_with("TimeGenerated") || k.ends_with(" [UTC]") || &**k == "id_orig_h")
+        && (r.iter().filter(|(k, _)| typed(k)).count() > 2 || r.has("id_orig_h") || r.iter().any(|(k, _)| k.ends_with(" [UTC]"))));
+    if !own {
+        return;
+    }
+    // (Okta's names have no `_` of their own: each one is a level of the record.)
+    let dots = rows.iter().take(50).any(|r| r.has("actor_alternateId_s") && r.has("eventType_s"));
+    rows.par_iter_mut().with_min_len(256).for_each(|r| {
+        let old = std::mem::take(r);
+        let taken: std::collections::HashSet<String> = old.iter().map(|(k, _)| k.to_string()).collect();
+        for (k, v) in old.0 {
+            match plain_name(&k, dots).filter(|n| !taken.contains(n) && !r.has(n)) {
+                Some(n) => {
+                    // A hash of 32 digits is shown as an id with hyphens.
+                    let hash = k.ends_with("_g") && ["md5", "hash"].iter().any(|h| crate::value::lower(&n).contains(h));
+                    let v = if hash { v.as_str().map(|t| Val::from(t.replace('-', ""))).unwrap_or(v) } else { v };
+                    r.set(n, v)
+                }
+                None => r.set(k, v),
+            }
+        }
+    });
+}
+
+/// A table of Log Analytics keeps a level of the product's record as JSON text (`HttpRequest`, `primaryActor`): its values
+/// get names of their own beside it, else the address or the command in it is only text. The tables of Microsoft's own
+/// audit logs stay: their readers know these cells.
+fn records_in_cells(rows: &mut [Row]) {
+    let own = |r: &Row| r.iter().any(|(k, _)| k.starts_with("TimeGenerated"))
+        && !["OperationName", "Operation", "ActionType", "EventID", "Category", "EventData", "SyslogMessage"].iter().any(|k| r.has(k));
+    let cell = |v: &Val| v.as_str().map(strip).filter(|t| t.len() > 8 && t.len() < 30_000 && t.starts_with("{\"") && t.ends_with('}')).map(str::to_string);
+    if !rows.iter().take(50).any(|r| own(r) && r.iter().any(|(_, v)| cell(v).is_some())) {
+        return;
+    }
+    rows.par_iter_mut().with_min_len(64).for_each_init(Flattener::default, |f, r| {
+        if !own(r) {
+            return;
+        }
+        let found: Vec<_> = r.iter().filter_map(|(k, v)| cell(v).map(|t| (k.to_string(), t))).collect();
+        for (k, t) in found {
+            if let Ok(Some(inner)) = json_obj(&t, f) {
+                inner.0.into_iter().take(200).for_each(|(n, v)| { r.set_default(format!("{k}.{n}"), v); });
+            }
+        }
+    });
+}
+
+/// The line of the device as it arrived, in one column of the table of a log service: read as the log it is. The table's
+/// own columns stay, and so does the line. Only for a line that is a full record of name and value, or a web server's.
+fn lines_in_cells(rows: &mut [Row]) {
+    const LINE: [&str; 5] = ["RawData", "SyslogMessage", "_raw", "Message", "message"];
+    let cell = |r: &Row| {
+        let service = r.has("RawData") || r.has("_raw") || r.iter().any(|(k, _)| k.starts_with("TimeGenerated"));
+        LINE.iter().filter(|_| service && !["EventID", "eventName", "event.original", "CommandLine"].iter().any(|k| r.has(k)))
+            .find_map(|k| r.get(k).and_then(Val::as_str).map(strip)).filter(|t| t.len() > 40 && t.len() < 30_000 && (t.starts_with('{') || t.contains('=') || t.contains(" HTTP/"))).map(str::to_string)
+    };
+    if !rows.iter().take(200).any(|r| cell(r).is_some()) {
+        return;
+    }
+    rows.par_iter_mut().with_min_len(32).for_each_init(Names::default, |names, r| {
+        let Some(t) = cell(r) else { return };
+        let (fmt, mut own, _) = read(&t.replace(['\n', '\r'], " "), names);
+        if own.len() == 1 && own[0].len() > 3 && matches!(fmt.as_str(), "json" | "jsonl" | "syslog-json" | "cef" | "leef" | "access-log" | "kv") {
+            own.remove(0).0.into_iter().take(300).for_each(|(k, v)| { r.set_default(k, v); });
+        }
+    });
+}
+
 pub fn inside(rows: &mut [Row]) {
+    typed_names(rows);
+    records_in_cells(rows);
+    lines_in_cells(rows);
     rows.iter_mut().for_each(opened);
     carried(rows);
     let line = |r: &Row| {

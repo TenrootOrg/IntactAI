@@ -1217,8 +1217,18 @@ fn entropy(s: &str) -> f64 {
     -counts.values().map(|v| *v as f64 / n).map(|q| q * q.log2()).sum::<f64>()
 }
 
+/// Security programs that ask their maker about a file through TXT questions, and mail servers that ask for a key
+const TXT_SERVICES: [&str; 9] = [".sophosxl.net", ".mcafee.com", ".trendmicro.com", ".cymru.com", ".spamhaus.org", ".surbl.org", ".uribl.com", ".cloudmark.com", "._domainkey."];
+
+/// A question for text (TXT, NULL) carries more back than an address, so shorter names are enough for a tunnel.
+fn asks_for_text(raw: &Row, name: &str) -> bool {
+    ["qtype_name", "query_type", "QueryType", "record_type", "qtype", "dns.question.type", "dns.rrtype"].iter()
+        .find_map(|k| raw.get(k).filter(|v| v.truthy())).is_some_and(|v| matches!(&*lower(&v.to_text()), "txt" | "null" | "16" | "10"))
+        && !TXT_SERVICES.iter().any(|w| name.contains(w))
+}
+
 fn dns_tunnel(rows: &Rows, p: &P) -> Res<Vec<Item>> {
-    let long = p.num("long_label")?;
+    let (long, long_text) = (p.num("long_label")?, 24.0);
     let mut groups = Groups::new();
     for (i, (r, t)) in rows.iter().enumerate() {
         for d in names(&r.n) {
@@ -1234,13 +1244,14 @@ fn dns_tunnel(rows: &Rows, p: &P) -> Res<Vec<Item>> {
             }
             let labels: Vec<&str> = l.split('.').collect();
             let base = labels[labels.len().saturating_sub(2)..].join(".");
-            groups.push(base, (*t, (labels[0].to_string(), get(&r.n, "ts"), i, get(&r.n, "src_ip"))));
+            let need = if asks_for_text(&r.raw, l) { long_text } else { long };
+            groups.push(base, (*t, (labels[0].to_string(), get(&r.n, "ts"), i, get(&r.n, "src_ip"), need)));
         }
     }
     let mut out = Vec::new();
     for (base, mut items) in groups.1 {
         let src = items.iter().map(|i| i.1.3).find(|s| s.truthy()).cloned().unwrap_or_default();
-        let long_q: Vec<Member> = items.iter().filter(|i| i.1.0.chars().count() as f64 >= long && entropy(&i.1.0) >= 3.5).map(|i| (i.1.1, i.1.2)).collect();
+        let long_q: Vec<Member> = items.iter().filter(|i| i.1.0.chars().count() as f64 >= i.1.4 && entropy(&i.1.0) >= 3.5).map(|i| (i.1.1, i.1.2)).collect();
         let mut keyed: Vec<(f64, usize)> = Vec::with_capacity(items.len());
         by_time(&mut items);
         keyed.extend(items.iter().enumerate().map(|(i, w)| (w.0, i)));

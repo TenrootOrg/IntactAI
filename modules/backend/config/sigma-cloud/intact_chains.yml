@@ -2065,3 +2065,67 @@ correlation:
 falsepositives:
 - A program that encrypts the old files of the log again
 level: high
+---
+title: Quick Assist Session Started
+name: chain_quick_assist
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a71
+status: experimental
+description: A user started Quick Assist, with which another person sees and controls the computer.
+author: Intact.AI
+date: '2026-12-29'
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: \QuickAssist.exe
+  condition: selection
+level: informational
+---
+title: Program Fetched or Computer Searched by Command
+name: chain_fetched_by_command
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a72
+status: experimental
+description: A command got a file from the internet, opened a tunnel, or asked for the administrators and the servers of the domain.
+author: Intact.AI
+date: '2026-12-29'
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  fetched:
+    CommandLine|re: (?i)\b(?:curl|wget|iwr|invoke-webrequest|invoke-restmethod|irm|downloadstring|downloadfile|start-bitstransfer|bitsadmin|certutil)\b.*https?://
+  installer:
+    CommandLine|re: (?i)\bmsiexec(?:\.exe)?"?\s.*https?://
+  tunnel:
+    CommandLine|re: (?i)\bssh(?:\.exe)?"?\s.*\s-R\s*\S*\d+
+  asks:
+    CommandLine|re: (?i)\bnltest(?:\.exe)?"?\s+/(?:dclist|domain_trusts)|\bnet1?(?:\.exe)?"?\s+group\s.*\bdomain admins\b
+  condition: fetched or installer or tunnel or asks
+level: informational
+---
+title: Commands on a Computer During a Quick Assist Session
+id: 0f0c0e52-7d8c-5b3e-9a77-3c1f2f0b7a73
+status: experimental
+description: A user opened Quick Assist, and within one hour a command got a program from the internet or searched the domain. Attackers call a user, say that they are the help desk, and take over the computer in this way. Ask the user who called. If it was not your help desk, isolate the computer.
+references:
+- https://blog.talosintelligence.com/ir-trends-q3-2026/
+- https://attack.mitre.org/techniques/T1219/002/
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.initial-access
+- attack.command-and-control
+- attack.t1566.004
+- attack.t1219
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_quick_assist
+  - chain_fetched_by_command
+  group-by:
+  - Computer
+  timespan: 1h
+falsepositives:
+- The help desk of the company installs a program for the user
+level: medium

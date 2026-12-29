@@ -44,7 +44,7 @@ pub const FIELDS: [(&str, &str); 18] = [
         processcmdline command"),
     ("process", "processname imagefilename process image processexecutable executable initiatingprocessfilename \
         parentprocessname exe filename app"),
-    ("rule", "ruledescription attackname alertname alerttitle rulename intrusionrulemessage alarmrulename detectionname \
+    ("rule", "ruleinfoname threatinfothreatname detectiontitle ruledescription attackname alertname alerttitle rulename intrusionrulemessage alarmrulename detectionname \
         threatname riskname searchname threatcontentname signaturename signaturemsg protectionname riskeventtype \
         displaymessage displayname title rule signature alert detectname detection attack threat reason \
         circumstances eventname cefname name model tactic category eventtype methodname"),

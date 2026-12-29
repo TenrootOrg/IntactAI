@@ -171,6 +171,8 @@ pub fn profiles(ev: &Event) -> Profiles {
         Some("snyk") => return only(|o| add!(o, "snyk", -, "intact")),
         Some("sublime") => return only(|o| add!(o, "sublime", -, "intact")),
         Some("tailscale") => return only(|o| add!(o, "tailscale", -, "intact")),
+        Some("sentinelone") => return only(|o| add!(o, "sentinelone", -, "intact")),
+        Some("sap_btp") => return only(|o| add!(o, "sap_btp", -, "intact")),
         Some("teleport") => return only(|o| add!(o, "teleport", -, "intact")),
         Some("terraform_cloud") => return only(|o| add!(o, "terraform_cloud", -, "intact")),
         Some("tines") => return only(|o| add!(o, "tines", -, "intact")),
