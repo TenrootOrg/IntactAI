@@ -1619,3 +1619,87 @@ correlation:
 falsepositives:
 - A server that manages the other servers
 level: medium
+---
+title: Entra Password Reset Finished by the User
+name: chain_entra_reset_done
+id: 4c3cbff4-4b98-516c-af18-0ec5d17308ca
+status: experimental
+description: A user set a new password through the page for a forgotten password.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^reset password \(self-service\)
+  bad:
+    intact.ok: 'false'
+  condition: selection and not bad
+level: informational
+---
+title: Entra Sign-in Method Removed by the User
+name: chain_entra_method_gone
+id: 4821c03c-7851-5941-a594-81f494fbb46d
+status: experimental
+description: A user removed an own sign-in method.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^user deleted security info
+  bad:
+    intact.ok: 'false'
+  condition: selection and not bad
+level: informational
+---
+title: Entra Sign-in Method Added by the User
+name: chain_entra_method_new
+id: 831db453-ea6e-59fe-a88d-c95ea05c90ec
+status: experimental
+description: A user added an own sign-in method.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^user (registered|changed default) security info
+  bad:
+    intact.ok: 'false'
+  condition: selection and not bad
+level: informational
+---
+title: 'Entra Account Taken Over: New Password, Old Sign-in Methods Out, New One In'
+id: 1e506cad-d92e-5df2-a2d8-01142a6bb810
+status: experimental
+description: Within an hour a user reset the password, removed a sign-in method and added a new one. This is how an attacker takes an account for good, often after a call in which the user approved a prompt.
+  Ask the user over a known number.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/05/18/storm-2949-turned-compromised-identity-into-cloud-wide-breach/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.005
+- attack.t1556.006
+correlation:
+  type: temporal
+  rules:
+  - chain_entra_reset_done
+  - chain_entra_method_gone
+  - chain_entra_method_new
+  group-by:
+  - intact.actor
+  timespan: 1h
+falsepositives:
+- A user with a new telephone who also forgot the password
+level: high

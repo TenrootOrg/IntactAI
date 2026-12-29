@@ -1652,3 +1652,84 @@ detection:
 falsepositives:
 - None is usual
 level: high
+---
+title: Azure Account or Password Set Inside a Machine From Outside
+id: 4d201676-5b23-5a34-bc3f-835e8070a61e
+status: experimental
+description: The extension VMAccess makes a local administrator or sets a new password inside a virtual machine. It needs only rights in Azure, no sign-in on the machine.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/05/18/storm-2949-turned-compromised-identity-into-cloud-wide-breach/
+- https://learn.microsoft.com/en-us/azure/virtual-machines/extensions/vmaccess-linux
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.lateral-movement
+- attack.t1098
+- attack.t1136.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op: microsoft.compute/virtualmachines/extensions/write
+    intact.object|re: /extensions/[^/]*vmaccess
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Support that helps somebody who lost the password of a machine
+level: medium
+---
+title: Azure Storage Account Opened to Every Network
+id: a665a2b2-2019-5528-bd64-7eccb86abf0b
+status: experimental
+description: The firewall of a storage account that existed before was taken away. With a key or a link, each address on the internet can now read its files. Look for downloads after this moment.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/05/18/storm-2949-turned-compromised-identity-into-cloud-wide-breach/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.exfiltration
+- attack.t1562.007
+- attack.t1530
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op: microsoft.storage/storageaccounts/write
+    intact.weakened|contains: open to every network
+    intact.ok: 'true'
+  made:
+    Properties|re: (?i)\\*"sku\\*"|\\*"kind\\*"|\\*"location\\*"
+  made2:
+    properties.requestbody|re: (?i)"(sku|kind|location)"
+  condition: selection and not made and not made2
+falsepositives:
+- An administrator who opens it for a short test
+level: medium
+---
+title: Entra Secret for an Application Refused
+id: 25bf2ec1-6deb-51e4-b5cb-13cb4371fb2c
+status: experimental
+description: Somebody tried to give an application a new secret or certificate and had no right to do it. Attackers with an ordinary account try this first, because the secret would keep the door open.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/05/18/storm-2949-turned-compromised-identity-into-cloud-wide-breach/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(add service principal credentials|update application . certificates and secrets management|add application (key|password).*)
+    intact.ok: 'false'
+  condition: selection
+falsepositives:
+- A developer who lacks the right on the application
+level: medium

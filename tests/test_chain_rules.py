@@ -188,6 +188,12 @@ RULES = {
         [audit("Register device", "PC-1"), audit("Unregister device", "PC-1", "10:05")],
         [[audit("Register device", "PC-1"), audit("Unregister device", "PC-2", "10:05")],
          [audit("Register device", "PC-1"), audit("Unregister device", "PC-1", "15:05")]]),
+    "Entra Account Taken Over: New Password, Old Sign-in Methods Out, New One In": (
+        [audit("Reset password (self-service)", "ann@example.org"), audit("User deleted security info", "ann@example.org", "10:10"), audit("User registered security info", "ann@example.org", "10:15")],
+        [[audit("User registered security info", "ann@example.org"), audit("User deleted security info", "ann@example.org", "10:10")],                    # a new telephone
+         [audit("Reset password (self-service)", "ann@example.org"), audit("User registered security info", "ann@example.org", "10:10")],
+         [audit("Reset password (self-service)", "ann@example.org"), audit("User deleted security info", "eve@example.org", "10:10", who="eve@example.org"),
+          audit("User registered security info", "ann@example.org", "10:15")]]),
     "Entra Sign-in Method Added After a Refused Second Factor": (
         [user_in(code="500121"), audit(METHOD, "ann@example.org", "10:30")],
         [[user_in(code="50126"), audit(METHOD, "ann@example.org", "10:30")], [user_in(code="500121"), audit(METHOD, "ann@example.org", "10:30", ip=OFFICE)]]),

@@ -4360,3 +4360,135 @@ detection:
 falsepositives:
 - A new or a private computer
 level: low
+---
+title: Azure DevOps Project Made Public
+id: 2a624b6e-e89f-5692-8be6-289ebf5fbee8
+status: experimental
+description: A project that only members could see is now open to everybody, with its code and its build logs.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/AzureDevOpsAuditing/Hunting%20Queries
+author: Microsoft Sentinel (MIT) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.001
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    intact.event: Project.UpdateVisibilityCompleted
+  a:
+    saas.projectvisibility|re: (?i)^public$
+  a2:
+    saas.dataprojectvisibility|re: (?i)^public$
+  b:
+    saas.details|re: (?i)\bto public\b
+  condition: selection and (a or a2 or b)
+falsepositives:
+- A project that the company publishes on purpose
+level: medium
+---
+title: Azure DevOps Protection of the Organization Turned Off
+id: 46bbee1a-a6c9-5b0f-900c-49ee21c13b91
+status: experimental
+description: 'A policy that protects the organization was changed: sign-in rules of Entra are no longer used, guests may enter, or projects may be open to everybody.'
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/AzureDevOpsAuditing/Hunting%20Queries
+author: Microsoft Sentinel (MIT) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    intact.event: OrganizationPolicy.PolicyValueUpdated
+  'off':
+    saas.policyname:
+    - Policy.EnforceAADConditionalAccess
+    - Policy.DisallowAadGuestUserAccess
+    saas.policyvalue|re: (?i)^(off|false)$
+  off2:
+    saas.datapolicyname:
+    - Policy.EnforceAADConditionalAccess
+    - Policy.DisallowAadGuestUserAccess
+    saas.datapolicyvalue|re: (?i)^(off|false)$
+  'on':
+    saas.policyname:
+    - Policy.AllowAnonymousAccess
+    saas.policyvalue|re: (?i)^(on|true)$
+  on2:
+    saas.datapolicyname:
+    - Policy.AllowAnonymousAccess
+    saas.datapolicyvalue|re: (?i)^(on|true)$
+  condition: selection and (off or off2 or on or on2)
+falsepositives:
+- An administrator who changes the rules for a partner
+level: medium
+---
+title: Azure DevOps Check Before a Release Deleted
+id: b772fec5-a5e5-558a-8ae7-89a2da85a609
+status: experimental
+description: A check or an approval that must come before a release was deleted. Changed code can then reach the live systems and no second person sees it.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/AzureDevOpsAuditing/Hunting%20Queries
+author: Microsoft Sentinel (MIT) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1562.001
+- attack.t1195.002
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - CheckConfiguration.Deleted
+    - CheckConfiguration.Disabled
+  condition: selection
+falsepositives:
+- The team changes how it releases
+level: medium
+---
+title: Azure DevOps Token With All Rights Made
+id: c065abf9-888a-56e7-ac2f-b118ac097a02
+status: experimental
+description: A personal access token with full access was made. It works without the second factor, until it ends or somebody removes it.
+references:
+- https://learn.microsoft.com/en-us/azure/devops/organizations/audit/auditing-events
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.001
+- attack.t1528
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - Token.PatCreateEvent
+    - Token.PatUpdateEvent
+  a:
+    saas.scopes|contains:
+    - app_token
+    - user_impersonation
+  c:
+    saas.datascopes|contains:
+    - app_token
+    - user_impersonation
+  b:
+    saas.scope|contains:
+    - app_token
+    - user_impersonation
+  condition: selection and (a or b or c)
+falsepositives:
+- A developer who does not select the rights
+level: medium

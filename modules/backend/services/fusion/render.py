@@ -120,7 +120,7 @@ _TECH_TACTIC = {
     **{t: "Lateral Movement" for t in ("T1021", "T1570", "T1210", "T1550", "T1563", "T1534", "T1078")},
     **{t: "Command & Control" for t in ("T1071", "T1105", "T1219", "T1572", "T1090", "T1095",
                                         "T1102", "T1573", "T1571", "T1132", "T1568")},
-    **{t: "Exfiltration" for t in ("T1041", "T1048", "T1567", "T1537", "T1020", "T1030",
+    **{t: "Exfiltration" for t in ("T1041", "T1048", "T1567", "T1052", "T1537", "T1020", "T1030",
                                    "T1530")},  # T1530: data taken from cloud storage
     **{t: "Impact" for t in ("T1486", "T1490", "T1489", "T1485", "T1491", "T1529", "T1496",
                                   "T1565", "T1531")},
@@ -5796,6 +5796,7 @@ _MITRE_NAMES = {
     "T1112": "Modify Registry", "T1569": "System Services", "T1219": "Remote Access Software",
     "T1560": "Archive Collected Data", "T1048": "Exfiltration Over Alternative Protocol",
     "T1197": "BITS Jobs", "T1553": "Subvert Trust Controls",
+    "T1052": "Exfiltration Over Physical Medium", "T1052.001": "Exfiltration over USB",
     "T1567": "Exfiltration Over Web Service", "T1566": "Phishing",
     # Sub-techniques worth naming in their own right: the parent name alone
     # ("Impair Defenses") loses the part an analyst triages on ("Disable or Modify
