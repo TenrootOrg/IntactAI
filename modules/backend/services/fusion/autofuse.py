@@ -58,14 +58,15 @@ from __future__ import annotations
 import threading
 
 # Quiet period after the last run lands before the case is fused. Short: the
-# timer RE-ARMS on every landing run, and a fuse never starts while a member run
-# is still importing (see _fire), so a multi-host hunt still produces ONE fuse —
-# it just starts seconds after the last row lands instead of a minute later.
+# timer RE-ARMS on every landing run, and a fuse waits a little for a member run
+# that is still working (see _fire), so a burst of uploads still produces ONE fuse.
 QUIET_SECONDS = 5.0
-# A member run is still writing its rows. Fusing now would build the graph from
-# half an import, so wait for it rather than fuse early.
+# Another member run is still working. Give it a minute, so runs that end together
+# share one fuse, then fuse what HAS landed: fuse_case leaves a run in flight out
+# and its own landing arms the next fuse. This waited 30 minutes, so one live
+# collection on a slow endpoint kept a finished upload out of the case, silently.
 IMPORTING_RETRY_SECONDS = 5.0
-MAX_IMPORTING_RETRIES = 360           # 30 minutes of a long import
+MAX_IMPORTING_RETRIES = 12
 # A fuse was already running. Wait a little and try again rather than dropping
 # this data on the floor until someone clicks Refusion.
 BUSY_RETRY_SECONDS = 30.0
@@ -303,23 +304,18 @@ def _fire(case_id, reason="new data", attempt=0, busy=0) -> None:
                 if behind:
                     _regenerate_report(case_id, d)
             return                             # someone already fused it — no-op
-        # AN IMPORT STILL RUNNING IS NOT A QUIET CASE. A member run that is still
-        # fetching rows would be fused half-loaded, and the quiet period alone
-        # cannot tell the difference — an upload writes nothing to the run for
-        # minutes while it pulls a hunt. Wait for it instead.
+        # A RUN STILL WORKING may land in a moment: wait a little for it, so both
+        # share one fuse. Name it on the first wait -- a silent wait looked like
+        # data that was lost.
         running = _importing(store, case_id, d)
-        if running:
-            if attempt + 1 >= MAX_IMPORTING_RETRIES:
-                # Name the run: a hunt or log run left at "running" blocks this for
-                # good, and "a member run" gave the operator nothing to go and fix.
-                _mins = int(MAX_IMPORTING_RETRIES * IMPORTING_RETRY_SECONDS // 60)
+        if running and attempt < MAX_IMPORTING_RETRIES:
+            if attempt == 0:
                 store.log_case_event(
-                    case_id, "Refusion skipped", "warning",
-                    f"automatic re-fuse gave up after waiting {_mins} min for "
-                    f"{', '.join(map(str, running[:5]))} still marked running — "
-                    "the new data is NOT in the graph yet. Finish or stop that run, "
-                    "then click Refusion")
-                return
+                    case_id, "Refusion waits", "info",
+                    f"{', '.join(map(str, running[:5]))} is still running. Intact waits "
+                    f"for a maximum of {int(MAX_IMPORTING_RETRIES * IMPORTING_RETRY_SECONDS)}s, "
+                    "then it analyzes the data that is complete. It adds the other "
+                    "data when that workflow stops")
             schedule(case_id, reason, delay=IMPORTING_RETRY_SECONDS,
                      _attempt=attempt + 1, _busy=busy)
             return

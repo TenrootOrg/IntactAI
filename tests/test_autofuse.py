@@ -258,9 +258,8 @@ class TestItFusesOnce(_Base):
         self.assertEqual(len(self.store.fuses), 1)
 
     def test_it_waits_while_a_member_run_is_still_importing(self):
-        """A 5s quiet period is shorter than an upload's silent stretch while it
-        pulls a hunt: fusing then would build the graph from half an import."""
-        autofuse.IMPORTING_RETRY_SECONDS = 0.05
+        """Two uploads that end within a minute share one fuse."""
+        autofuse.IMPORTING_RETRY_SECONDS = 0.3
         self.store.members = ["velociraptor_upload_1"]
         self.store.member_status = "running"
         autofuse.schedule("case_1")
@@ -269,6 +268,19 @@ class TestItFusesOnce(_Base):
         self.store.member_status = "completed"
         self.settle()
         self.assertEqual(len(self.store.fuses), 1, "fuses once the import finishes")
+
+    def test_a_long_collection_does_not_hold_back_a_finished_upload(self):
+        """An offline ZIP was imported while a live collection of the same case was
+        at 35 %: the case stayed empty for as long as the collection ran."""
+        autofuse.IMPORTING_RETRY_SECONDS = 0.02
+        self.store.members = ["velociraptor_collection_1"]
+        self.store.member_status = "running"          # and it never ends here
+        autofuse.schedule("case_1", "run velociraptor_upload_1 finished")
+        self.settle()
+        self.assertEqual(len(self.store.fuses), 1, "the finished upload must be fused")
+        waits = [d for a, _s, d in self.store.events if a == "Refusion waits"]
+        self.assertEqual(len(waits), 1, "say it once, not at each poll")
+        self.assertIn("velociraptor_collection_1", waits[0])
 
     def test_separate_cases_do_not_share_a_timer(self):
         autofuse.schedule("case_1")
