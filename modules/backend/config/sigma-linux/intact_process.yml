@@ -4956,7 +4956,9 @@ detection:
     CommandLine|re: (?i)(?:PermitRootLogin|PermitEmptyPasswords)[\s\\]+yes\b.*sshd_config
   w:
     CommandLine|re: \bsed\s+(?:-\S+\s+)*-\w*i|>|\btee\b|\becho\b|\bperl\s+-\w*i
-  condition: s and w
+  hard:  # the other way round: "yes" is what the command replaces
+    CommandLine|re: (?i)(?:PermitRootLogin|PermitEmptyPasswords)[\s\\]+yes\b[^/|,]*[/|,][^/|,]*(?:PermitRootLogin|PermitEmptyPasswords)[\s\\]+(?:no|prohibit-password|without-password|forced-commands-only)\b
+  condition: s and w and not hard
 falsepositives:
 - A new server that is set up with the password of root
 level: medium
@@ -6126,3 +6128,311 @@ detection:
 falsepositives:
 - None is known
 level: high
+---
+title: Tokens of Other Containers Read on a Kubernetes Node
+id: 98d922e0-b9ad-5d3a-9fc7-001b1fae8e13
+status: experimental
+description: A command read the sign-in tokens or secrets of containers directly from the disk of a Kubernetes node. The node service gives them to the containers itself, and no person needs them there.
+  With these tokens, an attacker acts as each program on this node. Replace the tokens, and look for a container that can write to the disk of the node.
+references:
+- https://synacktiv.com/en/publications/linkpro-ebpf-rootkit-analysis
+- https://attack.mitre.org/techniques/T1528/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1528
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: /var/lib/kubelet/pods/\S*(?:kubernetes\.io~(?:projected|secret)|kube-api-access)
+    Image|re: /(?:cat|cp|head|less|more|grep|find|tar|base64|(?:ba|da|z)?sh|python3?|curl|strings|xxd)$
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Hidden File Sends Everything to Nowhere
+id: 955a7099-877a-5294-b171-8a7cc193e63a
+status: experimental
+description: A command made a hidden file that is only a link to nowhere (/dev/null). Malware uses such a file as the list of the last commands, so that nobody can read later what it did. Look at which
+  program made the link.
+references:
+- https://synacktiv.com/en/publications/linkpro-ebpf-rootkit-analysis
+- https://attack.mitre.org/techniques/T1070/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|endswith: /ln
+    CommandLine|re: \s/dev/null\s+\S*/\.[^/\s]+\s*$
+  mask:
+    CommandLine|contains: /systemd/
+  condition: s and not mask
+falsepositives:
+- A user who does not want a list of the last commands
+level: medium
+---
+title: Part for the Linux Core Kept by an Unusual Program
+id: f062fabb-e32f-512a-8370-f2a75fd7a2b3
+status: experimental
+description: A program from a folder of users or for temporary files put a small program (eBPF) into the core of Linux and keeps it there. Hidden back doors use this to hide files and to wait for a secret
+  network packet. Isolate the computer. Do not trust the lists of programs and connections that this computer shows.
+references:
+- https://synacktiv.com/en/publications/linkpro-ebpf-rootkit-analysis
+- https://www.elastic.co/security-labs/threat-command/illuminating-voidlink
+- https://attack.mitre.org/techniques/T1014/
+- https://attack.mitre.org/techniques/T1205/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1014
+- attack.t1205
+logsource:
+  category: file_event
+  product: linux
+detection:
+  s:
+    TargetFilename|startswith: /sys/fs/bpf/
+    Image|re: ^/(?:tmp|var/tmp|dev/shm|root|home|run/user)/|/\.[^/]+(?:/|$)|/(?:ba|da|z)?sh$|/python3?[\d.]*$
+  dev:
+    Image|re: /(?:go-build|\.cargo|\.rustup)
+  condition: s and not dev
+falsepositives:
+- A developer of eBPF programs
+level: high
+---
+title: Network Filter for the Linux Core Loaded by Command
+id: 0be9ef54-fb30-5b0e-8a92-da905f71b2ae
+status: experimental
+description: A command put an own filter program (eBPF) on a network card. Tools for containers and for speed do this. Hidden back doors do it also, to see a secret packet before the firewall. Look at the
+  file that the command names, and at the program that started the command.
+references:
+- https://synacktiv.com/en/publications/linkpro-ebpf-rootkit-analysis
+- https://attack.mitre.org/techniques/T1205/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.command-and-control
+- attack.t1205.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  tc:
+    Image|endswith: /tc
+    CommandLine|re: \sfilter\s+(?:add|replace)\s.*\sbpf\s.*(?:pinned|obj|object-file|object-pinned)\s
+  ip:
+    Image|endswith: /ip
+    CommandLine|re: \sset\s.*\sxdp(?:generic|drv|offload)?\s+(?:obj|pinned|object)\s
+  own:
+    ParentImage|re: /(?:cilium[\w-]*|calico[\w-]*|felix|kube-proxy|katran\w*|antrea[\w-]*|systemd-networkd|tetragon|suricata)$
+  condition: (tc or ip) and not own
+falsepositives:
+- A tool for containers or for the speed of the network
+level: medium
+---
+title: Hidden Program Started From a Folder of the System
+id: c23c4a1d-7bd6-5f63-9cba-16999ebc3d73
+status: experimental
+description: A program ran from a hidden file or a hidden folder inside the folders of the system, for example /usr/lib/.system. Packages of Linux do not hide their programs. Save the file, and look for
+  the service that starts it.
+references:
+- https://synacktiv.com/en/publications/linkpro-ebpf-rootkit-analysis
+- https://attack.mitre.org/techniques/T1564/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1564.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|re: ^/(?:usr/(?:s?bin|lib(?:64|exec)?|share|include|local/(?:s?bin|lib|share))|s?bin|lib(?:64)?|etc|var/(?:lib|log|cache|spool))/(?:[^/]+/)*\.[^/]+(?:/[^/]+)*$
+  dev:
+    Image|re: /(?:node_modules|\.venv|\.pnpm|\.npm|\.cargo|\.rustup|\.local|\.cache|\.vscode[\w-]*|\.dotnet|\.nvm|\.pyenv|\.rbenv|\.jenkins|\.gradle|\.m2|overlay2|containerd|docker|snapd?|flatpak|\.snapshots|\.tools?)/
+  condition: s and not dev
+falsepositives:
+- A program that a company put there itself
+level: high
+---
+title: New Service With the Name of a Part of systemd
+id: 49bf59e6-7d6f-5b13-887d-5087704739b2
+status: experimental
+description: A program that is no installer wrote a service whose name starts with systemd- into the folder for own services. The real services with such names are in another folder. A back door uses a
+  name that is almost the same, for example systemd-resolveld. Read the file, and look at the program that it starts.
+references:
+- https://synacktiv.com/en/publications/linkpro-ebpf-rootkit-analysis
+- https://attack.mitre.org/techniques/T1543/002/
+- https://attack.mitre.org/techniques/T1036/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1543.002
+- attack.t1036.004
+logsource:
+  category: file_event
+  product: linux
+detection:
+  s:
+    TargetFilename|re: ^/etc/systemd/system/systemd-[\w@-]+\.(?:service|timer)$
+  own:
+    Image|re: /(?:dpkg[\w-]*|rpm|dnf[\w-]*|yum|zypper|apt[\w-]*|pacman|apk|snapd|ansible\S*|puppet|chef-client|salt-minion|cloud-init|packagekitd|unattended-upgr\w*)$
+  ctl:
+    Image|re: /system(?:d|ctl)$
+  condition: s and not own and not ctl
+falsepositives:
+- An administrator who changes a service of systemd
+level: medium
+---
+title: Installation Script of a Package Used as a Timed Task
+id: d34647c6-7c61-52ab-8698-52e4add4f7ae
+status: experimental
+description: A timed task or a service ran the installation script of a package. Only the package manager runs these scripts, at the moment of an installation. An attacker hides an own command there, because
+  nobody reads these files. Read the script and the timed task.
+references:
+- https://www.elastic.co/security-labs/approaching-the-summit-on-persistence
+- https://attack.mitre.org/techniques/T1546/016/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1546.016
+- attack.t1053.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: /var/lib/dpkg/info/[^\s/]+\.(?:post|pre)(?:inst|rm)\b
+  cron:
+    ParentImage|re: /(?:crond?|atd|anacron|systemd)$
+  line:
+    CommandLine|re: (?:>|tee|crontab|echo).*(?:/etc/cron|/var/spool/cron|crontab)
+  condition: s and (cron or line)
+falsepositives:
+- None is known
+level: high
+---
+title: Installation Script of a Package Changed
+id: 650d2d5e-7e5d-59cd-81f8-08e66f815eca
+status: experimental
+description: A program that is not the package manager wrote the installation script of an installed package. The script runs as root at the next update. Read the file, and compare the package with a new
+  copy.
+references:
+- https://www.elastic.co/security-labs/approaching-the-summit-on-persistence
+- https://attack.mitre.org/techniques/T1546/016/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1546.016
+logsource:
+  category: file_event
+  product: linux
+detection:
+  s:
+    TargetFilename|re: ^/var/lib/dpkg/info/[^/]+\.(?:post|pre)(?:inst|rm)$
+  own:
+    Image|re: /(?:dpkg[\w-]*|rpm|dnf[\w-]*|yum|zypper|apt[\w-]*|pacman|apk|snapd|ansible\S*|puppet|chef-client|salt-minion|cloud-init|packagekitd|unattended-upgr\w*)$
+  condition: s and not own
+falsepositives:
+- A person who repairs a broken package
+level: high
+---
+title: SSH Server Started a Script at a Sign-in
+id: e9712b69-09f8-5fb8-99b2-67c6023a8f9c
+status: experimental
+description: The SSH server itself started a script file, before the shell of the user. A line in the sign-in rules of Linux (pam_exec) does this. Some companies send a message at each sign-in in this way.
+  A back door does it to start again at each sign-in. Read the script.
+references:
+- https://www.elastic.co/security-labs/approaching-the-summit-on-persistence
+- https://attack.mitre.org/techniques/T1556/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    ParentImage|endswith: /sshd
+    CommandLine|re: ^(?:/\S+/)?(?:(?:ba|da|z|k)?sh|python3?|perl)\s+/\S+
+  own:
+    CommandLine|re: /etc/(?:update-motd\.d|ssh/sshrc|X11)|run-parts|/usr/(?:lib|share|libexec)/|\s-\w*c\s
+  condition: s and not own
+falsepositives:
+- A script of the company that sends a message at each sign-in
+level: medium
+---
+title: Library Written Directly Into the Folder for Settings
+id: ca32faae-bf1b-5d23-81db-667ab11fb3f1
+status: experimental
+description: A program wrote a program library (.so) directly into the folder /etc. This folder holds settings and no libraries. Malware puts a library there that each program loads, so that it can hide
+  files. Save the file, and look at /etc/ld.so.preload.
+references:
+- https://synacktiv.com/en/publications/linkpro-ebpf-rootkit-analysis
+- https://attack.mitre.org/techniques/T1574/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1574.006
+logsource:
+  category: file_event
+  product: linux
+detection:
+  s:
+    TargetFilename|re: ^/etc/[^/]+\.so(?:\.\d+)*$
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: List of Administrators of Linux Written by a Command
+id: a97e70fd-f5e4-5eb8-bc71-f26c2a138d52
+status: experimental
+description: A command or a script wrote the file that says who can work as root (sudoers). The usual tool for this file is visudo, and packages and management tools change it also. Read the file, and look
+  for a line with NOPASSWD that you do not know.
+references:
+- https://www.elastic.co/security-labs/approaching-the-summit-on-persistence
+- https://attack.mitre.org/techniques/T1548/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1548.003
+logsource:
+  category: file_event
+  product: linux
+detection:
+  s:
+    TargetFilename|re: ^/etc/sudoers(?:\.d/[^/]+)?$
+  by:
+    Image|re: ^/(?:tmp|var/tmp|dev/shm|home)/|/(?:(?:ba|da|z)?sh|tee|cp|mv|sed|curl|wget|python3?[\d.]*|perl|echo)$
+  condition: s and by
+falsepositives:
+- An administrator who sets up a server with a script
+level: medium
