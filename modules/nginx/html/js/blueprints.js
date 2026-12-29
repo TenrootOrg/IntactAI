@@ -76,14 +76,9 @@ async function loadAvailableArtifacts(forceRefresh = false) {
         return ALL_AVAILABLE_ARTIFACTS;
     }
 
-    // Ultimate fallback - minimal set of common artifacts
-    console.warn('[Blueprints] Using fallback artifact list');
-    return [
-        "Windows.System.Pslist",
-        "Windows.Network.Netstat",
-        "Windows.EventLogs.Evtx",
-        "Generic.System.Pstree"
-    ];
+    // No list at all. Not a short built-in one: it looked like the full list, and a
+    // save from it dropped every artifact of the blueprint that was not in it.
+    return null;
 }
 
 // Type labels and colors
@@ -99,7 +94,10 @@ const TYPE_CONFIG = {
 // Core API Functions
 // ============================================================================
 
+const blueprintLoadFailed = {};       // type -> the last request failed (an empty list is not the same)
+
 async function loadBlueprints(type) {
+    blueprintLoadFailed[type] = false;
     try {
         const response = await fetch(`/api/blueprints/${type}`);
         const data = await response.json();
@@ -107,8 +105,10 @@ async function loadBlueprints(type) {
             setBlueprintCache(type, data.blueprints);
             return data.blueprints;
         }
+        blueprintLoadFailed[type] = true;
         return [];
     } catch (error) {
+        blueprintLoadFailed[type] = true;
         console.error(`Error loading ${type} blueprints:`, error);
         return [];
     }
@@ -221,12 +221,14 @@ function filterBlueprints() {
             ? allBlueprintsCache.filter(isAgenticBlueprint)
             : allBlueprintsCache.filter(bp => bp._type === filterType);
 
+    const failed = ['forensics', 'timesketch', 'memory'].some(t => blueprintLoadFailed[t])
+        ? '<p class="text-red-400">Intact could not get the full blueprint list. Reload the page.</p>' : '';
     if (filteredBlueprints.length === 0) {
-        container.innerHTML = '<p class="text-gray-500">No blueprints found.</p>';
+        container.innerHTML = failed || '<p class="text-gray-500">No blueprints found.</p>';
         return;
     }
 
-    container.innerHTML = filteredBlueprints.map(bp => renderBlueprintCard(bp)).join('');
+    container.innerHTML = failed + filteredBlueprints.map(bp => renderBlueprintCard(bp)).join('');
 }
 
 // Safely encode a value for interpolation into a single-quoted JS string
@@ -445,6 +447,7 @@ function onBlueprintTypeChange() {
     const type = document.getElementById('blueprint-type').value;
     window.currentBlueprintEditType = type;
     showSettingsForType(type);
+    blueprintArtifactsReady();
 
     // When switching INTO the memory type for a new blueprint, load the
     // plugin catalog into the checkbox grid with nothing pre-selected.
@@ -667,6 +670,16 @@ function onMemoryAllPluginsToggle() {
 }
 
 
+// Save is off while the artifact list is not complete. Only the types that have one.
+let _blueprintArtifactsReady = true;
+let _blueprintArtifactsSeq = 0;         // the newest form: a slow answer for an older one is dropped
+function blueprintArtifactsReady(ready) {
+    if (ready !== undefined) _blueprintArtifactsReady = ready;
+    const btn = document.getElementById('blueprint-save-btn');
+    if (btn) btn.disabled = !_blueprintArtifactsReady
+        && !['timesketch', 'memory'].includes(window.currentBlueprintEditType);
+}
+
 async function populateModalArtifacts(selectedArtifacts) {
     const container = document.getElementById('blueprint-artifacts-list');
     const selectedSet = new Set(selectedArtifacts);
@@ -674,14 +687,26 @@ async function populateModalArtifacts(selectedArtifacts) {
     // Show loading state
     container.innerHTML = '<p class="text-gray-400 text-sm">Intact gets the artifact list from Velociraptor…</p>';
 
-    // Load artifacts dynamically from Velociraptor
-    const artifacts = await loadAvailableArtifacts();
+    // Load artifacts dynamically from Velociraptor. No save before the list is
+    // complete, and never after a failed one: the form saves what is ticked in it.
+    blueprintArtifactsReady(false);
+    const seq = ++_blueprintArtifactsSeq;
+    const listed = await loadAvailableArtifacts();
+    if (seq !== _blueprintArtifactsSeq) return;
+    if (!listed) {
+        container.innerHTML = '<p class="text-red-400 text-sm">Intact could not get the artifact list from Velociraptor. Close this form and try again.</p>';
+        return;
+    }
+    // A selected artifact that Velociraptor does not list stays in the blueprint.
+    const known = new Set(listed);
+    const artifacts = [...selectedArtifacts.filter(a => !known.has(a)), ...listed];
+    blueprintArtifactsReady(true);
 
     container.innerHTML = artifacts.map(artifact =>
         `<label class="flex items-center gap-2 text-xs text-white hover:bg-gray-800 px-2 py-1 rounded cursor-pointer">
             <input type="checkbox" class="blueprint-artifact-cb" value="${escapeHtml(artifact)}" ${selectedSet.has(artifact) ? 'checked' : ''}
                 onchange="updateBlueprintArtifactCount(); filterBlueprintArtifacts()">
-            ${escapeHtml(artifact)}
+            ${escapeHtml(artifact)}${known.has(artifact) ? '' : ' <span class="text-yellow-400">(not in the Velociraptor list)</span>'}
         </label>`
     ).join('');
 
