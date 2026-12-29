@@ -523,5 +523,14 @@ class ProxyLogWithQuotes(unittest.TestCase):
         self.assertEqual("DENIED", rows[1].get("sc-filter-result"))
 
 
+
+class AnswerOfAWebServer(unittest.TestCase):
+    def test_a_connection_that_changed_to_a_websocket_was_accepted(self):
+        for status, title in ((101, "Shell Command in a Web Request, Answered"), (403, "Attack Tried in a Web Request, Refused")):
+            line = '203.0.113.9 - - [20/Dec/2026:10:00:00 +0000] "GET /nw?remoteVersion=a[$(id)] HTTP/1.1" %d 0 "-" "x"\n' % status
+            found = [r["n"].get("rule") for r in X._read_piece("c", "access.log", line, lambda *a, **k: None, use_model=False)[0]]
+            self.assertEqual([title], found, status)
+
+
 if __name__ == "__main__":
     unittest.main()

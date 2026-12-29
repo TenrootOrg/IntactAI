@@ -2320,3 +2320,59 @@ detection:
 falsepositives:
 - A program of the own team that checks the saved keys
 level: medium
+---
+title: Update Server of Windows Got a Request That Is Not From a Windows Computer
+id: 30e42dbd-3772-51f4-9b25-f6b29d6786e4
+status: experimental
+description: A program that is not the update service of Windows sent data to a WSUS server. Attackers use these addresses to run commands with the rights of the server. Look for commands that the update
+  service started, and permit only your own computers to reach ports 8530 and 8531.
+references:
+- https://www.huntress.com/blog/exploitation-of-windows-server-update-services-remote-code-execution-vulnerability
+- https://attack.mitre.org/techniques/T1190/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  category: webserver
+detection:
+  s:
+    cs-method: POST
+    cs-uri-stem|re: (?i)/(?:ReportingWebService/ReportingWebService|SimpleAuthWebService/SimpleAuth|ClientWebService/Client|ApiRemoting30/WebService)\.asmx$
+  own:
+    c-useragent|re: (?i)windows-update-agent|ms web services client protocol|^-?$
+  condition: s and not own
+falsepositives:
+- A scanner of the company
+level: medium
+---
+title: Program File Sent to the Upload Page of an SAP Server
+id: e9ae0d4b-94f4-5fa5-a803-f4705cfbf70c
+status: experimental
+description: A request sent a file to the upload page for developers of an SAP server, and the server accepted it. A fault in this page lets a visitor without a password put a program on the server. Look
+  for new .jsp files below the folder irj, and for requests to them.
+references:
+- https://reliaquest.com/blog/threat-spotlight-reliaquest-uncovers-vulnerability-behind-sap-netweaver-compromise/
+- https://attack.mitre.org/techniques/T1190/
+- https://attack.mitre.org/techniques/T1505/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.persistence
+- attack.t1190
+- attack.t1505.003
+logsource:
+  category: webserver
+detection:
+  s:
+    cs-method:
+    - POST
+    - PUT
+    cs-uri-stem|re: (?i)/developmentserver/metadatauploader/?$
+    sc-status|startswith: '2'
+  condition: s
+falsepositives:
+- A developer who sends a model
+level: high

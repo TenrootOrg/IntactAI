@@ -191,7 +191,8 @@ fn web(r: Request, has: Has) -> Row {
         }
     }
     out.set("intact.web", decoded(&all).into());
-    out.set("intact.web_ok", if r.status.starts_with('2') { "true" } else { "false" }.into());
+    // 101: the server accepted the change to a WebSocket.
+    out.set("intact.web_ok", if r.status.starts_with('2') || r.status == "101" { "true" } else { "false" }.into());
     if let Some(who) = who {
         out.set("c-ip", who.as_str().into());
         out.set("intact.forwarded", who.into());

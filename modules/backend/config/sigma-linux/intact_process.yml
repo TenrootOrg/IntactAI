@@ -6019,3 +6019,110 @@ detection:
 falsepositives:
 - A script that makes a container image
 level: high
+---
+title: Program With a Name Like a Part of Linux Written by a Command
+id: d121918c-00ab-5a56-b269-76539091f906
+status: experimental
+description: A shell, a download or a program from /tmp wrote a program whose name looks like a part of Linux, for example systemd-daemon or sshd-agent. Linux has no such part. A back door uses the name
+  so that nobody looks at it. Save the file, and look for a service with the same name.
+references:
+- https://www.huntress.com/blog/peerblight-linux-backdoor-exploits-react2shell
+- https://attack.mitre.org/techniques/T1036/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1036.005
+- attack.t1543.002
+logsource:
+  category: file_event
+  product: linux
+detection:
+  s:
+    TargetFilename|re: ^/(?:usr/(?:local/)?)?(?:s?bin|lib|libexec)/(?:systemd|sshd?|crond?|dbus|udevd?|kworker|ksoftirqd|networkd|syslogd?|polkitd?|journald?|agetty)[-_.](?:agent|daemon|helper|monitor|update[sr]?|service|worker|sync|check|core|log|sys|net)d?$
+  by:
+    Image|re: ^/(?:tmp|dev/shm|var/tmp|home)/|/(?:ba|da|z)?sh$|/(?:cp|mv|curl|wget|install|busybox|python3?|perl|base64|tee)$
+  condition: s and by
+falsepositives:
+- A program of the company with such a name
+level: high
+---
+title: User Program Shows the Name of a Part of the Linux Core
+id: d658a7a1-d17d-52f8-8485-408e7df1c4f6
+status: experimental
+description: A program that has a file on the disk shows itself in the list of programs as a part of the Linux core, for example [ksoftirqd]. A real part of the core has no file. Malware hides in this way.
+  Save the file and stop the program.
+references:
+- https://www.huntress.com/blog/peerblight-linux-backdoor-exploits-react2shell
+- https://attack.mitre.org/techniques/T1036/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1036.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: ^\[?(?:ksoftirqd|kworker|migration|rcu_\w+|kthrotld|ksmd|kdevtmpfs|netns|writeback|crypto|bioset|kswapd\d*|events?)(?:/[\w:.-]+)?\]$
+    Image|re: ^/(?:home|tmp|var|dev|opt|root|usr|run|srv)/
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Program or Start File Protected Against Deletion
+id: 6b922330-27bc-5819-9638-c21ad51ad4cd
+status: experimental
+description: The command chattr protected a program or a start file, so that nobody can change or delete it, not even root. Malware does this to stay on the computer. Some hardening guides do it for a small
+  number of system files. Look at the file. Before you delete it, remove the protection with chattr -i.
+references:
+- https://www.huntress.com/blog/peerblight-linux-backdoor-exploits-react2shell
+- https://attack.mitre.org/techniques/T1222/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1222.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|endswith: /chattr
+    CommandLine|re: \s\+[a-z]*i[a-z]*\s.*(?:/(?:usr/(?:local/)?)?s?bin/|/etc/(?:systemd|cron|init\.d|rc|ld\.so)|/lib/systemd/|/var/spool/cron|/tmp/|/dev/shm/|/\.[^/\s]+)
+  dns:
+    CommandLine|re: /etc/resolv\.conf
+  condition: s and not dns
+falsepositives:
+- A hardening guide for system files
+level: medium
+---
+title: Data Sent Out Inside the Names of a DNS Question
+id: 3cfe8c72-b39f-5e0e-9be9-50540b579072
+status: experimental
+description: A command asked for a name whose first part is a long line of hexadecimal signs. This is a way to send data out of the network, because questions for names are almost never blocked. Read the
+  first part as text to see what was sent, and isolate the computer.
+references:
+- https://unit42.paloaltonetworks.com/beyondtrust-cve-2026-1731/
+- https://attack.mitre.org/techniques/T1048/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1048.003
+- attack.t1071.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|re: /(?:nslookup|dig|host|ping|getent|drill)$
+    CommandLine|re: (?i)\s\"?[0-9a-f]{40,63}\.(?:[\w-]+\.)+[a-z]{2,}
+  condition: s
+falsepositives:
+- None is known
+level: high

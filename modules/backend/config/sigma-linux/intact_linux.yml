@@ -1099,3 +1099,28 @@ detection:
 falsepositives:
 - A repair after a lost password
 level: high
+---
+title: Update Server of Windows Opened Data That Holds Program Code
+id: fef6d2b6-1c4c-5747-8e3c-066da36d0ccf
+status: experimental
+description: The log of a WSUS server has an error from the moment when it opened a packed data object. The published attack on this service leaves this error. Look for commands that the update service
+  started at this time.
+references:
+- https://www.huntress.com/blog/exploitation-of-windows-server-update-services-remote-code-execution-vulnerability
+- https://attack.mitre.org/techniques/T1190/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  s:
+    _text|re: (?i)(?:DeserializeDataSetSchema|SoapUtilities\.CreateException|ReportingWebService|ClientWebService|wsusservice).*(?:DeserializeDataSetSchema|TargetInvocationException.*Deserializ|BinaryFormatter\.Deserialize|SoapFormatter\.Deserialize)
+  condition: s
+falsepositives:
+- None is known
+level: high

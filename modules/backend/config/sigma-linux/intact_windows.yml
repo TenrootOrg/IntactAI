@@ -8065,3 +8065,108 @@ detection:
 falsepositives:
 - The change to another security product
 level: medium
+---
+title: Web Server of Windows Loaded a Library From a Folder for Temporary Files
+id: de372112-9dca-5358-85f5-ddac1c8ab8b4
+status: experimental
+description: The web server of Windows (IIS) loaded a library from a folder for temporary files or from a public folder. An attacker who controls the server puts a back door there, and it continues to work
+  without a file in the web folder. Save the library, and look for the request that came before.
+references:
+- https://www.microsoft.com/en-us/security/blog/2025/07/22/disrupting-active-exploitation-of-on-premises-sharepoint-vulnerabilities/
+- https://attack.mitre.org/techniques/T1505/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1505.004
+logsource:
+  category: image_load
+  product: windows
+detection:
+  s:
+    Image|endswith: \w3wp.exe
+    ImageLoaded|re: (?i)^[a-z]:\\(?:Windows\\Temp|Temp|Users\\Public|PerfLogs|ProgramData)\\[^\\]+\.dll$|\\AppData\\Local\\Temp\\[^\\]+\.dll$
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Data Sent Out Inside the Names of a DNS Question on Windows
+id: 2091edd3-f199-5030-89c3-2ceecd7421ec
+status: experimental
+description: A command asked for a name whose first part is a long line of hexadecimal signs. This is a way to send data out of the network, because questions for names are almost never blocked. Read the
+  first part as text to see what was sent, and isolate the computer.
+references:
+- https://unit42.paloaltonetworks.com/beyondtrust-cve-2026-1731/
+- https://attack.mitre.org/techniques/T1048/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1048.003
+- attack.t1071.004
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|re: (?i)\\(?:nslookup|ping|powershell|pwsh)\.exe$
+    CommandLine|re: (?i)\s\"?[0-9a-f]{40,63}\.(?:[\w-]+\.)+[a-z]{2,}
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: SAP Server on Windows Started a Command Window
+id: 97350f19-4630-59b4-9c4a-1db23d92ec21
+status: experimental
+description: The program of an SAP server (jstart) started a command window or PowerShell. After an attack on the server, commands run in this way. A job of the SAP administrator can do the same. Look at
+  the command, and at new .jsp files below the folder irj.
+references:
+- https://reliaquest.com/blog/threat-spotlight-reliaquest-uncovers-vulnerability-behind-sap-netweaver-compromise/
+- https://attack.mitre.org/techniques/T1190/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.initial-access
+- attack.t1190
+- attack.t1059
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    ParentImage|re: (?i)\\j(?:start|launch|control)\.exe$
+    Image|re: (?i)\\(?:cmd|powershell|pwsh|msbuild|certutil|curl|bitsadmin|whoami)\.exe$
+  condition: s
+falsepositives:
+- A job of the SAP administrator
+level: medium
+---
+title: Several Questions About the Account and the Network in One Command
+id: bbe0d8b7-7fc5-504c-82db-a21fa75af985
+status: experimental
+description: One command asked for the own account and then for users of the domain or for the network. A person at the keyboard asks one thing at a time. A script that an attacker sends asks for all in
+  one line. Look at the program that started it.
+references:
+- https://www.huntress.com/blog/exploitation-of-windows-server-update-services-remote-code-execution-vulnerability
+- https://attack.mitre.org/techniques/T1033/
+- https://attack.mitre.org/techniques/T1087/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1033
+- attack.t1087.002
+- attack.t1016
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\bwhoami(?:\.exe)?(?:\s+/\w+)*\s*(?:;|&{1,2}|\|\|)\s*(?:net1?(?:\.exe)?\s+(?:user|group|localgroup)|ipconfig|systeminfo|nltest|hostname|tasklist|quser|netstat|arp)\b
+  condition: s
+falsepositives:
+- A script of the support team that collects data
+level: medium

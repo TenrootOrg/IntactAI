@@ -273,3 +273,6 @@ fdd1bfb5-f60b-4a35-910e-f36ed3d0b32f:
 2d5e7a8b-f484-4a24-945d-7f0efd52eab0:
   why: "System Information Discovery Using Ioreg -- the serial number, which most licence checks read"
   when: {CommandLine|re: '(?i)^\W*(\S*/)?ioreg(\s+-(rd1|d2|r|w0|l|c))+\s+IOPlatformExpertDevice\s*$'}
+c70834fa-fb9d-4aa0-9e7d-45ceed36f3f7:
+  why: "Linux Suspicious Child Process from Node.js - React2Shell -- a build or a process manager asks git, npm or the system for one fact"
+  when: {CommandLine|re: '^(/bin/)?(sh|bash|dash) -c "?(git (rev-parse|log|describe|status|branch|config --get|ls-files|remote)|npm|npx|yarn|pnpm|next|tsc|node|uname|which|command -v|lsb_release|getconf|lscpu|ps -[a-z]*o)\b[^;|&$`<>()]*$'}
