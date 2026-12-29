@@ -419,6 +419,22 @@ class Reading(unittest.TestCase):
         X.sigma_event(flat)
         self.assertEqual(flat, before)
 
+    def test_the_table_of_the_admin_console(self):
+        """A person downloads a CSV with the names of the page. The API writes other names."""
+        def said(head, *row):
+            table = "\n".join(",".join(f'"{c}"' for c in r) for r in (head, row, row))
+            out = X._read_piece("c", "r", table, lambda *a, **k: None, use_model=False)[0]
+            return {d.split(": ", 1)[1] for r in out for d in r["n"].get("detected_by") or [] if d.startswith("sigma")}
+        head, at, who = ("Date", "Event", "Description", "Actor", "IP address"), "2026-12-20T10:00:00+02:00", ("it@corp.example", "203.0.113.7")
+        for event, title in {"User List Download": "Google Workspace List of All Users Downloaded", "Customer Takeout Created": "Google Workspace Export of All Data",
+                             "Batch Delete Operation Performed": "Google Workspace Security Alerts Deleted"}.items():
+            self.assertIn(title, said(head, at, event, "x", *who))
+        self.assertIn("Google Workspace Sign-in With a Backup Code", said((*head, "Challenge type"), at, "Successful login", "x", *who, "Backup code"))
+        self.assertIn("Google Workspace Mail Program Got the Whole Mailbox", said(("Date", "Event", "Application name", "Scope", "User"), at, "Authorize", "Mozilla Thunderbird", "https://mail.google.com/", who[0]))
+        for event in ("Download", "Authorize", "Successful login"):        # another product has these names too
+            row = dict(zip(("Date", "Event", "Description", "Actor", "IP address"), (at, event, "x", *who)))
+            self.assertNotIn("intact.cloud", X.sigma_event(X._flat(row)))
+
     def test_the_rules_are_generic_and_say_their_source(self):
         for f in os.listdir(S.GCP_BUNDLED):
             with open(os.path.join(S.GCP_BUNDLED, f), encoding="utf-8") as h:

@@ -175,8 +175,9 @@ fn web(r: Request, has: Has) -> Row {
     let mut all = whole.clone();
     if let Some(b) = r.body.as_deref().map(strip).filter(|b| b.len() > 1) {
         let text = PASSWORD_FIELD.sub(&unquote(&unquote(head(&b.replace('+', if FORM.is_match(b) { " " } else { "+" }), 64_000))), |m| format!("{}***", m.get(1).unwrap_or("")));
-        if FORM.is_match(b) {
-            all = format!("{whole}{}{text}", if whole.contains('?') { '&' } else { '?' });
+        let fields = if FORM.is_match(b) { text.to_string() } else { json_form(b) };
+        if !fields.is_empty() {
+            all = format!("{whole}{}{fields}", if whole.contains('?') { '&' } else { '?' });
         }
         out.set("intact.web_body", text.into());
     }
@@ -199,6 +200,28 @@ fn web(r: Request, has: Has) -> Row {
         out.set("intact.refused", "true".into());
     }
     out
+}
+
+/// The texts of a JSON body as the fields of a form: an API gets the same attack as a form. A long text is an
+/// article that somebody writes, and it can hold any example.
+fn json_form(b: &str) -> String {
+    fn walk(name: &str, v: &Val, out: &mut Vec<String>) {
+        match v {
+            Val::Dict(m) => m.iter().for_each(|(k, v)| walk(k, v, out)),
+            Val::List(l) => l.iter().for_each(|v| walk(name, v, out)),
+            v if out.len() < 200 && !v.blank() => {
+                let t = v.to_text();
+                if t.len() <= 1000 {
+                    out.push(format!("{name}={}", unquote(&unquote(&t)).replace('&', " ")));
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(v) = b.starts_with(['{', '[']).then(|| crate::json::loads(b, &mut Default::default()).ok()).flatten() else { return String::new() };
+    let mut out = Vec::new();
+    walk("", &v, &mut out);
+    PASSWORD_FIELD.sub(&out.join("&"), |m| format!("{}***", m.get(1).unwrap_or(""))).to_string()
 }
 
 fn web_of_line(s: &str, has: Has) -> Option<Row> {

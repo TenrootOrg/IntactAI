@@ -166,6 +166,11 @@ pub fn facts<'a>(keys: &[(Str, &'a Val)], cells: impl Iterator<Item = (&'a Str, 
             if !got.is_empty() {
                 return got;
             }
+        } else if &**n == "event" && (has("", "actor") || has("", "user")) && has("", "date") {
+            let got = console(&Part(keys.iter().map(|(k, v)| (Cow::Borrowed(&**k), *v)).collect()));
+            if !got.is_empty() {
+                return got;
+            }
         } else if &**n == "id.applicationname" {
             return workspace(&Part(keys.iter().map(|(k, v)| (Cow::Borrowed(&**k), *v)).collect()), &lower(&text(Some(v))), "");
         }
@@ -661,6 +666,56 @@ fn request(out: &mut Row, req: &Part, verb: &str, what: &str, sub: &str, ns: &st
         }
         _ => {}
     }
+}
+
+/// The table that a person downloads from the admin console of Workspace. It has the names of the page, not
+/// those of the API. A name that other products use too counts only with a column that this log alone has.
+const CONSOLE: [(&str, &str, &str); 24] = [
+    ("user list download", "admin", "DOWNLOAD_USERLIST_CSV"), ("customer takeout created", "admin", "CUSTOMER_TAKEOUT_CREATED"),
+    ("customer takeout succeeded", "admin", "CUSTOMER_TAKEOUT_SUCCEEDED"), ("batch delete operation performed", "admin", "ALERT_CENTER_BATCH_DELETE_ALERTS"),
+    ("investigation query", "admin", "SECURITY_INVESTIGATION_QUERY"), ("admin privileges grant", "admin", "GRANT_ADMIN_PRIVILEGE"),
+    ("admin role assignment", "admin", "ASSIGN_ROLE"), ("role assignment", "admin", "ASSIGN_ROLE"), ("api client access authorized", "admin", "AUTHORIZE_API_CLIENT_ACCESS"),
+    ("device registered", "mobile", "DEVICE_REGISTER_UNREGISTER_EVENT"), ("passkey enrolled", "user_accounts", "passkey_enrolled"),
+    ("2-step verification disable", "login", "2sv_disable"), ("leaked password", "login", "account_disabled_password_leak"),
+    ("suspicious login", "login", "suspicious_login"), ("government-backed attack", "login", "gov_attack_warning"),
+    ("successful login", "login", "login_success"), ("failed login", "login", "login_failure"), ("login challenge", "login", "login_challenge"),
+    ("login verification", "login", "login_verification"),
+    ("user sharing permissions change", "drive", "change_user_access"), ("download", "drive", "download"), ("item search performed", "drive", "item_search_performed"),
+    ("authorize", "token", "authorize"), ("revoke", "token", "revoke"),
+];
+
+fn console(k: &Part) -> Row {
+    let said = lower(strip(&k.text(&["event"])));
+    let Some((_, app, name)) = CONSOLE.iter().find(|(n, _, _)| *n == said) else { return Row::new() };
+    let own: &[&str] = match (*app, *name) {
+        ("drive", "download") => &["documentid", "visibility"],
+        ("token", _) => &["scope", "scopes", "apiname"],
+        ("login", _) => &["logintype", "challengetype", "loginchallengetype", "issuspicious", "issecondfactor"],
+        _ => &["actor"],
+    };
+    if own.iter().all(|c| !k.0.iter().any(|(n, _)| n == c)) {
+        return Row::new();
+    }
+    let mut out = Row::new();
+    out.set("intact.cloud", "workspace".into());
+    out.set("intact.actor", k.text(&["actor", "user"]).into());
+    out.set("intact.app", (*app).into());
+    out.set("intact.event", (*name).into());
+    for (n, v) in k.0.iter().filter(|(n, _)| !matches!(&**n, "event" | "actor" | "user" | "date" | "description" | "ipaddress")) {
+        let n = match &**n {
+            "target" => "targetuser",
+            "challengetype" | "loginchallengetype" => "loginchallengemethod",
+            "applicationname" => "appname",
+            "scopes" => "scope",
+            "documentid" => "docid",
+            "challengestatus" => "loginchallengestatus",
+            n => n,
+        };
+        // "Shared externally", "Backup code": in the API shared_externally, backup_code
+        let v = text(Some(v));
+        out.set(format!("intact.ws.{n}"), if matches!(n, "visibility" | "loginchallengemethod" | "logintype") { lower(&v).replace(' ', "_") } else { v.into_owned() }.into());
+    }
+    full(out)
 }
 
 /// `_workspace`: an event of the admin console, a sign-in or Drive: from the Reports API, or in Cloud Logging

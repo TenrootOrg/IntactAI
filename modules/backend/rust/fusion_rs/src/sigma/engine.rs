@@ -266,7 +266,7 @@ impl Rules {
     pub fn load(dirs: &[PathBuf], demote: &Path, bundled: &Path, min_level: &str) -> Rules {
         let demote: Demote = std::fs::read_to_string(demote).ok().and_then(|t| yaml::load_all(&t).ok()).and_then(|mut l| match (l.pop(), l.pop()) {
             (Some(Y::Map(m)), None) => Some(m.into_iter().filter_map(|(k, v)| match k {
-                Y::Str(s) => Some((s.to_string(), v.get("when").is_some().then_some(v))),
+                Y::Str(s) => Some((s.to_string(), (v.get("when").is_some() || v.get("template").is_some()).then_some(v))),
                 _ => None,
             }).collect()),
             _ => None,
@@ -393,6 +393,9 @@ fn read(doc: Y, floor: i32, bundled: bool, demote: &Demote) -> Read {
         }
         if below(&doc, floor) {
             return Err("below level".into());
+        }
+        if doc.get("id").and_then(|i| demote.get(&*i.text())).and_then(Option::as_ref).is_some_and(|f| f.get("template").is_some()) {
+            return Err("template".into()); // nobody filled in its value: it would say of each row what it did not check
         }
         compile_rule(&doc).map_err(reason).map(|mut r| {
             let form = demote.get(&r.id);

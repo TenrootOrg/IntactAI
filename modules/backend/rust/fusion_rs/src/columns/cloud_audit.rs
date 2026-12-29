@@ -324,12 +324,14 @@ pub fn facts(row: &Row) -> Row {
 }
 
 pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> C) -> Row {
-    let (mut act, mut google) = (false, false);
+    let (mut act, mut google, mut page) = (false, false, 0);
     for (k, _) in cells() {
         let n = name(k);
+        page += usize::from(matches!(&*n.norm, "event" | "date" | "actor" | "user"));
         act |= n.act || k.starts_with("o365.");
         google |= n.google || &**k == "id.applicationName";
     }
+    google |= page > 2;     // the table that a person downloads from the admin console of Workspace
     if !act && !google {
         return Row::new();
     }

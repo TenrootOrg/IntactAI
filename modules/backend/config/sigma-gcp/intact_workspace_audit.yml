@@ -654,3 +654,385 @@ detection:
 falsepositives:
 - A person who leaves and takes private photos along
 level: medium
+---
+title: Google Workspace List of All Users Downloaded
+id: 49e6f4c5-61a6-5c91-97d7-4d4eb891a656
+status: experimental
+description: An administrator downloaded the list of all users from the admin console. With it an attacker knows whom to attack next. Ask the administrator if this was planned.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1087.004
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - DOWNLOAD_USERLIST_CSV
+    - DOWNLOAD_USERLIST
+  condition: selection
+falsepositives:
+- A yearly check of the licences
+level: medium
+---
+title: Google Workspace Security Alerts Deleted
+id: eaee1d69-6d2b-5b2b-b094-d45bba8bdc16
+status: experimental
+description: 'An administrator deleted alerts from the alert center. An attacker with administrator rights does this so that nobody sees the takeover. Deleted alerts can be restored for 30 days: read them.'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+- attack.t1562.001
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event|re: ^ALERT_CENTER_(?:BATCH_)?(?:DELETE|PERMANENTLY_DELETE)
+  condition: selection
+falsepositives:
+- An administrator who tidies up old alerts
+level: medium
+---
+title: Google Workspace Backup Codes of a User Made by an Administrator
+id: debee714-e221-56e6-8712-9992dee95cef
+status: experimental
+description: An administrator made backup codes for a user. Such a code replaces the telephone in the sign-in. A caller who acts as the user asks the help desk for it. Ask the user over a known number.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1556.006
+- attack.t1098
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: admin
+    intact.event:
+    - GENERATE_2SV_SCRATCH_CODES
+    - GENERATE_SCRATCH_CODES
+  condition: selection
+falsepositives:
+- A user lost the telephone
+level: medium
+---
+title: Google Workspace Sign-in With a Backup Code
+id: a049aee5-40e6-5d86-87df-33a80438b229
+status: experimental
+description: A user signed in with a backup code in place of the telephone or the key. An attacker who got such a code from the user or from the help desk signs in like this.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1078.004
+- attack.t1556.006
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: login
+    intact.event:
+    - login_success
+    - login_verification
+    intact.ws.loginchallengemethod|contains: backup_code
+  bad:
+    intact.ws.loginchallengestatus|re: (?i)fail
+  condition: selection and not bad
+falsepositives:
+- A user lost the telephone
+level: low
+---
+title: Google Workspace Mail Program Got the Whole Mailbox
+id: eb3fdf48-0862-5380-a8ab-96dfe2358df8
+status: experimental
+description: A user gave a mail program for computers the right to read all mail. An attacker with a stolen account copies the mailbox in this way. Ask the user if the program is on the computer.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+- attack.t1528
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: token
+    intact.event: authorize
+    intact.ws.scope|contains: https://mail.google.com/
+    intact.ws.appname|re: (?i)thunderbird|mailbird|em client|evolution|gnome|mailspring|postbox|the bat
+  condition: selection
+falsepositives:
+- A user who likes this mail program
+level: low
+---
+title: Google Workspace Drive Searched for Key Files or Mail Archives
+id: cc4123a9-e7e9-53f4-b653-f426f6d04551
+status: experimental
+description: A person searched Drive for files that hold keys, passwords, mail archives or backups, for example .pst, .kdbx or id_rsa. An attacker looks for what opens the next door.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.credential-access
+- attack.t1083
+- attack.t1552.001
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: drive
+    intact.event|re: (?i)search
+  a:
+    intact.ws.searchquery|re: (?i)\.(?:pst|ost|bak|kdbx?|ppk|pem|pfx|p12|ovpn|rdp|vmdk)\b|\bid_(?:rsa|ed25519|ecdsa)\b
+  b:
+    intact.ws.query|re: (?i)\.(?:pst|ost|bak|kdbx?|ppk|pem|pfx|p12|ovpn|rdp|vmdk)\b|\bid_(?:rsa|ed25519|ecdsa)\b
+  condition: selection and (a or b)
+falsepositives:
+- An administrator who moves old mail archives
+level: medium
+---
+title: Google Workspace Drive Searched for Several Kinds of Sensitive Files (counted event)
+name: intact_google_workspace_drive_searched_for_several_kinds_of_sensitive_files
+id: 58a51cf7-de43-5db5-aad4-bd01639b3b9c
+status: experimental
+description: 'Counted by: Google Workspace Drive Searched for Several Kinds of Sensitive Files'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1083
+- attack.t1213
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: drive
+    intact.event|re: (?i)search
+  a:
+    intact.ws.searchquery|re: (?i)\b(?:pass(?:word|wort|code)s?|credentials?|vpn|mfa|2fa|secrets?|api[ _-]?keys?|confidential|payroll|salar(?:y|ies)|invoice|bank|iban|passport|ssn|merger|acquisition|network
+      diagram|incident response)\b
+  b:
+    intact.ws.query|re: (?i)\b(?:pass(?:word|wort|code)s?|credentials?|vpn|mfa|2fa|secrets?|api[ _-]?keys?|confidential|payroll|salar(?:y|ies)|invoice|bank|iban|passport|ssn|merger|acquisition|network diagram|incident
+      response)\b
+  condition: selection and (a or b)
+level: informational
+---
+title: Google Workspace Drive Searched for Several Kinds of Sensitive Files
+id: 7fbaeaa7-8252-5815-968d-5828b931f753
+status: experimental
+description: One person searched Drive within an hour with three or more words such as password, VPN, confidential or payroll. A thief looks for what is worth taking. Look at the downloads after these searches.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1083
+- attack.t1213
+correlation:
+  type: value_count
+  rules:
+  - intact_google_workspace_drive_searched_for_several_kinds_of_sensitive_files
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 3
+    field: intact.ws.searchquery
+falsepositives:
+- A person of the legal or security team
+level: medium
+---
+title: Google Workspace Many Files Shared With One Private Mail Address (counted event)
+name: intact_google_workspace_many_files_shared_with_one_private_mail_address
+id: 6fd9b716-75e5-50db-b5e0-32c229557868
+status: experimental
+description: 'Counted by: Google Workspace Many Files Shared With One Private Mail Address'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+- attack.t1537
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: drive
+    intact.event:
+    - change_user_access
+    - change_user_access_hierarchy_reconciled
+    - add_to_folder_access
+    intact.ws.targetuser|re: (?i)@(?:gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|aol|gmx|web|proton|protonmail|pm|tutanota|tuta|mail|yandex|qq|163|zoho)\.(?:com|net|de|me|ru|org|fr|co\.\w\w|io)$
+  gone:
+    intact.ws.newvalue|re: (?i)^none$
+  condition: selection and not gone
+level: informational
+---
+title: Google Workspace Many Files Shared With One Private Mail Address
+id: 5f6c8edb-daed-5b18-8d90-762184cb4cf2
+status: experimental
+description: One account opened ten or more different files or folders to the same private mail address within a day. A thief copies files out in this way, because no download is seen. Find out who owns
+  the address and end the sharing.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+- attack.t1537
+correlation:
+  type: value_count
+  rules:
+  - intact_google_workspace_many_files_shared_with_one_private_mail_address
+  group-by:
+  - intact.actor
+  - intact.ws.targetuser
+  timespan: 1d
+  condition:
+    gte: 10
+    field: intact.ws.docid
+falsepositives:
+- 'A user who works with a private account too: ask if the company permits it'
+level: medium
+---
+title: Google Workspace Very Many Files Downloaded in One Day (counted event)
+name: intact_google_workspace_very_many_files_downloaded_in_one_day
+id: 8c42bb74-a559-5d0c-ba49-8f8af34545a5
+status: experimental
+description: 'Counted by: Google Workspace Very Many Files Downloaded in One Day'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213
+- attack.t1530
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: drive
+    intact.event: download
+  condition: selection
+level: informational
+---
+title: Google Workspace Very Many Files Downloaded in One Day
+id: cd4c5cba-4206-5141-8901-ceacb46814bf
+status: experimental
+description: One account downloaded 300 or more different files from Drive within a day. A thief who is careful stays under the limits for ten minutes. Compare the address of these downloads with the usual
+  one.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - intact_google_workspace_very_many_files_downloaded_in_one_day
+  group-by:
+  - intact.actor
+  timespan: 1d
+  condition:
+    gte: 300
+    field: intact.ws.docid
+falsepositives:
+- A person who copies a project to a computer
+level: low
+---
+title: Google Workspace Many Refused Prompts on the Telephone (counted event)
+name: intact_google_workspace_many_refused_prompts_on_the_telephone
+id: 3cd04056-b73f-5c0d-a02b-5d1c7c355bb6
+status: experimental
+description: 'Counted by: Google Workspace Many Refused Prompts on the Telephone'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1621
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: login
+    intact.event:
+    - login_challenge
+    - login_verification
+    intact.ws.loginchallengemethod|contains:
+    - google_prompt
+    - google_authenticator
+    - idv_any_phone
+    - idv_preregistered_phone
+    - security_key
+    intact.ws.loginchallengestatus|re: (?i)fail|reject|denied|declin
+  condition: selection
+level: informational
+---
+title: Google Workspace Many Refused Prompts on the Telephone
+id: c4dec6b8-a766-5a62-a790-8ec9117eb25f
+status: experimental
+description: The second step of the sign-in failed five times or more for one account within an hour. The person who signs in knows the password. An attacker sends prompts until the owner approves one.
+  Ask the owner, and change the password.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/cold-relic-a-case-study-in-impersonation-and-compromise
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1621
+correlation:
+  type: event_count
+  rules:
+  - intact_google_workspace_many_refused_prompts_on_the_telephone
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+falsepositives:
+- A user with a new telephone
+level: medium

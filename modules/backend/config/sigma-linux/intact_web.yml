@@ -2082,3 +2082,158 @@ detection:
 falsepositives:
 - The management server of the same maker
 level: high
+---
+title: Sign-in Passed With a Database Command in a Field
+id: e6667de8-d9a8-5794-9381-97bf3111cfb8
+status: experimental
+description: A request to a sign-in page or a sign-in service had a database command in a field, for example ' OR 1=1 or admin'--, and the server answered with success. In a weak application this opens
+  the account without a password. See what this address did next, and which account it used.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1190
+- attack.t1078
+logsource:
+  product: server
+  service: web
+detection:
+  path:
+    cs-uri-stem|re: (?i)(?:^|/)[\w.-]*(?:log-?in|log-?on|sign-?in|auth(?:enticate)?|session|token)[\w.-]*(?:/|\?|$)
+  ok:
+    intact.web_ok: 'true'
+  'true':
+    intact.web|re: (?i)['"]\s*\)*\s*(?:or|\|\|)[\s(]+['"(]*(\w+)['")]*\s*(?:=|like)\s*['"(]*\1\b
+  cut:
+    intact.web|re: '[''"`]\)*\s*(?:--|#|/\*)[^&''"]{0,12}(?:&|\s|$)'
+  condition: path and ok and (true or cut)
+falsepositives:
+- A security test of the application
+level: high
+---
+title: Rest of a Database Command Cut Off in a Web Request
+id: 1fc28bc0-8f35-528b-a00e-added7770257
+status: experimental
+description: A field ends a text with a quotation mark and then starts a comment. A database ignores all that comes after it, for example the check of the password, and the server answered with success.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  ok:
+    intact.web_ok: 'true'
+  cut:
+    intact.web|re: =[^&]*['"`]\)*\s*(?:--(?:\s|&|$)|--$|/\*)
+  condition: ok and cut
+falsepositives:
+- A page that teaches SQL, and gets such text
+level: medium
+---
+title: Web Address Tried With Quotation Marks Until the Server Failed (counted event)
+name: intact_web_address_tried_with_quotation_marks_until_the_server_failed
+id: 8425e3d3-ba86-53dc-8dd3-a589f7fe0954
+status: experimental
+description: 'Counted by: Web Address Tried With Quotation Marks Until the Server Failed'
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.reconnaissance
+- attack.t1190
+- attack.t1595.002
+logsource:
+  product: server
+  service: web
+detection:
+  s:
+    sc-status: '500'
+    intact.web|re: =[^&]*['"`]\s*\)*\s*(?:$|&|;|--|and\s|or\s|>)
+  condition: s
+level: informational
+---
+title: Web Address Tried With Quotation Marks Until the Server Failed
+id: 6ba34d1e-224d-5bf8-ad2b-753bd7d22fa7
+status: experimental
+description: 'One address sent three or more requests with a quotation mark at the end of a field, and the server answered each time with an internal error. The attacker looks for a field that reaches the
+  database. The errors show that there is one: repair this page first.'
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
+author: OWASP CRS project (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.reconnaissance
+- attack.t1190
+- attack.t1595.002
+correlation:
+  type: value_count
+  rules:
+  - intact_web_address_tried_with_quotation_marks_until_the_server_failed
+  group-by:
+  - c-ip
+  timespan: 10m
+  condition:
+    gte: 3
+    field: intact.web
+falsepositives:
+- A faulty application that fails for names such as O'Brien
+level: medium
+---
+title: Web Field Tried With Limit Values (counted event)
+name: intact_web_field_tried_with_limit_values
+id: 6eca7a88-76f2-5513-afff-83ce39b967c5
+status: experimental
+description: 'Counted by: Web Field Tried With Limit Values'
+references:
+- https://attack.mitre.org/techniques/T1595/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.reconnaissance
+- attack.t1595.002
+logsource:
+  product: server
+  service: web
+detection:
+  s:
+    intact.web|re: (?i)\?(?:[^&=]*=[^&=]*&)*[^&=]+=(?:null|undefined|nan|none|nil|true|false|-1|0|-?9{5,}|-?214748364[78]|'{1,2}|"{1,2}|\.\./|\[\]|\{\}|%00|\x00)$
+  condition: s
+level: informational
+---
+title: Web Field Tried With Limit Values
+id: 9b6379b5-1b67-59de-88bc-493e6a94c0f4
+status: experimental
+description: One address sent one field of a page with six or more values that programs handle badly, for example null, undefined, -1, a single quotation mark or ../ . A tool for tests of applications,
+  or an attacker, does this to find a weak place.
+references:
+- https://attack.mitre.org/techniques/T1595/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.reconnaissance
+- attack.t1595.002
+correlation:
+  type: value_count
+  rules:
+  - intact_web_field_tried_with_limit_values
+  group-by:
+  - c-ip
+  - cs-uri-stem
+  timespan: 10m
+  condition:
+    gte: 6
+    field: intact.web
+falsepositives:
+- A test of the own team
+level: medium

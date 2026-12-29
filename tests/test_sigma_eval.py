@@ -228,6 +228,11 @@ class NoisyRulesAreContext(unittest.TestCase):
         r = S.load()["rules"][0]
         self.assertEqual(("low", False), (r["level"], r["burst"]))
 
+    def test_a_template_that_nobody_filled_in_is_not_read(self):
+        with open(sigma_eval.DEMOTE, "w") as f:
+            f.write('11111111-2222-3333-4444-555555555555: {template: "the countries"}\n')
+        self.assertEqual([], S.load()["rules"])
+
     def test_a_context_hit_is_not_counted_toward_a_burst(self):
         out = [{"n": {}, "raw": {"c-uri": "/x", "url": "http://h/x", "useragent": "q"}}]
         X.sigma_pass(out)
@@ -284,7 +289,7 @@ class OrdinaryForms(unittest.TestCase):
     def test_only_the_ordinary_form_is_lower(self):
         import tempfile
         with open(sigma_eval.DEMOTE, encoding="utf-8") as f:
-            forms = {k: v for k, v in yaml.safe_load(f).items() if isinstance(v, dict)}
+            forms = {k: v for k, v in yaml.safe_load(f).items() if isinstance(v, dict) and "template" not in v}
         self.assertEqual(sorted(self.CASES), sorted(i[:8] for i in forms), "each form has its two commands here")
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "r.yml"), "w", encoding="utf-8") as f:

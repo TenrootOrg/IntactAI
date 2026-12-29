@@ -6655,3 +6655,35 @@ detection:
 falsepositives:
 - 'A server for remote work without a VPN: this is a risk too'
 level: medium
+---
+title: Empty Shell Started by a Service of Windows
+id: 1343546e-4876-5d24-8f09-c280a81614ed
+status: experimental
+description: A service of Windows started a command shell without a command. The services in the shared host (svchost.exe) do not do this, except the one for timed tasks. An attacker used a hole in a service,
+  or a stolen right of a service account, to get the rights of the system.
+references:
+- https://attack.mitre.org/techniques/T1068/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.execution
+- attack.t1068
+- attack.t1134.001
+- attack.t1059.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  par:
+    ParentImage|endswith: \svchost.exe
+    ParentCommandLine|re: (?i)\s-s\s+\w+
+  task:
+    ParentCommandLine|re: (?i)\s-s\s+(?:schedule|seclogon|appinfo|gpsvc)\b
+  s:
+    Image|re: (?i)\\(?:cmd|powershell|pwsh)\.exe$
+    CommandLine|re: (?i)^"?(?:[a-z]:\\[^"]*\\)?(?:cmd|powershell|pwsh)(?:\.exe)?"?\s*$
+  condition: par and s and not task
+falsepositives:
+- None is known
+level: high

@@ -84,6 +84,15 @@ def read_mail(who="adm@example.org", box="eve@example.org", kind=2):
     return m365("MailItemsAccessed", box, "10:30", who, MailboxOwnerUPN=box, LogonType=kind)
 
 
+def mail_rule(name, value, who="ann@example.org", at="11:00"):
+    return m365("New-InboxRule", at=at, who=who, Parameters=[{"Name": name, "Value": value}])
+
+
+def entra_consent():
+    return {**audit("Consent to application", "Mail helper"), "TargetResources": [{"displayName": "Mail helper", "id": APP, "modifiedProperties": [
+        {"displayName": "ConsentContext.IsAdminConsent", "newValue": '"False"'}, {"displayName": "ConsentAction.Permissions", "newValue": '"Scope: MailboxSettings.ReadWrite"'}]}]}
+
+
 def useradd(who, day="Apr 19"):
     return f"{day} 22:45:13 app1 useradd[2053]: new user: name={who}, UID=1003, GID=1003, home=/home/{who}, shell=/bin/bash"
 
@@ -113,6 +122,15 @@ def okta(op, at="10:00", who="ann@example.org", ok=True, known=True, why=""):
     seen = "{New Geo-Location=%s, New Device=%s, New Country=%s, Velocity=NEGATIVE}" % (("NEGATIVE",) * 3 if known else ("POSITIVE",) * 3)
     return {"uuid": op + at, "published": f"2026-12-20T{at}:00.000Z", "eventType": op, "actor": {"type": "User", "alternateId": who}, "client": {"ipAddress": IP, "userAgent": {"rawUserAgent": "Mozilla/5.0"}},
             "outcome": {"result": "SUCCESS" if ok else "FAILURE", "reason": why}, "debugContext": {"debugData": {"behaviors": seen}}}
+
+
+def google(app, op, at="10:00", who="ann@example.org", **parameters):
+    return {"id": {"time": f"2026-12-20T{at}:00.000Z", "applicationName": app, "uniqueQualifier": op + at}, "actor": {"email": who}, "ipAddress": IP,
+            "events": [{"name": op, "parameters": [{"name": k, "value": v} for k, v in parameters.items()]}]}
+
+
+def prompt(at="10:00", who="ann@example.org", said="Challenge Failed."):
+    return google("login", "login_challenge", at, who, login_challenge_method="google_prompt", login_challenge_status=said)
 
 
 def session(country, at="10:00", sid="s-1", code="0"):
@@ -230,6 +248,16 @@ RULES = {
         [[okta("user.authentication.auth_via_mfa"), okta("user.mfa.factor.activate", "10:10")],
          [okta("user.mfa.factor.activate"), okta("user.authentication.auth_via_mfa", "10:10", ok=False, why="User rejected Okta push verify")],      # the new telephone is tried
          [okta("user.authentication.auth_via_mfa", ok=False, why="User rejected Okta push verify"), okta("user.mfa.factor.activate", "10:10", who="eve@example.org")]]),
+    "Google Workspace Passkey or Device Added After a Refused Prompt": (
+        [prompt(), google("user_accounts", "passkey_enrolled", "10:10")],
+        [[prompt(said="Challenge Passed."), google("user_accounts", "passkey_enrolled", "10:10")], [google("user_accounts", "passkey_enrolled"), prompt("10:10")],
+         [prompt(), google("user_accounts", "passkey_enrolled", "10:10", "eve@example.org")], [prompt(), google("mobile", "DEVICE_REGISTER_UNREGISTER_EVENT", "10:10", ACCOUNT_STATE="UNREGISTERED")]]),
+    "Google Workspace Passkey or Device Added After a Suspicious Sign-in": (
+        [google("login", "login_success", is_suspicious=True), google("mobile", "DEVICE_REGISTER_UNREGISTER_EVENT", "15:10", ACCOUNT_STATE="REGISTERED")],
+        [[google("login", "login_success", is_suspicious=False), google("user_accounts", "passkey_enrolled", "10:10")], [google("login", "suspicious_login"), google("drive", "view", "10:10")]]),
+    "Google Workspace Data Taken and the Alerts Deleted": (
+        [google("admin", "DOWNLOAD_USERLIST_CSV"), google("admin", "ALERT_CENTER_BATCH_DELETE_ALERTS", "12:00")],
+        [[google("admin", "DOWNLOAD_USERLIST_CSV"), google("admin", "ALERT_CENTER_BATCH_DELETE_ALERTS", "12:00", "eve@example.org")], [google("admin", "DOWNLOAD_USERLIST_CSV"), google("admin", "CREATE_USER", "12:00")]]),
     "Okta Sign-in Method Added From a New Place on a New Computer": (
         [okta("user.session.start", known=False), okta("user.mfa.factor.activate", "10:10")],
         [[okta("user.session.start"), okta("user.mfa.factor.activate", "10:10")],
@@ -249,6 +277,10 @@ RULES = {
         [[m365("User registered security info", at="10:00"), m365("SearchQueryInitiatedExchange", at="10:20", QueryText="holiday plan")], [m365("SearchQueryInitiatedExchange", at="10:20", QueryText="bank details")]]),
     "M365 Application Got Consent From a User and Read the Mail": (
         [consent(), app_mail()], [[consent(), app_mail("7c9e6679-7425-40de-944b-e07fc1f90ae7")], [consent("True"), app_mail()], [consent(), app_mail(client="Client=OWA")]]),
+    "M365 Consent to an Application, Then a Mail Rule That Hides or Forwards": (
+        [consent(), mail_rule("ForwardTo", "x@evil.example")], [[consent(), mail_rule("SubjectContainsWords", "newsletter")], [consent(), mail_rule("DeleteMessage", "True", "eve@example.org")]]),
+    "Entra Consent to an Application, Then a Mail Rule That Hides or Forwards": (
+        [entra_consent(), mail_rule("MoveToFolder", "RSS Feeds")], [[entra_consent(), mail_rule("MoveToFolder", "Projects")], [mail_rule("MoveToFolder", "RSS Feeds", at="08:00"), entra_consent()]]),
     "M365 Administrator Opened a Mailbox and Read It": (
         [given(), read_mail()],
         [[given("bob"), read_mail("bob@example.org")],                                                # rights for somebody else
