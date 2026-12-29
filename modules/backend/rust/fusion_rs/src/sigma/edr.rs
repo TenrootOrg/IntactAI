@@ -5,7 +5,7 @@ use super::event::{text, Event, Name};
 use crate::keys::public_ip;
 use crate::json;
 use crate::sigma_name as n;
-use crate::value::{digit, is_space, lower, Row, Val};
+use crate::value::{digit, is_space, lower, Row, Str, Val};
 use crate::own;
 use rayon::prelude::*;
 use std::borrow::Cow;
@@ -888,6 +888,72 @@ fn tetragon(ev: &Event) -> Option<View> {
         DestinationPort: own!(ev, "process_connect.destination_port"), SourceIp: own!(ev, "process_connect.source_ip"), Initiated: "true")
 }
 
+/// Tracee (eBPF): one event of the Linux kernel for each row, and what it is about as a list of names and values. Its own
+/// alarms have the name and the level of the rule in `metadata`. The names of `tracee` below.
+fn tracee_row(r: &mut Row) {
+    let args = text(r.get("args")).into_owned();
+    // (The environment stands last. It is long, so the reader cut the text in the middle of it.)
+    let args = args.find(", {\"name\": \"envp\"").map_or(args.clone(), |i| format!("{}]", &args[..i]));
+    let mut more: Vec<(Str, Val)> = Vec::new();
+    if let Ok(Val::List(l)) = crate::json::loads(&args, &mut Default::default()) {
+        for a in &l {
+            let Val::Dict(a) = a else { continue };
+            let n = text(a.get("name")).into_owned();
+            match a.get("value") {
+                Some(Val::Dict(of)) => more.extend(of.iter().map(|(k, v)| (format!("args.{n}.{k}").into(), v.clone()))),
+                Some(Val::List(of)) => more.push((format!("args.{n}").into(), of.iter().map(Val::to_text).collect::<Vec<_>>().join(" ").into())),
+                Some(v) if !v.blank() => more.push((format!("args.{n}").into(), v.clone())),
+                _ => {}
+            }
+        }
+        r.pop("args");
+    }
+    if let Some(rule) = r.get("metadata.Properties.signatureName").filter(|v| v.truthy()) {
+        more.push(("alert_name".into(), rule.clone()));
+        let level = match &*text(r.get("metadata.Properties.Severity")) { "3" => "high", "2" => "medium", _ => "low" };
+        more.push(("severity".into(), level.into()));
+        more.push(("description".into(), r.get("metadata.Description").cloned().unwrap_or(Val::Null)));
+    }
+    if r.get("userId").is_some_and(|u| u.to_text() == "0") {
+        more.push(("UserName".into(), "root".into()));
+    }
+    // (A shell tries each folder of PATH: a program that was not there did not run.)
+    let failed = text(r.get("returnValue")).starts_with('-');
+    if let Some(line) = more.iter().find(|(k, _)| &**k == "args.argv" && !failed).map(|(_, v)| v.clone()) {
+        more.push(("CommandLine".into(), line));
+    }
+    more.into_iter().for_each(|(k, v)| r.set_default(k, v));
+}
+
+fn tracee(ev: &Event) -> Option<View> {
+    let act = text(own!(ev, "eventName")).into_owned();
+    own!(ev, "threadStartTime", "hostProcessId")?;
+    if text(own!(ev, "returnValue")).starts_with('-') {
+        return None;
+    }
+    let (file, user) = (own!(ev, "args.pathname", "args.file_path"), own!(ev, "UserName"));
+    let by = first(own!(ev, "executable.path").filter(|v| v.truthy()).cloned(), || named(ev, own!(ev, "processName")));
+    match &*act {
+        "execve" | "execveat" | "sched_process_exec" => {
+            let image = file?;
+            view!(ev, "process_creation", image.to_text(), Image: Some(image), CommandLine: own!(ev, "args.argv"), User: user,
+                ParentImage: named(ev, if act == "sched_process_exec" { own!(ev, "args.prev_comm") } else { own!(ev, "processName") }))
+        }
+        "security_file_open" if ["O_WRONLY", "O_RDWR", "O_CREAT"].iter().any(|f| text(own!(ev, "args.flags")).contains(f)) =>
+            view!(ev, "file_event", text(file), TargetFilename: file, Image: by, User: user),
+        "creat" | "security_inode_mknod" => view!(ev, "file_event", text(file), TargetFilename: file, Image: by, User: user),
+        "security_inode_symlink" => view!(ev, "file_event", text(own!(ev, "args.linkpath")), TargetFilename: own!(ev, "args.linkpath"), Image: by, User: user),
+        "security_inode_rename" => view!(ev, "file_event", text(own!(ev, "args.new_path")), TargetFilename: own!(ev, "args.new_path"), Image: by, User: user),
+        "security_inode_unlink" => view!(ev, "file_delete", text(file), TargetFilename: file, Image: by, User: user),
+        "security_socket_connect" => {
+            let to = own!(ev, "args.remote_addr.sin_addr", "args.remote_addr.sin6_addr")?;
+            view!(ev, "network_connection", "/".into(), DestinationIp: Some(to), DestinationPort: own!(ev, "args.remote_addr.sin_port", "args.remote_addr.sin6_port"),
+                Image: by, User: user, Initiated: "true")
+        }
+        _ => None,
+    }
+}
+
 /// Cisco Secure Client's Network Visibility Module: a flow with the program that opened it and its parent
 fn flow(ev: &Event) -> Option<View> {
     if !text(own!(ev, "fv")).starts_with("nvzFlow") || !truthy(own!(ev, "da")) || !truthy(own!(ev, "ppath", "pn")) {
@@ -1033,6 +1099,11 @@ pub fn name_rows(rows: &mut [Row]) {
         rows.par_iter_mut().with_min_len(64).for_each(|r| rdr_row(r).into_iter().for_each(|(k, v)| r.set_default(k, v)));
         return;
     }
+    let kernel = |r: &Row| r.has("eventName") && r.has("processName") && r.has("args") && (r.has("threadStartTime") || r.has("hostProcessId"));
+    if rows.iter().take(50).any(kernel) {
+        rows.par_iter_mut().with_min_len(64).filter(|r| kernel(r)).for_each(tracee_row);
+        return;
+    }
     let ocsf_rows = rows.iter().take(50).any(|r| r.has("class_uid") && r.iter().any(|(k, _)| k.starts_with("actor.process.")));
     if !ocsf_rows && !rows.iter().take(50).any(|r| r.iter().any(|(k, _)| &**k == "fv" || starts(k, &["process_exec.", "process_connect."]))) {
         return;
@@ -1140,7 +1211,7 @@ fn plain(ev: &Event) -> Option<View> {
 
 /// The row's Sigma view if it is an EDR export's event
 pub fn view(ev: &Event) -> Option<View> {
-    let own: [fn(&Event) -> Option<View>; 11] = [defender, crowdstrike, carbon_black, sentinelone, cortex, trend, elastic, tetragon, flow, rdr, ocsf];
+    let own: [fn(&Event) -> Option<View>; 12] = [defender, crowdstrike, carbon_black, sentinelone, cortex, trend, elastic, tetragon, tracee, flow, rdr, ocsf];
     let mut v = own.iter().find_map(|f| f(ev)).or_else(|| seen(ev).filter(|_| !not_a_process(ev))).or_else(|| plain(ev))?;
     if let Some(n) = sysmon_number(v.category) {
         // (Trend's eventId is its own.)

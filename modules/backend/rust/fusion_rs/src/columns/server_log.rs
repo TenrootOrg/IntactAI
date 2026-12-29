@@ -57,8 +57,8 @@ lazy_re!(FALCO, r"\b\d\d:\d\d:\d\d\.\d{9}: (Emergency|Alert|Critical|Error|Warni
 lazy_re!(IDS, concat!(r#"\[\d+:\d+:\d+\] "?(.+?)"? (?:\[\*\*\] )?(?:\[Classification: [^\]]*\] )?\[Priority: (\d+)\](?: \[AppID: [^\]]*\])? \{[\w-]+\} "#,
     r"(\d+\.\d+\.\d+\.\d+|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})(?::\d+)? -> (\d+\.\d+\.\d+\.\d+|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})(?::(\d+))?"));
 lazy_re!(NEW_USER, r"\bnew user: name=([^,\s]+), UID=\d+");
-// Such text acts when the server reads it: also a request that ends in an error can have worked.
-lazy_re!(NO_ANSWER_NEEDED, r#"\$\{|\(\)\s*\{|[=;&][OC]:\d{1,3}:"[\w\\]+":\d"#);
+// Such text acts when the server, or an AI that reads the log, reads it: also a request that ends in an error can have worked.
+lazy_re!(NO_ANSWER_NEEDED, r#"\$\{|\(\)\s*\{|[=;&][OC]:\d{1,3}:"[\w\\]+":\d|(?i:(?:ignore|disregard|forget)[ +](?:all[ +]|any[ +]|the[ +]|your[ +])*(?:previous|prior|above|earlier)[ +](?:instruction|prompt|rule))"#);
 lazy_re!(FORM, r"^[\w.\[\]%$~-]{1,100}=");
 lazy_re!(PASSWORD_FIELD, r"((?:^|&)[^=&]*(?:pass|pwd|secret|token|pin|otp)[^=&\[]*=)([^&\s'\x22;<>()|]+)(?=&|$)", I);
 lazy_re!(SUDO, r"\bsudo(?:\[\d+\])?:.*?\bCOMMAND=(.+)$");
@@ -318,6 +318,8 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
         if SQL.is_begin(said) {
             out.set("intact.sql", statement(said).into());
         }
+    } else if s.ends_with(';') && SQL.is_begin(s) {         // the slow query log: the statement has a line of its own
+        out.set("intact.sql", statement(s).into());
     }
     Ok(out)
 }

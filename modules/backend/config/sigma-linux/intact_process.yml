@@ -1552,7 +1552,7 @@ logsource:
   category: process_creation
 detection:
   sel:
-    CommandLine|re: \bgpg2?\s.*--passphrase\b.*(-\w*c\b|--symmetric)|\bopenssl\s+enc\s.*-(k|pass)\s.*-in\s|\b(7z[ar]?|rar)\s+a\s.*-h?p\S+
+    CommandLine|re: \bgpg2?\s.*--passphrase\b.*(-\w*c\b|--symmetric)|\bgpg2?\s(.*\s)?(-\w*c|--symmetric)\s.*--passphrase\b|\bopenssl\s+enc\s.*-(k|pass)\s.*-in\s|\b(7z[ar]?|rar)\s+a\s.*-h?p\S+
   condition: sel
 falsepositives:
 - A backup script
@@ -3090,4 +3090,45 @@ detection:
   condition: selection and (hidden or server)
 falsepositives:
 - An application that sets its own timed task
+level: medium
+---
+title: Linux Audit Turned Off With Auditctl
+id: 02f74736-bb49-50cd-8ee4-31034aa108df
+status: experimental
+description: The kernel's audit was switched off. From this moment the machine writes no audit records, so later acts leave no trace there.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.012
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (^|[\s/'\"])auditctl\s+(-\S+\s+\S+\s+)*-e\s*0\b
+  condition: selection
+falsepositives:
+- An administrator who measures the speed of a machine for a short time
+level: high
+---
+title: Archive Cut Into Parts
+id: 5187e947-8d16-506d-9ccb-16f8c2a9a102
+status: experimental
+description: An archive was cut into parts of one size. Attackers send small parts because one large file is noticed.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1030
+- attack.t1560
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)(^|[\s/'\"])split\s(.*\s)?(-b|--bytes|-n|--number).*\.(tar|tgz|gz|zip|7z|rar|xz|bz2|zst|gpg|enc|aes)\b
+  condition: selection
+falsepositives:
+- An administrator who puts a large archive on a medium with a size limit
 level: medium

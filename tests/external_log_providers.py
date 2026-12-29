@@ -216,7 +216,7 @@ SAMPLES = [
      _j({"records": [{"time": f"{T}.000Z", "category": "NetworkSecurityGroupFlowEvent",
                       "properties": {"flows": [{"rule": "DenyAll", "flows": [{"flowTuples": [
                           f"1790849100,{ATK},{INT},4444,445,T,I,D"]}]}]}}]}),
-     {"ts": T, "ips": [ATK, INT]}),
+     {"ts": T, "src_ip": ATK, "dst_ip": INT, "dst_port": "445", "action": "denied"}),
     ("Zeek - conn.log TSV", "firewall",
      "#separator \\x09\n#set_separator\t,\n#path\tconn\n"
      "#fields\tts\tuid\tid.orig_h\tid.orig_p\tid.resp_h\tid.resp_p\tproto\tservice\n"

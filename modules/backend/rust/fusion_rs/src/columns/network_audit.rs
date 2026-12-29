@@ -20,6 +20,11 @@ const WORDS: &[&str] = &["message", "properties.message", "details_msg_s", "prop
     "properties.details.file", "rulegroup", "properties.rulegroup", "description", "attack_type", "sig_names", "main_type", "sub_type", "cefname", "msg",
     "filetype", "activity", "terminatingruleid", "terminatingrulematchdetails", "jsonpayload.enforcedsecuritypolicy.preconfiguredexprids",
     "jsonpayload.previewsecuritypolicy.preconfiguredexprids", "nonterminatingmatchingrules", "rulegrouplist"];
+// "authentication failure for "/admin/"", "not found: /admin/", "configuration: /var/www/html/.env", "script '/var/www/html/x.php' not found"
+lazy_re!(WAF_AGENT, r#""name": "[Uu]ser-[Aa]gent", "value": "([^"]+)""#);
+lazy_re!(REFUSED_PATH, r#"(?:failure for "|not found: |configuration: |does not exist: )(/[^",\s]*)|script '(/[^']+)' not found"#);
+lazy_re!(DOC_ROOT, r"/(?:\S*/)?(?:html|htdocs|public_html|wwwroot|webroot|public)(/.*)$");
+lazy_re!(REFUSED_USER, r#"\buser "?([\w.@\\-]{1,64})"?(?: not found|: authentication failure|: password mismatch| was not found)"#);
 lazy_re!(WAF_PRODUCT, r"appfw|netscaler|siemintegration|securesphere|\basm\b|fortiweb|\bwaf\b|web application|appwall|advanced waf", I);
 // The numbers of the OWASP Core Rule Set, which most products write.
 lazy_re!(CRS, r"(?<!\d)9(13|30|31|32|33|34|41|42|43|44|49|80)\d{3}(?!\d)");
@@ -266,7 +271,40 @@ fn modsecurity(r: &mut Row) {
     }
 }
 
+/// The error log of Apache or nginx names the visitor, the file and what went wrong: that is a refused request. Under the names of an
+/// access log, the rules for guessed passwords and for a search for secret files read it too.
+fn refused_request(r: &mut Row) {
+    if !r.has("client_ip") || !(r.has("module") || r.has("log_level")) {
+        return;
+    }
+    let Some(said) = r.get("message").map(|m| m.to_text().into_owned()) else { return };
+    let has = |l: &[&str]| l.iter().any(|x| said.contains(x));
+    let status = if has(&["password mismatch", "Password Mismatch", "was not found in \"", "authentication failure for \"", "AH01618:", "no user/password was provided"]) {
+        "401"
+    } else if has(&["client denied by server configuration", "access forbidden by rule", "directory index of"]) {
+        "403"
+    } else if has(&["No such file or directory", "File does not exist", "not found or unable to stat"]) {
+        "404"
+    } else {
+        return;
+    };
+    if !r.has("uri") {
+        let Some(path) = REFUSED_PATH.search(&said).and_then(|m| m.get(1).or(m.get(2)).map(str::to_owned)) else { return };
+        let page = DOC_ROOT.begin(&path).and_then(|m| m.get(1).map(str::to_owned)).unwrap_or(path);
+        r.set("uri", page.into());
+        r.set_default("http_method", "GET".into());
+    }
+    if let Some(who) = REFUSED_USER.search(&said).and_then(|m| m.get(1).map(Val::from)) {
+        r.set_default("user_name", who);
+    }
+    if status == "401" {
+        r.set_default("action", "login failed".into());
+    }
+    r.set_default("sc-status", status.into());
+}
+
 pub fn web_row(r: &mut Row) {
+    refused_request(r);
     if let Some(ip) = true_client(r) {
         r.set_default("true_client_ip", ip.into());
     }
@@ -277,6 +315,13 @@ pub fn web_row(r: &mut Row) {
         t.len() == 3 && matches!(t.as_bytes()[0], b'1'..=b'5') && t.bytes().all(|c| c.is_ascii_digit())
     }).cloned() {
         r.set_default("sc-status", s);
+    }
+    if r.has("webaclId") {
+        // AWS WAF: the program of the visitor stands in the list of headers
+        let agent = r.get("httpRequest.headers").and_then(|h| WAF_AGENT.search(&h.to_text()).and_then(|m| m.get(1).map(Val::from)));
+        if let Some(a) = agent {
+            r.set_default("c-useragent", a);
+        }
     }
     let at = |k: &str| r.get(k).filter(|v| v.truthy()).cloned();
     let text = |v: Option<Val>| v.map_or_else(String::new, |v| v.to_text().into_owned());

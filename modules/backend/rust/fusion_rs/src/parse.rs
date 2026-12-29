@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 use unicode_general_category::{get_general_category, GeneralCategory as G};
 
 mod flatten;
+mod flows;
 mod lines;
 #[cfg(feature = "module")]
 mod module;
@@ -178,6 +179,11 @@ fn document(s: &str, at: usize, names: &mut Names) -> Option<(Vec<Row>, usize)> 
 fn json_text(s: &str, names: &mut Names) -> Vec<Row> {
     let b = s.as_bytes();
     let next = |at: usize, sep: &[u8]| at + b[at..].iter().take_while(|c| sep.contains(c)).count();
+    if head(s, 1 << 20).contains("\"flowTuples\"") {
+        if let Some(rows) = flows::azure(s, names) {
+            return rows;
+        }
+    }
     let Some((mut out, end)) = document(s, 0, names) else { return vec![] };
     if next(end, b" \t\n\r") == b.len() {
         return out;
@@ -455,7 +461,7 @@ fn json_obj(ln: &str, f: &mut Flattener) -> Line {
 }
 
 /// The line that a program wrote, where a collector (Docker, Kubernetes, Fluent Bit, Elastic, Sentinel) keeps it as one text.
-const SAID: [&str; 6] = ["log", "message", "Message", "MESSAGE", "LogMessage", "LogEntry"];
+const SAID: [&str; 7] = ["log", "message", "Message", "MESSAGE", "LogMessage", "LogEntry", "event"];
 
 /// Such a line is read as the log it is: JSON, or the line of a web server. The collector's own columns stay, and so
 /// does the line: some rules read the words. (Google's "textPayload" has a reader of its own.) Without this
@@ -478,6 +484,9 @@ pub fn inside(rows: &mut [Row]) {
         let got = if strip(&t).starts_with('{') { json_obj(&t, f) } else { lines::clf_row(&t, &mut f.cells) };
         if let Ok(Some(own)) = got {
             if own.len() > 1 {
+                if k == "event" {
+                    r.pop(k);                              // no line of a program: only the record again
+                }
                 own.0.into_iter().for_each(|(k, v)| if &*k == "host" { r.set_default(k, v) } else { r.set(k, v) });
             }
         }

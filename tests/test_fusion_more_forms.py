@@ -206,5 +206,72 @@ class BodyOfARequest(unittest.TestCase):
         self.assertTrue(any("behaviour" in str(r["n"].get("detected_by")) for r in out))
 
 
+class KernelEvents(unittest.TestCase):
+    """Tracee (eBPF): what the event is about stands in a list of names and values"""
+    @staticmethod
+    def event(n, name, by="bash", ret=0, more=None, **args):
+        kind = lambda v: "[]string" if isinstance(v, list) else "string"  # noqa: E731
+        return {"timestamp": 1793718168675172822 + n * 10**9, "threadStartTime": 1793718168661648749, "processId": 19, "hostProcessId": 4135711, "userId": 0, "processName": by, "executable": {"path": ""},
+                "hostName": "web-1", "eventId": "59", "eventName": name, "returnValue": ret, "args": [{"name": k, "type": kind(v), "value": v} for k, v in args.items()], **(more or {})}
+
+    def some(self):
+        env = [f"NAME{i}={'x' * 200}" for i in range(60)]          # the reader cuts a list of this length
+        return [self.event(0, "execve", pathname="/usr/sbin/auditctl", argv=["auditctl", "-e", "0"], envp=env), self.event(1, "execve", pathname="/usr/bin/id", argv=["id"], envp=env),
+                self.event(2, "execve", ret=-2, pathname="/usr/local/sbin/auditctl", argv=["auditctl", "-e", "0"], envp=env),
+                self.event(3, "security_file_open", by="starter", pathname="/etc/ld.so.preload", flags="O_WRONLY|O_CREAT|O_LARGEFILE"),
+                self.event(4, "security_file_open", by="starter", pathname="/etc/ld.so.preload", flags="O_RDONLY|O_LARGEFILE"),
+                self.event(5, "stdio_over_socket", more={"metadata": {"Description": "Input and output go to a socket", "Properties": {"signatureName": "Standard Input/Output Over Socket Detected", "Severity": 3}}})]
+
+    def test_a_command_and_a_file(self):
+        for wrap in (lambda e: e, lambda e: {"event": json.dumps(e)}):
+            out = rows(*map(wrap, self.some()))
+            self.assertEqual([r["n"].get("severity") in ("medium", "high") for r in out], [True, False, False, True, False, True], [r["n"].get("rule") for r in out])
+            self.assertEqual((out[0]["n"].get("cmdline"), out[0]["n"].get("user"), out[0]["n"].get("host")), ("auditctl -e 0", "root", "web-1"))
+            self.assertIn("Over Socket", str(out[5]["n"]))
+
+
+class LinesAsFlowsAndRequests(unittest.TestCase):
+    """Until 2026-12-29 these were lines of text: a scan of 60 ports and a guessed password gave nothing"""
+    def flow(self, line):
+        n = read("\n".join([line] * 3))[0]["n"]
+        return n.get("src_ip"), n.get("dst_ip"), str(n.get("dst_port")), n.get("action")
+
+    def test_a_line_of_a_firewall_is_a_flow(self):
+        day, out, own = "Dec 20 2026 10:00:00 fw1 : ", "203.0.113.50", "10.0.0.5"
+        for line, want in (
+                (f'{day}%ASA-4-106023: Deny tcp src outside:{out}/40000 dst inside:{own}/22 by access-group "OUT" [0x0, 0x0]', (out, own, "22", "denied")),
+                (f"{day}%ASA-2-106001: Inbound TCP connection denied from {out}/40000 to {own}/22 flags SYN  on interface outside", (out, own, "22", "denied")),
+                (f"{day}%ASA-6-302013: Built outbound TCP connection 7 for outside:{out}/443 ({out}/443) to inside:{own}/49733 (198.51.100.20/49733)", (own, out, "443", "allowed")),
+                (f"Dec 20 10:00:00 srx1 RT_FLOW: RT_FLOW_SESSION_DENY: session denied {out}/40000->{own}/22 junos-ssh 6(0) deny-all untrust trust", (out, own, "22", "denied"))):
+            self.assertEqual(self.flow(line), want, line)
+        self.assertEqual(self.flow(f"{day}%ASA-6-605005: Login permitted from {out}/40000 to outside:{own}/ssh for user \"ann\"")[3], None)
+
+    def test_azure_flow_logs_give_a_row_for_each_tuple(self):
+        nsg = {"records": [{"time": "2026-12-20T10:00:00Z", "category": "NetworkSecurityGroupFlowEvent", "properties": {"Version": 2, "flows": [
+            {"rule": "DenyAll", "flows": [{"mac": "0", "flowTuples": ["1797760800,203.0.113.50,10.0.0.4,40000,22,T,I,D,B,,,,", "1797760801,10.0.0.4,203.0.113.77,40001,443,T,O,A,E,5,2000,3,1200"]}]}]}}]}
+        vnet = {"records": [{"time": "2026-12-20T10:00:00Z", "category": "FlowLogFlowEvent", "flowRecords": {"flows": [{"aclID": "a", "flowGroups": [
+            {"rule": "DenyAll", "flowTuples": ["1797760800000,203.0.113.50,10.0.0.4,40000,22,6,I,D,NX,0,0,0,0"]}]}]}}]}
+        out = [(r["n"].get("src_ip"), str(r["n"].get("dst_port")), r["n"].get("action"), r["n"].get("rule")) for r in read(json.dumps(nsg))]
+        self.assertEqual(out, [("203.0.113.50", "22", "denied", "DenyAll"), ("10.0.0.4", "443", "allowed", "DenyAll")])
+        self.assertEqual([(r["n"]["ts"][:19], r["n"]["action"]) for r in read(json.dumps(vnet))], [("2026-12-20T10:00:00", "denied")])
+
+    def test_guessed_passwords_in_the_error_log_of_a_web_server(self):
+        nginx = [f'2026/12/20 10:00:{i:02d} [error] 32#32: *{i} user "user{i}" was not found in "/etc/nginx/.htpasswd", client: 203.0.113.50, server: shop.example.org, '
+                 f'request: "GET /admin/ HTTP/1.1", host: "shop.example.org"' for i in range(30)]
+        apache = [f'[Sun Dec 20 10:00:{i:02d}.123456 2026] [auth_basic:error] [pid 812:tid 14] [client 203.0.113.50:5{i:03d}] AH01618: user user{i} not found: /admin/' for i in range(30)]
+        for lines in (nginx, apache):
+            self.assertTrue(any("spray" in str(r["n"].get("detected_by")) for r in read("\n".join(lines))), lines[0])
+        day = [f'2026/12/20 10:00:{i:02d} [error] 32#32: *{i} open() "/var/www/html/img/{i}.png" failed (2: No such file or directory), client: 203.0.113.{i + 1}, server: s, '
+               f'request: "GET /img/{i}.png HTTP/1.1", host: "s"' for i in range(30)]
+        self.assertFalse([r for r in read("\n".join(day)) if r["n"].get("detected_by")])
+
+    def test_a_load_balancer_line_is_a_web_request(self):
+        line = ('https 2026-12-20T10:00:00.123456Z app/shop/50dc6c495c0c9188 203.0.113.50:40000 10.0.0.5:80 0.001 0.002 0.000 200 200 500 1200 "GET https://shop.example.org:443/a?id=1 HTTP/1.1" '
+                '"curl/8.0" ECDHE-RSA-AES128-GCM-SHA256 TLSv1.2 arn:aws:elasticloadbalancing:eu-west-1:123456789012:targetgroup/shop/73e2d6bc24d8a067 "Root=1-5" "shop.example.org" "-" 0 '
+                '2026-12-20T10:00:00.121000Z "forward" "-" "-" "10.0.0.5:80" "200" "-" "-"')
+        n = read("\n".join([line] * 3))[0]["n"]
+        self.assertEqual((n["src_ip"], n["url"], str(n["http_status"])), ("203.0.113.50", "/a?id=1", "200"))
+
+
 if __name__ == "__main__":
     unittest.main()

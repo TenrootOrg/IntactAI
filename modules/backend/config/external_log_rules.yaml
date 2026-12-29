@@ -877,7 +877,7 @@ layouts:
     line: '^(<\d+>)?(?P<syslog_header>[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)) (?P<host>\S+) (?P<text>postgres(ql)?(\[\d+\])?: .{0,600}?(LOG|ERROR|FATAL|PANIC|WARNING|NOTICE|INFO|DETAIL|HINT|STATEMENT|CONTEXT|QUERY|DEBUG[1-5]?):  .*)$'
   - id: postgresql-csv
     reason: "PostgreSQL csvlog (no header), documented field order"
-    line: '^(?P<csv>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [A-Z+-][\w:]*,("[^"]*")?,("[^"]*")?,\d*,("[^"]*")?,[0-9a-f]+\.[0-9a-f]+,\d+,.*)$'
+    line: '^(?P<csv>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [A-Z+-][\w:]*,("[^"]*"|[^",]*),("[^"]*"|[^",]*),\d*,("[^"]*"|[^",]*),[0-9a-f]+\.[0-9a-f]+,\d+,.*)$'
     delimiter: ","
     columns:
       default: [timestamp, user_name, database_name, process_id, connection_from, session_id, session_line, command_tag, session_start,
@@ -903,7 +903,7 @@ layouts:
     line: '^(?P<text>(?P<timestamp>\d{10})\.\d+ \[\d+ \S+\] ".*)$'
   - id: panos-csv
     reason: "Palo Alto PAN-OS syslog CSV, documented field order. SYSTEM calls a failed login medium and a cable high, so its level is no severity here"
-    line: '^(?:.*?\s)?(?P<csv>1,\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2},[^,]*,(?:TRAFFIC|THREAT|URL|WILDFIRE|DECRYPTION|SYSTEM|CONFIG|GLOBALPROTECT),.*)$'
+    line: '^(?:.*?\s)?(?P<csv>1,\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2},[^,]*,(?:TRAFFIC|THREAT|URL|WILDFIRE|DECRYPTION|SYSTEM|CONFIG|GLOBALPROTECT|AUTHENTICATION|USERID|CORRELATION|HIPMATCH|TUNNEL|SCTP|GTP),.*)$'
     delimiter: ","
     key_column: 3
     default: TRAFFIC
@@ -925,11 +925,27 @@ layouts:
                future_use_3, future_use_4, module, panos_level, description, sequence, action_flags]
       CONFIG: [future_use_1, receive_time, serial, type, subtype, future_use_2, generated_time, host, vsys, command,
                admin, client, result, path, before_change, after_change, sequence, action_flags]
+      AUTHENTICATION: [future_use_1, receive_time, serial, type, subtype, future_use_2, generated_time, vsys, src_ip, user, normalized_user,
+                       object, auth_policy, repeat_count, auth_id, vendor, log_action, server_profile, description, client_type,
+                       event_type, factor_number, sequence, action_flags]
+      USERID: [future_use_1, receive_time, serial, type, subtype, future_use_2, generated_time, vsys, src_ip, user, datasource_name,
+               event_id, repeat_count, timeout, src_port, dst_port, datasource, datasource_type, sequence, action_flags]
+      CORRELATION: [future_use_1, receive_time, serial, type, subtype, future_use_2, generated_time, src_ip, user, vsys, category, severity,
+                    dg_1, dg_2, dg_3, dg_4, vsys_name, device_name, vsys_id, object_name, object_id, evidence]
       GLOBALPROTECT: [future_use_1, receive_time, serial, type, subtype, future_use_2, generated_time, vsys, event_id,
                       stage, auth_method, tunnel_type, src_user, src_region, machine_name, public_ip, public_ipv6,
                       private_ip, private_ipv6, host_id, machine_serial, client_version, client_os, client_os_version,
                       repeat_count, reason, error, description, status, location, login_duration, connect_method,
                       gp_code, portal, sequence, action_flags]
+  - id: aws-alb
+    reason: "AWS Application Load Balancer access log (no header), documented field order. As text, no web rule could read its requests"
+    line: '^(?P<lb_type>https?|h2|grpcs?|wss?) (?P<timestamp>\d{4}-\d\d-\d\dT[\d:.]+Z) (?P<elb>\S+) (?P<client_ip>[\da-fA-F.:]+):(?P<client_port>\d+) (?P<target>\S+) (?P<request_s>\S+) (?P<target_s>\S+) (?P<response_s>\S+) (?P<elb_status_code>\d{3}|-) (?P<target_status_code>\d{3}|-) (?P<bytes_received>-?\d+) (?P<bytes_sent>-?\d+) "(?P<http_method>[A-Z-]+) (?:[a-z]+://(?P<http_host>[^/: ]*)(?::\d+)?)?(?P<uri>\S*)[^"]*" "(?P<user_agent>[^"]*)".*$'
+  - id: aws-elb-classic
+    reason: "AWS Classic Load Balancer access log (no header)"
+    line: '^(?P<timestamp>\d{4}-\d\d-\d\dT[\d:.]+Z) (?P<elb>\S+) (?P<client_ip>[\da-fA-F.:]+):(?P<client_port>\d+) (?P<target>\S+) (?P<request_s>\S+) (?P<target_s>\S+) (?P<response_s>\S+) (?P<elb_status_code>\d{3}|-) (?P<target_status_code>\d{3}|-) (?P<bytes_received>-?\d+) (?P<bytes_sent>-?\d+) "(?P<http_method>[A-Z-]+) (?:[a-z]+://(?P<http_host>[^/: ]*)(?::\d+)?)?(?P<uri>\S*)[^"]*" "(?P<user_agent>[^"]*)".*$'
+  - id: aws-s3-access
+    reason: "Amazon S3 server access log (no header), documented field order. As text, nobody saw who took which file"
+    line: '^(?P<bucket_owner>[0-9a-f]{64}|-) (?P<bucket>\S+) \[(?P<timestamp>[^\]]+)\] (?P<client_ip>\S+) (?P<requester>\S+) (?P<request_id>\S+) (?P<s3_operation>[A-Z0-9]+\.[A-Z0-9_.]+) (?P<s3_key>\S+) (?:-|"(?:-|(?P<http_method>[A-Z]+) (?P<uri>\S+)[^"]*)") (?P<http_status>\d{3}|-) (?P<error_code>\S+) (?P<bytes_sent>\S+) (?P<object_size>\S+) \S+ \S+ "(?P<referer>[^"]*)" "(?P<user_agent>[^"]*)".*$'
   - id: squid-native
     reason: "Squid access.log, native format (no header). Unnamed, no web rule could read its URL or method"
     line: '^\d{9,10}(\.\d{3})?\s+\d+ \S+ [A-Z_]+/\d{3} -?\d+ [A-Z_]+ \S+ \S+ [A-Z_]+/\S+ \S+\s*$'

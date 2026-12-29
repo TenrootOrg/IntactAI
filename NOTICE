@@ -97,6 +97,11 @@ OWASP CRS (six web rules adapted to Sigma in modules/backend/config/sigma-linux/
   License: Apache-2.0
   Source:  https://github.com/coreruleset/coreruleset
 
+IIS2Bleed / NemesIIS detection kit (three web rules adapted to Sigma in modules/backend/config/sigma-linux/intact_web.yml)
+  Copyright (c) nemesiis-detection-kit contributors
+  License: Apache-2.0
+  Source:  https://github.com/BLuef0x27/IIS2Bleed-Nemesiis-detection-kit
+
 Scanner detection rules (Notion, Slack, Duo, Box, Dropbox and Snowflake rules adapted to Sigma in modules/backend/config/sigma-saas)
   Copyright (c) Scanner, Inc.
   License: Apache-2.0

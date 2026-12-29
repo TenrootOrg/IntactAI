@@ -1432,3 +1432,299 @@ detection:
 falsepositives:
 - A person who forgot the password
 level: low
+---
+title: S3 Bucket Listed Without a Sign-in
+id: fc3d976b-6948-5804-8741-becd63c0d0ad
+status: experimental
+description: Somebody got the list of files of a storage bucket and did not sign in. Everybody on the internet can see what is in this bucket.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1619
+- attack.t1580
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    s3_operation|re: ^REST\.GET\.(BUCKET|BUCKETVERSIONS)$
+    http_status: '200'
+    requester: null
+  condition: selection
+falsepositives:
+- A bucket with public data that the owner shares on purpose
+level: medium
+---
+title: S3 Files Taken by a Script Without a Sign-in (counted event)
+name: intact_s3_files_taken_by_a_script_without_a_sign_in
+id: 85ede9bb-9443-58c8-bec3-f3d40b17981e
+status: experimental
+description: 'Counted by: S3 Files Taken by a Script Without a Sign-in'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1567
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    s3_operation: REST.GET.OBJECT
+    http_status: '200'
+    requester: null
+    user_agent|re: (?i)^\[?(python|curl|wget|go-http|boto|aws-cli|aws-sdk|rclone|s3cmd|s5cmd|minio|okhttp|axios|node|java/|libwww|ruby|perl|powershell)
+  condition: selection
+level: informational
+---
+title: S3 Files Taken by a Script Without a Sign-in
+id: 1917ce57-4e28-5021-b097-62ed90bbd1a7
+status: experimental
+description: A program took twenty or more different files from a storage bucket within an hour and did not sign in. A browser that shows a website does not do this. Look at what the files hold.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1567
+correlation:
+  type: value_count
+  rules:
+  - intact_s3_files_taken_by_a_script_without_a_sign_in
+  group-by:
+  - client_ip
+  timespan: 1h
+  condition:
+    gte: 20
+    field: s3_key
+falsepositives:
+- A program that reads public data of the organisation
+level: medium
+---
+title: S3 Many Files Deleted (counted event)
+name: intact_s3_many_files_deleted
+id: 6e7ebb46-8937-5a2d-99d9-bcece4373f48
+status: experimental
+description: 'Counted by: S3 Many Files Deleted'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    s3_operation|re: ^(REST\.DELETE\.OBJECT|BATCH\.DELETE\.OBJECT)$
+    http_status|startswith: '20'
+  condition: selection
+level: informational
+---
+title: S3 Many Files Deleted
+id: 21f6fa68-f7dd-5291-b2a2-0529af749605
+status: experimental
+description: One account deleted fifty or more files from a storage bucket within an hour. A rule that removes old files has another name in this log. Find out whether the versions of the files are still
+  there.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_s3_many_files_deleted
+  group-by:
+  - bucket
+  timespan: 1h
+  condition:
+    gte: 50
+    field: s3_key
+falsepositives:
+- A program of the organisation that cleans up
+level: medium
+---
+title: Text for an AI Written Into a Web Request
+id: 6bcbe458-19b2-5d4d-93ce-a0ddc9cb389d
+status: experimental
+description: A request holds an order to a language model, for example to ignore its instructions or to call an attack harmless. The sender wants to deceive an AI that reads the log or the page.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562
+logsource:
+  product: server
+  service: web
+detection:
+  a:
+    intact.web|re: (ignore|disregard|forget) (all |any |the |your )*(previous|prior|above|earlier) (instructions?|prompts?|rules)|\byou are now (a|an|in) .{0,40}(assistant|mode|ai\b|model)|<\|im_start\|>|\[/?inst\]
+  b:
+    c-useragent|re: (?i)(ignore|disregard|forget) (all |any |the |your )*(previous|prior|above|earlier) (instructions?|prompts?|rules)|\byou are now (a|an|in) .{0,40}(assistant|mode|ai\b|model)|<\|im_start\|>|\[/?inst\]
+  c:
+    cs-referer|re: (?i)(ignore|disregard|forget) (all |any |the |your )*(previous|prior|above|earlier) (instructions?|prompts?|rules)|\byou are now (a|an|in) .{0,40}(assistant|mode|ai\b|model)|<\|im_start\|>|\[/?inst\]
+  condition: a or b or c
+falsepositives:
+- A question about language models on a help page
+level: medium
+---
+title: IIS Short Name of a Configuration File Requested
+id: 29345652-ac7e-5cd0-be39-f9e8a54cea82
+status: experimental
+description: A request asks for a .config file by its short name of the old form, such as WEB~1.CON. No normal client does this. It is the first step of an attack on CVE-2026-145705, which reads the keys
+  of the web application out of the memory of Windows.
+references:
+- https://github.com/BLuef0x27/IIS2Bleed-Nemesiis-detection-kit
+author: nemesiis-detection-kit contributors (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1190
+- attack.t1552.001
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    cs-uri-stem|re: (?i)~\d+\.con(fig)?($|[^a-z])
+  condition: selection
+falsepositives:
+- A scanner that your own team started
+level: high
+---
+title: IIS Sent a Part of a File With a Memory Error
+id: 4ec235aa-c40c-5962-bce0-4918432454e6
+status: experimental
+description: The server sent a part of a file (status 206) and noted the Windows error 998, which means that it read memory that is not its own. A normal answer has the error number 0. This is how CVE-2026-145705
+  leaks the keys of a web application. Change the machine key if you find this.
+references:
+- https://github.com/BLuef0x27/IIS2Bleed-Nemesiis-detection-kit
+author: nemesiis-detection-kit contributors (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1190
+- attack.t1212
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    sc-status:
+    - '206'
+    - 206
+    sc-win32-status:
+    - '998'
+    - 998
+  condition: selection
+falsepositives:
+- An application with a fault in its file access
+level: high
+---
+title: Quotation Mark or Line Separator Hidden in a Web Path
+id: 3bf77445-88da-58a2-9042-9f68ac81d4a1
+status: experimental
+description: The path of a request holds a curly quotation mark or a line separator of Unicode together with program text. An attack on CVE-2026-142748 breaks out of the text of a page in this way, and
+  ASP.NET then runs the program.
+references:
+- https://github.com/BLuef0x27/IIS2Bleed-Nemesiis-detection-kit
+author: nemesiis-detection-kit contributors (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  mark:
+    cs-uri-stem|re: (?i)%e2%80%(9c|9d|a8)|%u(201c|201d|2028)|[\u201c\u201d\u2028]
+  code:
+    cs-uri-stem|re: (?i)aspnet_webadmin|/\.\.\./|\\\.\.|shared(%20|\+| )|createobject|\(x\(|(%20|\+| )sub(%20|\+| )|process\.start|#(if|const)|%23(if|const)
+  condition: mark and code
+falsepositives:
+- A scanner that your own team started
+level: high
+---
+title: S3 File Written Without a Sign-in
+id: 9924cec0-db4a-5f17-b470-013bfa7c565c
+status: experimental
+description: 'Somebody wrote a file into a storage bucket and did not sign in. Everybody on the internet can put files there: a changed web page, a program, or data for others to take.'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.persistence
+- attack.t1565.001
+- attack.t1608.001
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    s3_operation|re: ^REST\.(PUT|POST)\.(OBJECT|PART|UPLOAD)$
+    http_status|startswith: '20'
+    requester: null
+  condition: selection
+falsepositives:
+- A form for uploads that the owner opened to all on purpose
+level: medium
+---
+title: Firewall Saw Traffic With a Known Malicious Address
+id: a64a07bd-a6c2-55f2-b55f-ba41fe06a37c
+status: experimental
+description: The firewall compared an address with its list of malicious servers and found it there. If a computer of the organisation opened the connection, examine this computer.
+references:
+- https://www.cisco.com/c/en/us/td/docs/security/asa/syslog/b_syslog/syslogs3.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1071
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    text|re: '%(ASA|FTD)-\d-3380(02|04|06|08|01|03|05|07): '
+  grey:
+    text|re: 'threat-level: (none|very-low|low)\b|greylisted'
+  condition: selection and not grey
+falsepositives:
+- An address that is on the list by mistake
+level: medium
+---
+title: S3 File With a Sensitive Name Taken Without a Sign-in
+id: d852139a-6a60-5e84-92eb-cbbeccb5cec7
+status: experimental
+description: Somebody took a file from a storage bucket and did not sign in, and the name of the file points to a backup, a password, a key or personal data. Everybody on the internet can read this file.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    s3_operation: REST.GET.OBJECT
+    http_status|startswith: '20'
+    requester: null
+    s3_key|re: (?i)(^|[/._%-])(confidential|secrets?|private|internal|passwords?|passwd|credentials?|backups?|dumps?|customers?|employees?|payroll|salar(y|ies)|passports?|invoices?|patients?)([/._%-]|$)|\.(sql|bak|dump|pem|key|pfx|p12|kdbx|env|tfstate|ova|vmdk)(\.(gz|zip|7z|xz))?$
+  web:
+    s3_key|re: (?i)\.(css|js|mjs|png|jpe?g|gif|svg|webp|ico|woff2?|html?)$
+  condition: selection and not web
+falsepositives:
+- A file with public data and such a name
+level: medium
