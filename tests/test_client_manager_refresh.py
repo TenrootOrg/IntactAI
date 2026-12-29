@@ -62,8 +62,10 @@ class ClientListRefresh(unittest.TestCase):
             with open(path, encoding="utf-8") as f:
                 src = f.read()
             self.assertIn(call, src, path)
+            # The select buttons are in one row above the list (client-manager.js): a header
+            # "Select All" that ignored the filter stood beside "Select all matching".
             around = src[src.index(call):src.index(call) + 600]
-            self.assertIn("Select All", around, f"{path}: Refresh is not beside Select All")
+            self.assertNotIn("Select All", around, path)
 
     def test_the_velociraptor_page_does_not_wait_for_blueprints_before_clients(self):
         with open(os.path.join(HTML, "js", "blueprints-forensics.js"), encoding="utf-8") as f:

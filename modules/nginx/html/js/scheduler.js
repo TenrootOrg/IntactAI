@@ -130,12 +130,7 @@ function renderScheduleCard(job) {
         lastRunText = formatUtcDate(job.last_run_at);
     }
 
-    // Parse client count
-    let clientCount = 0;
-    try {
-        const clients = JSON.parse(job.client_ids || '[]');
-        clientCount = clients.length;
-    } catch (e) {}
+    const targetText = scheduleTargetText(job);
 
     return `
     <div class="bg-gray-800 rounded-lg p-5 border border-gray-700">
@@ -153,7 +148,7 @@ function renderScheduleCard(job) {
                     <span title="Next Run">Next: ${nextRunText}</span>
                     <span title="Last Run">Last: ${lastRunText}</span>
                     <span title="Run Count">Runs: ${job.run_count || 0}</span>
-                    <span title="Machines">${clientCount} machine(s)</span>
+                    ${targetText ? `<span title="${job.blueprint_type === 'aws' ? 'AWS regions' : 'Machines'}">${escapeHtml(targetText)}</span>` : ''}
                     <span title="Intact puts the workflows in this case">Case: ${escapeHtml(scheduleCaseName(job.case_id))}</span>
                     ${job.updated_by ? `<span title="Last saved by">edited by ${escapeHtml(job.updated_by)}</span>` : ''}
                 </div>
@@ -175,6 +170,20 @@ function renderScheduleCard(job) {
     </div>`;
 }
 
+// Where a schedule runs. A hunt and an AWS scan have no machine list: "0 machine(s)"
+// read as a schedule that does nothing.
+function scheduleTargetText(job) {
+    const parse = (v, d) => { try { return JSON.parse(v || '') || d; } catch (e) { return d; } };
+    const opts = parse(job.options, {});
+    if (job.blueprint_type === 'velociraptor') {
+        const labels = opts.include_labels || [];
+        return labels.length ? 'By label: ' + labels.join(', ') : 'Entire fleet';
+    }
+    if (job.blueprint_type === 'aws') return (opts.regions || []).join(', ');
+    const n = parse(job.client_ids, []).length;
+    return n === 1 ? '1 machine' : n + ' machines';
+}
+
 // Client manager instance (uses shared utility)
 // A schedule targets clients for LATER runs, so offline ones are listed too (QA
 // 2026-11-08: with every client offline the picker showed none, and nothing could
@@ -193,7 +202,6 @@ const schedulerClientManager = new ClientManager('schedule-client-list', 'schedu
 // Backwards-compatible wrapper functions
 function loadSchedulerClients() { schedulerClientManager.load(); }
 function filterScheduleClients(searchTerm) { schedulerClientManager.filter(searchTerm); }
-function selectAllScheduleClients(checked) { schedulerClientManager.selectAll(checked); }
 function getSelectedScheduleClients() { return schedulerClientManager.getSelected(); }
 
 // The blueprints listed for the selected type, so the CPU field can show the
