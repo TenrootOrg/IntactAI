@@ -1270,6 +1270,31 @@ native:
       fires: [{ID: "10", Description: "Assign", Host Name: "kali.corp.example", MAC Address: "001122334455"}]
       quiet: [{Host Name: "PC-7.corp.example", MAC Address: "001122334455"}, {Host Name: "kalimba", MAC Address: "001122334455"}, {hostname: "kali"}]
 
+  - id: vpn-attack-system
+    title: "VPN session from a machine with the default name of an attack system"
+    reason: "a machine with the default name of a system for attacks (Kali, Parrot) connected to the VPN. Company machines do not have such a name. End the session, change the password of the account and look at what this address did inside"
+    fields: [machine_name, machinename, client_hostname, remotehost, DeviceName, hostname]
+    match: '(kali|parrot|parrotos|blackarch|commando-?vm|pentoo|backbox|exegol)([.-].*)?'
+    and:
+      - fields: [type, subtype, event_id, eventid, tunnel_type, tunneltype, action, message]
+        match: '.*(globalprotect|gateway-|portal-|ssl-?vpn|vpn|tunnel-up).*'
+      - fields: [public_ip, remip, srcip, src_ip, client_ip]
+        match: '.*[0-9a-f][.:].*'
+    severity: high
+    examples:
+      fires: [{type: "GLOBALPROTECT", event_id: "gateway-connected", machine_name: "kali", public_ip: "198.51.100.7"}]
+      quiet: [{type: "GLOBALPROTECT", event_id: "gateway-connected", machine_name: "PC-7", public_ip: "198.51.100.7"}, {type: "TRAFFIC", machine_name: "kali", src_ip: "10.0.0.4"}]
+
+  - id: kernel-table-changed
+    title: "The kernel does not run its own code for a system call"
+    reason: "a check of the running kernel (Tracee) found a system call, or a list of processes, that goes to the code of an added module. A rootkit hides files and processes in this way. Isolate the machine and examine its disk from a clean system"
+    fields: [eventName]
+    match: '(hooked_syscalls?|hooked_proc_fops|hooked_seq_ops|hidden_kernel_module|ftrace_hook)'
+    severity: high
+    examples:
+      fires: [{processName: "tracee", eventName: "hooked_syscall", hostName: "node4"}]
+      quiet: [{processName: "bash", eventName: "execve", hostName: "node4"}]
+
   - id: nested-severity
     reason: "a severity written inside a nested result (Chronicle security_result, alert evidence lists)"
     fields: [severity]

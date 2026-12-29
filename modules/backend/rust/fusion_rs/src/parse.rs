@@ -483,11 +483,51 @@ fn opened(r: &mut Row) {
     own.into_iter().for_each(|(k, v)| r.set(k, v));
 }
 
+/// The export of a log platform: its own columns, and in one of them the line as it arrived, often with a short start
+/// ("agent ::: {...}", a syslog header). No rule read a Windows event or an AWS call in such a column (2026-12-29).
+/// Only a full record of a known kind is opened: many ordinary columns hold JSON.
+fn carried(rows: &mut [Row]) {
+    fn at(t: &str) -> Option<usize> {
+        let near = |w: &str| t.find(w).filter(|i| *i < 200);
+        if t.len() < 60 {
+            return None;
+        }
+        if t.contains("</Event>") {
+            return near("<Event ");
+        }
+        let all = |l: &[&str]| l.iter().all(|w| t.contains(w));
+        let json = strip(t).ends_with('}') && (all(&["\"@timestamp\"", "\"winlog\""]) || all(&["\"eventVersion\"", "\"eventSource\"", "\"eventName\""])
+            || all(&["\"auditID\"", "\"verb\""]) || all(&["\"protoPayload\"", "\"logName\""]));
+        if json { near("{") } else { near("CEF:0|").or_else(|| near("CEF:1|")) }
+    }
+    let known = |r: &Row| ["EventID", "eventName", "auditID", "event.code", "event.action", "event.original", "_raw", "Message"].iter().any(|k| r.has(k));
+    let cell = crate::columns::spread(rows.len(), 300).into_iter().filter(|i| !known(&rows[*i]))
+        .find_map(|i| rows[i].iter().find(|(_, v)| v.as_str().is_some_and(|t| at(t).is_some())).map(|(k, _)| k.clone()));
+    let Some(cell) = cell else { return };
+    rows.par_iter_mut().with_min_len(64).for_each_init(Cells::default, |c, r| {
+        if known(r) {
+            return;
+        }
+        let Some(t) = r.get(&cell).and_then(Val::as_str).map(str::to_string) else { return };
+        let Some(i) = at(&t) else { return };
+        let own = match t.as_bytes()[i] {
+            b'<' => xml::rows(&t[i..]).into_iter().next(),
+            b'{' => lines::json_in_line(&t[i..], c).ok().flatten(),
+            _ => lines::cef_row(strip(&t[i..]), c).ok().flatten(),
+        };
+        if let Some(own) = own.filter(|o| o.len() > 1) {
+            r.pop(&cell);
+            own.0.into_iter().for_each(|(k, v)| r.set(k, v));
+        }
+    });
+}
+
 /// Such a line is read as the log it is: JSON, or the line of a web server. The collector's own columns stay, and so
 /// does the line: some rules read the words. (Google's "textPayload" has a reader of its own.) Without this
 /// an attack on a web site in a container was a text in "log", which no rule reads (2026-12-28).
 pub fn inside(rows: &mut [Row]) {
     rows.iter_mut().for_each(opened);
+    carried(rows);
     let line = |r: &Row| {
         // (Elastic has read the event already.)
         if ["event.original", "event.action", "event.category", "event.provider", "eventName", "EventID"].iter().any(|k| r.has(k)) {

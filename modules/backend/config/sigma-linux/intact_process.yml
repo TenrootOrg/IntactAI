@@ -4139,3 +4139,224 @@ detection:
 falsepositives:
 - An administrator with a full disk
 level: high
+---
+title: Program Connects to a Mining Pool
+id: 38448e32-18da-5a01-a3c8-20606dbd6f36
+status: experimental
+description: 'The command of a program contains the address of a mining pool. The program makes money for an attacker. Find the way in: a miner is often the visible part of a larger intrusion.'
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  pool:
+    CommandLine|re: (?i)(?:(?:supportxmr|minexmr|moneroocean|hashvault|nanopool|c3pool|2miners|herominers|unmineable|kryptex|xmrpool|nicehash|minergate|viabtc|f2pool|p2pool|monerohash|gulf\.moneroocean|xmr\.pt)\.(?:com|org|stream|pro|eu|net|io|network|st|pt):\d+|stratum(?:\+\w+)?://)
+  own:
+    Image|re: /(?:grep|egrep|rg|iptables|nft|ufw|dig|nslookup|host)$
+  condition: pool and not own
+falsepositives:
+- A computer that the company uses for mining
+level: high
+---
+title: Passwords Read From the SSH Server by a Debugger
+id: b7d45a77-05f5-5da6-b4f3-049f2a26ca58
+status: experimental
+description: A program for error search (strace) listens to the SSH server. It can see each password that a person types. Change the passwords of all people who signed in, and look for the file with the
+  result.
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1056
+- attack.t1003.007
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  what:
+    CommandLine|re: \b(?:strace|ltrace|bpftrace)\b
+  who:
+    CommandLine|re: \b(?:sshd|pgrep\s.*sshd|pidof\s+sshd|PAM|pam_authenticate|auth_password|su\b.*)\b|sshd_
+  pid:
+    CommandLine|re: '\s-p\s*\S+|\buprobe:'
+  calls:
+    CommandLine|re: (?:-e\s*(?:trace=)?\S*(?:write|read)|\buprobe:)
+  condition: what and who and pid and calls
+falsepositives:
+- An administrator who looks for an error of the SSH server
+level: high
+---
+title: Program Added to the Sign-in of Linux by Command
+id: be6aba6c-d3de-5b0a-a0cd-7898874c7e27
+status: experimental
+description: A command added a program to the sign-in steps of Linux (PAM). The program starts each time a person signs in, and can read the password. Look at the program and at the time of the change.
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:(?:echo|printf)\s.*pam_(?:exec|permit|python|script)\.so.*(?:>>?|tee\s.*)\s*/etc/pam\.d/|sed\s.*pam_(?:exec|permit|python)\.so.*/etc/pam\.d/)
+  condition: selection
+falsepositives:
+- A program for the administration of servers
+level: high
+---
+title: Module for the Sign-in of Linux Replaced
+id: d2a089de-6893-5ed1-859a-51e69f72e42b
+status: experimental
+description: A program that is not an installer wrote a module for the sign-in of Linux (PAM). A changed module accepts a secret password or saves all passwords. Compare the file with the package.
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.003
+logsource:
+  category: file_event
+  product: linux
+detection:
+  what:
+    TargetFilename|re: ^(?:/usr)?/lib(?:64|/[\w-]+)?/security/pam_\w+\.so$
+  own:
+    Image|re: /(?:dpkg(?:-\w+)?|rpm\w*|dnf\S*|yum\w*|apt\w*|apk|pacman|zypper|dockerd|containerd\S*|packagekitd|python3?[\d.]*|platform-python\S*|rsync|tar)$
+  condition: what and not own
+falsepositives:
+- A module that the company builds
+level: high
+---
+title: Server Controlled Through Its Management Card
+id: 403f4006-4b18-53a8-b50e-11c7d1981cdd
+status: experimental
+description: 'A command changed a password or the start disk of a server through its management card (IPMI). The card works below the operating system: no log of the server shows what follows. If nobody
+  planned this, change the passwords of all cards.'
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1078
+- attack.t1542
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \bipmitool\s.*(?:\buser\s+(?:set\s+(?:password|name)|priv|enable)\b|\bchassis\s+bootdev\s+(?:cdrom|pxe|disk|bios)|\bsol\s+activate\b)
+  condition: selection
+falsepositives:
+- A person who prepares new servers
+level: medium
+---
+title: Server Joined a Private Network Service
+id: 70ee1366-1c9d-5c0c-8309-0d3946885253
+status: experimental
+description: A server joined a private network of a service on the internet (ZeroTier, Tailscale, NetBird). All members of this network can connect to the server, also through the firewall. If your team
+  does not use this service, isolate the server.
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.persistence
+- attack.t1572
+- attack.t1133
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:\bzerotier-cli\s+join\s+[0-9a-f]{16}\b|\btailscale\s+up\b.*--auth-?key|\bnetbird\s+up\b.*--setup-key|\btwingate\s+setup\b|install\.(?:zerotier|tailscale)\.com\S*\s*\|\s*(?:sudo\s+)?(?:ba)?sh)
+  condition: selection
+falsepositives:
+- A team that uses such a service
+level: medium
+---
+title: Remote Control Agent on a Linux Server
+id: fe68e252-4b0a-56a3-b049-beb4aa27c65b
+status: experimental
+description: A program for remote control (MeshCentral, DWAgent) was installed or started on a Linux server. Attackers use it to come back. If your team does not use it, isolate the server.
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1219
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:\bmeshinstall\S*\.sh\s+https?://|/meshagents\?|\s--installedByUser=\d|\bdwagent(?:\.sh|_\w+)|dwservice\.net/|\b(?:rustdesk|anydesk|simplehelp|tacticalagent)\b.*(?:--service|--password|--config|\binstall\b))
+  condition: selection
+falsepositives:
+- A team that controls its servers with such a program
+level: medium
+---
+title: Program Stops When a Person Signs In
+id: 82d27fc3-5629-5dfc-b231-2b45ef91f6d0
+status: experimental
+description: A loop looks at who is signed in and then stops or starts a program. A miner hides in this way from the administrator. Look for the program and for the script that has this loop.
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1564
+- attack.t1496
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \bwhile\b.*(?:\bwho\b(?:\s*\||\s*\)|\s+-)|\busers\b\s*\||\bpgrep\s+(?:-\w+\s+)*(?:top|htop)\b).*(?:\bpkill\b|\bkillall\b|\bkill\s+-|systemctl\s+(?:stop|start|restart))
+  condition: selection
+falsepositives:
+- A script that stops a backup when people work
+level: high
+---
+title: Several Network Attack Tools Installed at Once
+id: 67df7295-129d-5bd2-b1cc-ca5185a8a0f0
+status: experimental
+description: One command installed two or more programs that search a network or try passwords. A server does not need them. Look at the person and at the connections of this server to its neighbours.
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.lateral-movement
+- attack.t1046
+- attack.t1588.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \b(?:apt|apt-get|dnf|yum|zypper|apk|pacman)\s.*(?:install|add|-S)\b.*\b(?:nmap|arp-scan|sshpass|masscan|zmap|hydra|medusa|proxychains\d*|netdiscover|fping|nbtscan|smbclient)\b.*\b(?:nmap|arp-scan|sshpass|masscan|zmap|hydra|medusa|proxychains\d*|netdiscover|nbtscan)\b
+  condition: selection
+falsepositives:
+- A network administrator who prepares a computer for tests
+level: medium

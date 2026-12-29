@@ -3654,7 +3654,10 @@ detection:
     - 4648
     - 4776
     WorkstationName|re: (?i)^(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol)(?:[-_.].*)?$
-  condition: selection
+  other:
+    EventID: 4776
+    Workstation|re: (?i)^\\*(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol)(?:[-_.].*)?$
+  condition: selection or other
 falsepositives:
 - A penetration test that the company ordered
 level: high
@@ -4891,3 +4894,207 @@ detection:
 falsepositives:
 - A company that uses public addresses in its own network
 level: medium
+---
+title: All Event Logs Emptied by a Script
+id: 8759c0b4-51ea-5a2f-b8bb-bb6c4bae083e
+status: experimental
+description: A script made a list of all event logs and emptied each of them. Ransomware groups do this at the end of an intrusion. Collect the logs from the log server and from backups. Isolate the computer.
+references:
+- https://arcticwolf.com/resources/blog/exploitation-of-cve-2026-0257-leads-to-qilin-ransomware/
+- https://www.huntress.com/blog/exploitation-of-sonicwall-vpn
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.001
+logsource:
+  category: ps_script
+  product: windows
+detection:
+  list:
+    ScriptBlockText|re: (?i)(?:get-winevent\s+-listlog|wevtutil(?:\.exe)?\s+el\b|get-eventlog\s+-(?:list|logname)|GetLogNames\s*\()
+  clear:
+    ScriptBlockText|re: (?i)(?:\.ClearLog\s*\(|clear-eventlog\b|wevtutil(?:\.exe)?\s+(?:cl|clear-log)\b)
+  condition: list and clear
+falsepositives:
+- A script that prepares an image of Windows
+level: high
+---
+title: Remote Command With the Result in a Random File
+id: 4b909a96-fa5c-59da-95ea-a1dbd8e9ccfe
+status: experimental
+description: A command ran without a window and wrote its result to a file with a random name in the temporary folder of Windows. Tools for remote attacks (NetExec, CrackMapExec) do this on each computer
+  that they control. Find the computer that signed in at this time.
+references:
+- https://www.huntress.com/blog/exploitation-of-sonicwall-vpn
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1021.002
+- attack.t1047
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: \cmd.exe
+    CommandLine|re: (?i)\bcmd(?:\.exe)?\"?\s+/Q\s+/c\s.*\s1>\s*(?:\\\\127\.0\.0\.1\\(?:\w+\$)|\\)?\\+Windows\\+Temp\\+[A-Za-z]{6}\s+2>&1
+  condition: selection
+falsepositives:
+- A test of the security team
+level: high
+---
+title: Passwords of a Browser Copied by a Remote Command
+id: 3d68ea79-55f5-5ed3-8d24-35a406e80574
+status: experimental
+description: A command without a window copied the password file of a browser to a file whose name is a time in numbers. Tools for remote attacks do this. All passwords that this user saved in the browser
+  are then known. Change them.
+references:
+- https://www.huntress.com/blog/exploitation-of-sonicwall-vpn
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.003
+- attack.t1021.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)\bcopy\b.*\\(?:Login Data|Cookies|Local State|logins\.json|key4\.db)\"?\s+\"?[A-Z]:\\+Windows\\+Temp\\+\d{10}\.\d+
+  condition: selection
+falsepositives:
+- A test of the security team
+level: high
+---
+title: Kernel Driver Installed From a Folder of a User
+id: 7432a7d9-624c-5515-8450-f5f4aaa1c5c8
+status: experimental
+description: A new service loads a driver of the kernel from the folder of a user, a temporary folder or a shared folder. Attackers bring a driver with a known weakness to stop the security software. Isolate
+  the computer and look for security programs that stopped.
+references:
+- https://www.huntress.com/blog/exploitation-of-sonicwall-vpn
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.privilege-escalation
+- attack.t1068
+- attack.t1562.001
+logsource:
+  product: windows
+  service: system
+detection:
+  what:
+    EventID: 7045
+    ServiceType|re: (?i)kernel|^0x1$
+  where:
+    ImagePath|re: (?i)(?:\\Users\\|\\Windows\\Temp\\|\\ProgramData\\[^\\]+$|\\PerfLogs\\|\\Temp\\\d+\\|\\\$Recycle\.Bin\\)[^\"]*\.sys
+  own:
+    ImagePath|re: (?i)\\(?:cpuz\d*|HWiNFO\w*|WinRing0\w*|ALSysIO\w*|procexp\d*|PROCMON\d*|gdrv\w*)\.sys
+  condition: what and where and not own
+falsepositives:
+- A program that shows the temperature of the processor
+level: high
+---
+title: Start Task of a Remote Control Agent
+id: b29e5374-ebde-5a3e-9394-f764b1246afa
+status: experimental
+description: A new scheduled task starts the agent of a program for remote control (MeshCentral). Attackers use it to come back. If your IT team does not use this program, isolate the computer.
+references:
+- https://arcticwolf.com/resources/blog/exploitation-of-cve-2026-0257-leads-to-qilin-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.command-and-control
+- attack.t1053.005
+- attack.t1219
+logsource:
+  product: windows
+  service: taskscheduler
+detection:
+  selection:
+    EventID:
+    - 106
+    - 140
+    TaskName|re: (?i)\\mesh(?:user|agent|central)\w*$
+  condition: selection
+falsepositives:
+- An IT team that uses MeshCentral
+level: medium
+---
+title: Remote Access Server Installed From a Shared Folder
+id: 444a3320-f052-57f8-83fd-5f50b0a89737
+status: experimental
+description: 'A person installed OpenSSH or a tunnel program from ProgramData, Temp, Public or PerfLogs. Attackers use this to come back without the VPN. Windows has its own OpenSSH: there is no reason
+  for this file.'
+references:
+- https://www.huntress.com/blog/exploitation-of-sonicwall-vpn
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.command-and-control
+- attack.t1021.004
+- attack.t1572
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|endswith: \msiexec.exe
+    CommandLine|re: (?i)\s[/-](?:i|package)\s*\"?[A-Z]:\\(?:ProgramData|PerfLogs|Windows\\Temp|Temp|Users\\Public)\\[^\\\"]*(?:ssh|cloudflared|tailscale|ngrok|zerotier|netbird)[^\\\"]*\.msi
+  condition: selection
+falsepositives:
+- An administrator who installs OpenSSH by hand
+level: medium
+---
+title: File Share Sign-in From the Internet
+id: bd4a1654-cf45-5d68-bd93-427094fde0ea
+status: experimental
+description: An account signed in over the network from an address on the internet. The Windows file service must not be open to the internet. Close the port in the firewall and change the password of the
+  account.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/builtin/security/account_management/win_security_successful_external_remote_smb_login.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1133
+- attack.t1078
+- attack.t1021.002
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4624
+    LogonType: 3
+  private:
+    IpAddress|cidr:
+    - ::1/128
+    - 10.0.0.0/8
+    - 127.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+    - 100.64.0.0/10
+    - fc00::/7
+    - fe80::/10
+  empty:
+    IpAddress:
+    - '-'
+    - ''
+    - '::'
+  member:
+    TargetUserName|endswith: $
+    AuthenticationPackageName: Kerberos
+  condition: selection and not private and not empty and not member
+falsepositives:
+- A company that uses public addresses inside its own network
+level: high

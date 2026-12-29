@@ -858,3 +858,50 @@ detection:
 falsepositives:
 - A report about such an attack
 level: high
+---
+title: Name of a Mining Pool in a Server Log
+id: 6a06a34b-d8fb-57c2-ac68-5412b91af194
+status: experimental
+description: 'A server asked for the address of a mining pool or connected to it. A program on it makes money for an attacker. Find the program and the way in: a miner is often the visible part of a larger
+  intrusion.'
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: (?i)(?:query\[\w+\]|\bquery:|client .*query|connect(?:ed|ing)? to|stratum\S*)\s.{0,80}?(?:supportxmr|minexmr|moneroocean|hashvault|nanopool|c3pool|2miners|herominers|unmineable|kryptex|xmrpool|nicehash|minergate|viabtc|f2pool|p2pool|monerohash|gulf\.moneroocean|xmr\.pt)\.(?:com|org|stream|pro|eu|net|io|network|st|pt)\b
+  condition: selection
+falsepositives:
+- A person who reads about digital money
+level: high
+---
+title: Test for Rootkits Found Hidden Processes
+id: 54202370-2cd4-5083-8d2d-bd30069da0d0
+status: experimental
+description: 'A test program (chkrootkit, unhide) found processes that the system does not show. A rootkit can hide them. A computer with much work can give the same result: do the test again. If the result
+  stays, examine the disk from a clean system.'
+references:
+- https://advisories.web.cern.ch/861c9deefb5211efbcca0a580a4c5d1a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1014
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '(?i)(?:\b[1-9]\d* process(?:es)? hidden for (?:ps|readdir) command|Warning: Possible LKM Trojan installed|Found HIDDEN PID:\s*\d+|Rootkit ''[^'']+'' (?:found|is present)|\[ Rootkit (?:found|detected)
+      \])'
+  condition: selection
+falsepositives:
+- A computer that starts many short processes at the time of the test
+level: medium

@@ -479,3 +479,83 @@ detection:
 falsepositives:
 - The nightly copy of a data warehouse
 level: medium
+---
+title: Salesforce Searched for Keys and Passwords
+id: 6559b830-19ab-534d-934f-7488456a06ba
+status: experimental
+description: A query looked for texts that are part of access keys or passwords. Attackers search support cases for keys of other systems. Find the keys in the result and replace them.
+references:
+- https://permiso.io/blog/anatomy-of-the-salesloft-breach
+- https://cloud.google.com/blog/topics/threat-intelligence/data-theft-salesforce-instances-via-salesloft-drift
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1552
+- attack.t1213.004
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  selection:
+    saas.query|re: (?i)(?:LIKE\s*'%?|FIND\s*\{\*?\s*)[^'}]{0,20}(?:AKIA|ASIA|snowflakecomputing|BEGIN \w* ?PRIVATE|xox[bp]-|ghp_|aws_secret|client_secret|api_?key|passw(?:or)?d)
+  condition: selection
+falsepositives:
+- A test for secrets that the company ordered
+level: high
+---
+title: Salesforce Token of an Application Used by a Script
+id: 6d5f38b3-c22a-51cf-9c4e-07e25334a40b
+status: experimental
+description: A program for scripts signed in with the lasting token of a connected application. If the application does not come from your own team, somebody can have the token. Compare the address with
+  the older sign-ins of this application and cancel the token.
+references:
+- https://permiso.io/blog/anatomy-of-the-salesloft-breach
+- https://cloud.google.com/blog/topics/threat-intelligence/data-theft-salesforce-instances-via-salesloft-drift
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1550.001
+- attack.t1528
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  selection:
+    saas.logintype|re: (?i)oauthrefreshtoken|refresh.?token
+    saas.useragent|re: (?i)^(?:python|aiohttp|curl|wget|go-http|okhttp|axios|node-fetch|salesforce-multi-org-fetcher|salesforce-cli)
+  condition: selection
+falsepositives:
+- An own integration of the company
+level: medium
+---
+title: Salesforce Export Job Deleted
+id: 70441535-53ab-5ded-a943-9ab48368b3f2
+status: experimental
+description: 'A program deleted an export job directly after it. Salesforce keeps such a job for days, and its record shows what was taken. Some programs do this always: compare with the older jobs of this
+  user.'
+references:
+- https://permiso.io/blog/anatomy-of-the-salesloft-breach
+- https://cloud.google.com/blog/topics/threat-intelligence/data-theft-salesforce-instances-via-salesloft-drift
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  how:
+    saas.httpmethod: DELETE
+  a:
+    saas.apiresource|re: (?i)/jobs/(?:query|ingest)/
+  b:
+    saas.uri|re: (?i)/jobs/(?:query|ingest)/
+  condition: how and (a or b)
+falsepositives:
+- A program that copies data to a warehouse
+level: low

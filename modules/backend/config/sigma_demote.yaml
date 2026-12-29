@@ -91,3 +91,6 @@ a39d7fa7-3fbd-4dc2-97e1-d87f546b1bbc: "Program Executions in Suspicious Folders 
 # "journalctl --vacuum" and "--rotate" are how an administrator makes space (2026-12-29). A log that was really deleted or
 # emptied is found by "System Log Deleted by Command":
 3fcc9b35-39e4-44c0-a2ad-9e82b6902b31: "Syslog Clearing or Removal Via System Utilities -- each journalctl --vacuum"
+# Computers of the domain sign in with Kerberos from the public IPv6 addresses of the company itself (40 times in one day of
+# real logs, 2026-12-29). "File Share Sign-in From the Internet" leaves them out:
+78d5cab4-557e-454f-9fb9-a222bd0d5edc: "External Remote SMB Logon from Public IP -- also computer accounts with Kerberos"
