@@ -308,15 +308,11 @@ def _fuse_offline_import(import_result, upload_run_id):
             "warning" if fetch_errors else "success")
         update_run_status(upload_run_id, "completed", progress=100)
 
-        # Do NOT auto-fuse. The imported data is now a member of the workspace;
-        # FUSION (building the case graph — a heavy correlation pass) is an
-        # explicit operator action in Case Analysis (the Fusion button), so it
-        # only runs when the analyst asks for it. Same rule as every other module:
-        # runs are tagged to the workspace on completion; fusion is on demand.
+        # No fuse here: the "completed" above armed the automatic one (autofuse).
         add_log_to_run(
             upload_run_id,
-            "[Import] Data added to the workspace. Open Case Analysis and click "
-            "Fusion to build the case graph.", "info")
+            "[Import] The data is in the case. Intact starts the analysis "
+            "automatically. The Log tab in Case Analysis shows the progress.", "info")
     except Exception as e:
         # Raise, never swallow: this used to only print, so a gRPC hiccup or a
         # full disk on the read-back left the run green "completed" with an

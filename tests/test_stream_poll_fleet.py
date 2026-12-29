@@ -56,8 +56,8 @@ class Fleet:
         if self.now >= self.finish[fid]:
             with self.lock:
                 self.reported.add(fid)
-            return "FINISHED", None
-        return "RUNNING", None
+            return "FINISHED", {"queries_done": 4, "queries_total": 4}
+        return "RUNNING", {"queries_done": 1, "queries_total": 4}
 
     def enumerate_flow_sources(self, stub, cid, fid):
         self._enter("enumerate", fid)
@@ -138,7 +138,7 @@ class TestHeartbeat(_Base):
     def test_a_small_run_names_each_client(self):
         lines = self.heartbeat(3)
         self.assertTrue(lines)
-        self.assertIn("host-F.0:1", lines[0])
+        self.assertIn("host-F.0: 1 of 4", lines[0])
 
     def test_a_fleet_run_gives_counts(self):
         lines = self.heartbeat(500)
