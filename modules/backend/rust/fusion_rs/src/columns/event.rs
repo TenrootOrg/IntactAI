@@ -1,7 +1,7 @@
 //! A row as the rules see it: `sigma_event`, `rule_fields`, `_asa_fields`; who did it: `_aws_who`,
 //! `_event_who`, `_cloud_who`; and what a log is: `guess_type`, `recognized`.
 use super::text::is_mail;
-use super::{cloud_audit, cloudtrail, db_log, network_audit, or_empty, saas_audit, server_log, Raised};
+use super::{ai_log, cloud_audit, cloudtrail, db_log, network_audit, or_empty, saas_audit, server_log, Raised};
 use crate::pyre::I;
 use crate::value::{head, is_space, lower, strip, Item, Row, Str, Val};
 use crate::{json, lazy_re, ts};
@@ -291,16 +291,47 @@ fn flat_under(root: &str, v: Val) -> Row {
     out
 }
 
+/// The service of a call that attackers use and that only one service has
+fn aws_service(call: &str) -> Option<&'static str> {
+    Some(match call {
+        "ConsoleLogin" | "GetSigninToken" | "SwitchRole" => "signin",
+        "AssumeRole" | "AssumeRoleWithSAML" | "AssumeRoleWithWebIdentity" | "GetCallerIdentity" | "GetSessionToken" | "GetFederationToken" => "sts",
+        "StopLogging" | "StartLogging" | "DeleteTrail" | "UpdateTrail" | "CreateTrail" | "PutEventSelectors" | "PutInsightSelectors" | "LookupEvents" => "cloudtrail",
+        "GetSecretValue" | "BatchGetSecretValue" | "ListSecrets" | "DescribeSecret" => "secretsmanager",
+        "PutKeyPolicy" | "ScheduleKeyDeletion" | "DisableKey" | "Decrypt" | "GenerateDataKey" | "CreateGrant" => "kms",
+        "SendCommand" | "StartSession" | "GetParameter" | "GetParameters" | "DescribeInstanceInformation" => "ssm",
+        "DeleteDetector" | "UpdateDetector" | "CreateFilter" | "DisassociateFromMasterAccount" => "guardduty",
+        "InvokeModel" | "InvokeModelWithResponseStream" | "Converse" | "ListFoundationModels" => "bedrock",
+        "CreateDBSnapshot" | "ModifyDBSnapshotAttribute" | "DeleteDBInstance" | "DeleteDBCluster" | "ModifyDBInstance" => "rds",
+        "StopConfigurationRecorder" | "DeleteConfigurationRecorder" | "DeleteDeliveryChannel" => "config",
+        "RunInstances" | "TerminateInstances" | "StopInstances" | "DescribeInstances" | "AuthorizeSecurityGroupIngress" | "AuthorizeSecurityGroupEgress"
+        | "RevokeSecurityGroupIngress" | "ModifySnapshotAttribute" | "ModifyImageAttribute" | "CreateSnapshot" | "DeleteFlowLogs" | "GetPasswordData"
+        | "ModifyInstanceAttribute" | "CreateKeyPair" | "ImportKeyPair" | "DisableEbsEncryptionByDefault" => "ec2",
+        _ if call.starts_with("CreateFunction20") || call.starts_with("UpdateFunction") || call.starts_with("AddPermission20") => "lambda",
+        _ if call.contains("Bucket") || matches!(call, "PutPublicAccessBlock" | "DeletePublicAccessBlock" | "GetObject" | "PutObject" | "DeleteObject" | "DeleteObjects") => "s3",
+        "CreatePolicy" | "CreatePolicyVersion" | "SetDefaultPolicyVersion" | "AddUserToGroup" | "AddRoleToInstanceProfile" | "ListAttachedUserPolicies" => "iam",
+        // (Other services have a "...Policy" of their own.)
+        _ if call.ends_with("Policy") && ["User", "Role", "Group", "Password"].iter().any(|w| call.contains(w)) => "iam",
+        _ if ["User", "Role", "AccessKey", "LoginProfile", "MFADevice", "InstanceProfile", "AccountAuthorizationDetails", "SAMLProvider", "OpenIDConnectProvider"]
+            .iter().any(|w| call.trim_end_matches('s').ends_with(w.trim_end_matches('s'))) => "iam",
+        _ => return None,
+    })
+}
+
 /// `_aws_columns`: a CloudTrail row with the field names of AWS, whichever tool exported it; None for any other row.
 fn aws_columns(raw: &Row, more: &Row) -> Result<Option<Row>, Raised> {
     let get = |k: &str| more.get(k).or_else(|| raw.get(k));
     let aws = |v: Option<&Val>| v.is_some_and(|v| v.to_text().ends_with(".amazonaws.com"));
     let mut row;
     if get("eventName").is_some() {
-        if get("eventSource").is_none() {
-            return Ok(None);
-        }
         row = with(raw, more.clone());
+        if get("eventSource").is_none() {
+            // A cut-down export: the call, who and from where, without the service
+            let call = get("eventName").map(|v| v.to_text().into_owned()).unwrap_or_default();
+            let whole = ["userIdentity", "requestParameters"].iter().any(|p| row.iter().any(|(k, _)| k.starts_with(p))) && row.has("sourceIPAddress");
+            let Some(service) = aws_service(&call).filter(|_| whole) else { return Ok(None) };
+            row.set("eventSource", format!("{service}.amazonaws.com").into());
+        }
     } else {
         if let Some(t) = event_text(get, "\"eventSource\"") {
             if let Some(v) = loads(t)? {
@@ -363,6 +394,9 @@ fn row_facts<'a, I: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> I) 
         }
     }
     for (k, v) in db_log::facts_of(&cells).0 {
+        got.set(k, v);
+    }
+    for (k, v) in ai_log::facts(cells()).0 {
         got.set(k, v);
     }
     got
@@ -709,7 +743,8 @@ pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
         // (Sysmon's "a program opened LSASS" names no user: as text, no rule finds it.)
         let full = |l: &[&str]| l.iter().any(|k| ev.get(k).is_some_and(Val::truthy));
         n += usize::from(["intact.cloud", "intact.saas", "intact.db", "intact.device", "intact.web"].iter().any(|k| ev.has(k)) || !unnamed && ev.has("_text") && !r.raw.has("_line")
-            || full(&["EventID"]) && full(&["Channel", "Provider_Name"]) || full(&["Image", "TargetFilename", "TargetObject"]));
+            || full(&["EventID"]) && full(&["Channel", "Provider_Name"]) || full(&["Image", "TargetFilename", "TargetObject"])
+            || full(&["gen_ai.prompt", "gen_ai.completion", "gen_ai.tool.call.result", "gen_ai.tool.call.arguments", "gen_ai.input.messages"]));
     }
     Ok(half(n, top.len()))
 }

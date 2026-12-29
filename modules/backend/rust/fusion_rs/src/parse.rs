@@ -463,10 +463,31 @@ fn json_obj(ln: &str, f: &mut Flattener) -> Line {
 /// The line that a program wrote, where a collector (Docker, Kubernetes, Fluent Bit, Elastic, Sentinel) keeps it as one text.
 const SAID: [&str; 8] = ["log", "message", "Message", "MESSAGE", "LogMessage", "LogEntry", "event", "rawmsg"];
 
+/// The field where a collector (Splunk's HTTP input, EventBridge) keeps the whole record as an object
+const WRAPPED: [&str; 12] = ["event", "detail", "log", "data", "record", "result", "body", "payload", "message", "_raw", "raw", "properties"];
+
+/// A Windows, AWS or Kubernetes record inside such a field gets its own names back: "event.EventID" is no field that a
+/// rule reads, and the first name found inside ("requestParameters.userName") became the person. The collector's columns stay.
+fn opened(r: &mut Row) {
+    let is = |w: &str| {
+        let has = |k: &str| r.get(&format!("{w}.{k}")).is_some_and(|v| !v.blank());
+        has("EventID") || has("eventName") && has("eventSource") || has("auditID") && has("verb")
+    };
+    if ["EventID", "eventName", "auditID"].iter().any(|k| r.has(k)) {
+        return;
+    }
+    let Some(w) = WRAPPED.iter().find(|w| is(w)) else { return };
+    let start = format!("{w}.");
+    let own: Vec<_> = r.iter().filter_map(|(k, v)| k.strip_prefix(start.as_str()).map(|k| (k.to_string(), v.clone()))).collect();
+    r.0.retain(|(k, _)| !k.starts_with(start.as_str()));
+    own.into_iter().for_each(|(k, v)| r.set(k, v));
+}
+
 /// Such a line is read as the log it is: JSON, or the line of a web server. The collector's own columns stay, and so
 /// does the line: some rules read the words. (Google's "textPayload" has a reader of its own.) Without this
 /// an attack on a web site in a container was a text in "log", which no rule reads (2026-12-28).
 pub fn inside(rows: &mut [Row]) {
+    rows.iter_mut().for_each(opened);
     let line = |r: &Row| {
         // (Elastic has read the event already.)
         if ["event.original", "event.action", "event.category", "event.provider", "eventName", "EventID"].iter().any(|k| r.has(k)) {

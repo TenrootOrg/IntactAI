@@ -2059,3 +2059,172 @@ detection:
 falsepositives:
 - An administrator who starts the audit log
 level: low
+---
+title: AWS Many Container Services Set to Zero (counted event)
+name: intact_aws_many_container_services_set_to_zero
+id: a20c4abc-3963-5e95-8087-fc7911882b29
+status: experimental
+description: 'Counted by: AWS Many Container Services Set to Zero'
+references:
+- https://www.sygnia.co/blog/inside-an-ai-assisted-cloud-attack/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: ecs.amazonaws.com
+    eventName: UpdateService
+    requestParameters.desiredCount:
+    - 0
+    - '0'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+level: informational
+---
+title: AWS Many Container Services Set to Zero
+id: a6ddea60-b7e3-5f76-afa9-c0225b71ab57
+status: experimental
+description: One identity set the number of running containers to zero for five or more services within 15 minutes. All these applications are then down. Extortion groups do this to put pressure on the
+  company. The step can be reversed.
+references:
+- https://www.sygnia.co/blog/inside-an-ai-assisted-cloud-attack/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_many_container_services_set_to_zero
+  group-by:
+  - userIdentity.arn
+  timespan: 15m
+  condition:
+    gte: 5
+    field: requestParameters.service
+falsepositives:
+- A planned stop of a test environment
+level: medium
+---
+title: AWS Messages of Several Queues Deleted (counted event)
+name: intact_aws_messages_of_several_queues_deleted
+id: d1774e74-45a4-599b-a8b2-d9a81a9c4dfa
+status: experimental
+description: 'Counted by: AWS Messages of Several Queues Deleted'
+references:
+- https://www.sygnia.co/blog/inside-an-ai-assisted-cloud-attack/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: sqs.amazonaws.com
+    eventName: PurgeQueue
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+level: informational
+---
+title: AWS Messages of Several Queues Deleted
+id: 2f043185-f214-5f17-af48-27f13d3a45b4
+status: experimental
+description: One identity deleted all messages of three or more queues within 15 minutes. Orders and events that no program has read are lost. Nobody can restore them.
+references:
+- https://www.sygnia.co/blog/inside-an-ai-assisted-cloud-attack/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_messages_of_several_queues_deleted
+  group-by:
+  - userIdentity.arn
+  timespan: 15m
+  condition:
+    gte: 3
+    field: requestParameters.queueUrl
+falsepositives:
+- A clean start of a test environment
+level: medium
+---
+title: AWS Network Closed for Everybody
+id: 01043829-1d8a-5cb0-ae86-6d48b119300c
+status: experimental
+description: A new rule of a network list refuses all traffic from all addresses. The applications in this network are then not reachable. Extortion groups do this to put pressure on the company. The step
+  can be reversed.
+references:
+- https://www.sygnia.co/blog/inside-an-ai-assisted-cloud-attack/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1498
+- attack.t1562.007
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - CreateNetworkAclEntry
+    - ReplaceNetworkAclEntry
+    requestParameters.ruleAction: deny
+    requestParameters.aclProtocol:
+    - '-1'
+    - -1
+    requestParameters.cidrBlock: 0.0.0.0/0
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- The isolation of a network during an incident
+level: medium
+---
+title: AWS Bucket Closed for Everybody
+id: 4b7f5ebd-1005-5104-8f21-b0596ca308e4
+status: experimental
+description: The new policy of a bucket refuses all actions to everybody, without a condition. The company then has no access to its own files. Extortion groups do this to put pressure on the company. The
+  root user can remove the policy.
+references:
+- https://www.sygnia.co/blog/inside-an-ai-assisted-cloud-attack/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+- attack.t1486
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: PutBucketPolicy
+    requestParameters.bucketPolicy.Statement|re|all:
+    - '"Effect": "Deny"'
+    - '"Principal": (?:"\*"|\{"AWS": "\*"\})'
+    - '"Action": \[?"(?:s3:)?\*"'
+  part:
+    requestParameters.bucketPolicy.Statement|contains:
+    - '"Condition"'
+    - '"Allow"'
+  failed:
+    errorCode|exists: true
+  condition: selection and not part and not failed
+falsepositives:
+- None is known
+level: medium

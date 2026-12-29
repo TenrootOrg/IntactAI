@@ -575,7 +575,7 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
     let ts = r.targets();
     let ch = r.changes(&ts);
     let who = r.text(&["initiatedby.user.userprincipalname", "initiatedby.app.displayname", "userid", "initiatedby.app.serviceprincipalid",
-                       "initiatedby.user.id", "identity"]);
+                       "initiatedby.user.id", "identity", "initiatedby"]);
     let who_low = lower(&who);
     let ids: Vec<String> = ["initiatedby.user.id", "initiatedby.app.serviceprincipalid", "initiatedby.user.userprincipalname", "userid"].iter()
         .map(|k| lower(&r.text(&[k]))).filter(|s| !s.is_empty()).collect();
@@ -612,6 +612,9 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
         if role.is_empty() {
             role = ts.iter().find(|t| lower(&t.text("type")) == "role" && !t.text("displayname").is_empty()).map(|t| t.text("displayname")).unwrap_or_default();
         }
+        if role.is_empty() {
+            role = r.text(&["rolename"]);                  // a query that made its own columns
+        }
         let mut seen: Vec<String> = ["roletemplateid", "roleobjectid", "rolewellknownobjectname"].iter().map(|k| lower(new(k))).collect();
         seen.extend(mine.iter().cloned());
         seen.push(lower(&role));
@@ -641,9 +644,10 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
         act = "temporary-pass-created";
     } else if low == "consent to application" || low == "add delegated permission grant" {
         // The second is what a consent writes beside it -- and all that is written when a program creates the grant itself.
+        let own = r.text(&["permissions", "scopes", "scope"]);
         let (scopes, everybody) = if low.starts_with('c') { (new("consentactionpermissions"), lower(new("consentcontextisadminconsent")) == "true") }
             else { (new("delegatedpermissiongrantscope"), lower(new("delegatedpermissiongrantconsenttype")) == "allprincipals") };
-        let got = permissions(scopes);
+        let got = permissions(if scopes.is_empty() { &own } else { scopes });
         act = if everybody { "consent-admin" } else { "consent-user" };
         set("intact.permission", got.as_str().into());
         set("intact.permission_tier", if got.is_empty() { "other" } else { "data" }.into());
@@ -678,6 +682,9 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
     let mut category = or_empty(r.get(&["properties.category"]).filter(|v| v.truthy()).or_else(|| r.get(&["category"]))).into_owned();
     if matches!(category.as_str(), "" | "AuditLogs") {
         category = category_of(&lower(&r.text(&["extendedauditeventcategory"]))).into();
+    }
+    if category.is_empty() && act.starts_with("role-") {
+        category = "RoleManagement".into();
     }
     if act == "role-activated" {
         // An eligible administrator starting work is no new administrator: SigmaHQ's high rule must not

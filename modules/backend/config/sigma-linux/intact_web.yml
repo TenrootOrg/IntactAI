@@ -1973,3 +1973,27 @@ detection:
 falsepositives:
 - An administrator who repairs the server
 level: medium
+---
+title: Attack on the Web Page of a Camera, Router or Storage Box
+id: 0cfc8713-0cdb-553d-b75f-d52fccf99686
+status: experimental
+description: The request goes to a page of a device (camera, router, network storage, web service) that has a known hole. Botnets send it to every address. The server answered, so make sure that this device
+  is up to date and that its page is not on the internet.
+references:
+- https://www.fortinet.com/blog/threat-research/multi-functional-linux-botnet-evooo1bot
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: ^/(?:sdk/weblanguage|ztp/cgi-bin/handler|cgi-bin/account_mgr\.cgi\?.*cmd=cgi_user_add|cgi-bin/nas_sharing\.cgi|fileupload/toolsany|gponform/diag_form|boaform/admin/formlogin|hnap1/?$|setup\.cgi\?.*next_file=netgear|picsdesc\.xml|wanipcn\.xml|goform/(?:set_limitclient_cfg|setmac|formsetsafewanwebman)|cgi-bin/supervisor/|language/swedish)
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- The owner of the device uses this page
+level: medium

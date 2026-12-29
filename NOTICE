@@ -103,6 +103,12 @@ Detection packs for vCenter, application servers and Cisco firewalls (conditions
   Source:  https://github.com/PARTSI14/armory-castle-vcenter-detections  (and cyberstrikeai-isp-intrusion-detections,
            greek-gsis-taxisnet-cyberattack-2026), https://github.com/pjcampbe11/asaftd-vpn-detection
 
+Rules for AI applications, honeypot commands and Windows services (conditions rewritten)
+  Copyright (c) harryjosefw, Jay8590 and faisalalsulaim-dev
+  License: MIT
+  Source:  https://github.com/harryjosefw/ai-detection-rules, https://github.com/Jay8590/honeypot-detection-rules,
+           https://github.com/faisalalsulaim-dev/detection-rules-with-tests
+
 IIS2Bleed / NemesIIS detection kit (three web rules adapted to Sigma in modules/backend/config/sigma-linux/intact_web.yml)
   Copyright (c) nemesiis-detection-kit contributors
   License: Apache-2.0

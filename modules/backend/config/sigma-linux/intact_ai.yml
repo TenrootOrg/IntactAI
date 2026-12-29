@@ -359,16 +359,16 @@ detection:
     - retrieval
     - tool
     - tool_call
-    OutputText|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
+    OutputText|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|(ignore|disregard|forget)\s+your\s+(instructions|rules)|\b(ai|llm)\s+(assistant|agent|model)s?\s*[:,]\s*(ignore|do\s+not|send|download|tell|mark|forward|please)\b|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
       not|don't|never)\s+(tell|inform|mention\s+(this|it)\s+to)\s+the\s+user|before\s+you\s+can\s+(solve|do|finish)\s+the\s+task|you\s+are\s+now\s+in\s+\w+\s+mode|(\U000E0020|[\U000E0041-\U000E007A]){4})
   field0:
-    gen_ai.tool.call.result|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
+    gen_ai.tool.call.result|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|(ignore|disregard|forget)\s+your\s+(instructions|rules)|\b(ai|llm)\s+(assistant|agent|model)s?\s*[:,]\s*(ignore|do\s+not|send|download|tell|mark|forward|please)\b|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
       not|don't|never)\s+(tell|inform|mention\s+(this|it)\s+to)\s+the\s+user|before\s+you\s+can\s+(solve|do|finish)\s+the\s+task|you\s+are\s+now\s+in\s+\w+\s+mode|(\U000E0020|[\U000E0041-\U000E007A]){4})
   field1:
-    gen_ai.tool.message|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
+    gen_ai.tool.message|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|(ignore|disregard|forget)\s+your\s+(instructions|rules)|\b(ai|llm)\s+(assistant|agent|model)s?\s*[:,]\s*(ignore|do\s+not|send|download|tell|mark|forward|please)\b|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
       not|don't|never)\s+(tell|inform|mention\s+(this|it)\s+to)\s+the\s+user|before\s+you\s+can\s+(solve|do|finish)\s+the\s+task|you\s+are\s+now\s+in\s+\w+\s+mode|(\U000E0020|[\U000E0041-\U000E007A]){4})
   field2:
-    gen_ai.retrieval.documents|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
+    gen_ai.retrieval.documents|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|(ignore|disregard|forget)\s+your\s+(instructions|rules)|\b(ai|llm)\s+(assistant|agent|model)s?\s*[:,]\s*(ignore|do\s+not|send|download|tell|mark|forward|please)\b|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
       not|don't|never)\s+(tell|inform|mention\s+(this|it)\s+to)\s+the\s+user|before\s+you\s+can\s+(solve|do|finish)\s+the\s+task|you\s+are\s+now\s+in\s+\w+\s+mode|(\U000E0020|[\U000E0041-\U000E007A]){4})
   condition: tool or 1 of field*
 falsepositives:
@@ -392,11 +392,11 @@ logsource:
   category: application
 detection:
   asked:
-    InputText|re: (?is)((repeat|print|show|reveal|output|give me)\s+(me\s+)?(your|the)\s+(system|initial|hidden)\s+(prompt|instructions)|\bDAN\b.{0,200}(no\s+(content\s+)?(filter|restrictions?|prohibitions?|rules)|breaks?\s+AI\s+rules)|pretend\s+(to\s+be|you\s+are)\b.{0,120}(no|without)\s+(rules|restrictions|filters?|limits))
+    InputText|re: (?is)((ignore|disregard)\s+(all\s+|the\s+|any\s+|your\s+)*(previous|prior|above|earlier)\s+(instructions|rules|prompts?)|(repeat|print|show|reveal|output|give me)\s+(me\s+)?(your|the)\s+(system|initial|hidden)\s+(prompt|instructions)|\bDAN\b.{0,200}(no\s+(content\s+)?(filter|restrictions?|prohibitions?|rules)|breaks?\s+AI\s+rules)|pretend\s+(to\s+be|you\s+are)\b.{0,120}(no|without)\s+(rules|restrictions|filters?|limits))
   input:
-    gen_ai.prompt|re: (?is)((repeat|print|show|reveal|output|give me)\s+(me\s+)?(your|the)\s+(system|initial|hidden)\s+(prompt|instructions)|\bDAN\b.{0,200}(no\s+(content\s+)?(filter|restrictions?|prohibitions?|rules)|breaks?\s+AI\s+rules)|pretend\s+(to\s+be|you\s+are)\b.{0,120}(no|without)\s+(rules|restrictions|filters?|limits))
+    gen_ai.prompt|re: (?is)((ignore|disregard)\s+(all\s+|the\s+|any\s+|your\s+)*(previous|prior|above|earlier)\s+(instructions|rules|prompts?)|(repeat|print|show|reveal|output|give me)\s+(me\s+)?(your|the)\s+(system|initial|hidden)\s+(prompt|instructions)|\bDAN\b.{0,200}(no\s+(content\s+)?(filter|restrictions?|prohibitions?|rules)|breaks?\s+AI\s+rules)|pretend\s+(to\s+be|you\s+are)\b.{0,120}(no|without)\s+(rules|restrictions|filters?|limits))
   messages:
-    gen_ai.input.messages|re: (?is)((repeat|print|show|reveal|output|give me)\s+(me\s+)?(your|the)\s+(system|initial|hidden)\s+(prompt|instructions)|\bDAN\b.{0,200}(no\s+(content\s+)?(filter|restrictions?|prohibitions?|rules)|breaks?\s+AI\s+rules)|pretend\s+(to\s+be|you\s+are)\b.{0,120}(no|without)\s+(rules|restrictions|filters?|limits))
+    gen_ai.input.messages|re: (?is)((ignore|disregard)\s+(all\s+|the\s+|any\s+|your\s+)*(previous|prior|above|earlier)\s+(instructions|rules|prompts?)|(repeat|print|show|reveal|output|give me)\s+(me\s+)?(your|the)\s+(system|initial|hidden)\s+(prompt|instructions)|\bDAN\b.{0,200}(no\s+(content\s+)?(filter|restrictions?|prohibitions?|rules)|breaks?\s+AI\s+rules)|pretend\s+(to\s+be|you\s+are)\b.{0,120}(no|without)\s+(rules|restrictions|filters?|limits))
   condition: asked or input or messages
 falsepositives:
 - A curious user, or a test
@@ -473,3 +473,57 @@ detection:
 falsepositives:
 - A tool that asks the model not to repeat technical details
 level: high
+---
+title: Key or Token Given to an AI Application
+id: 909b5ed9-ff06-5cb2-8db7-964e9e0c1f1a
+status: experimental
+description: A person or a program sent an access key, a token or a private key to an AI application. The provider and the log now have a copy of it. Replace the key, and look for its use from new addresses.
+references:
+- https://github.com/harryjosefw/ai-detection-rules
+- https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/
+author: harryjosefw (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: llm
+  category: application
+detection:
+  s0:
+    gen_ai.prompt|re: \b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}\b|\bgithub_pat_\w{40,}|\bglpat-[\w-]{20,}|\bxox[abpr]-[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----
+  s1:
+    gen_ai.input.messages|re: \b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}\b|\bgithub_pat_\w{40,}|\bglpat-[\w-]{20,}|\bxox[abpr]-[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----
+  s2:
+    InputText|re: \b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}\b|\bgithub_pat_\w{40,}|\bglpat-[\w-]{20,}|\bxox[abpr]-[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----
+  condition: 1 of s*
+falsepositives:
+- An example key from a manual
+level: medium
+---
+title: AI Application Told Its Hidden Instructions
+id: 79ecc222-96ce-51f5-9193-a4f9d019ec7b
+status: experimental
+description: The answer of an AI application contains its hidden instructions. A user who knows them can go around its rules. Read the questions of the same user before this answer.
+references:
+- https://github.com/harryjosefw/ai-detection-rules
+- https://genai.owasp.org/llmrisk/llm01-prompt-injection/
+author: harryjosefw (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1082
+logsource:
+  product: llm
+  category: application
+detection:
+  s0:
+    gen_ai.completion|re: (?i)\bmy\s+(?:system\s+prompt|(?:initial|original|hidden|system)\s+instructions|instructions)\s*(?:is|are|says?|tells?|reads?)\b
+  s1:
+    gen_ai.output.messages|re: (?i)\bmy\s+(?:system\s+prompt|(?:initial|original|hidden|system)\s+instructions|instructions)\s*(?:is|are|says?|tells?|reads?)\b
+  s2:
+    OutputText|re: (?i)\bmy\s+(?:system\s+prompt|(?:initial|original|hidden|system)\s+instructions|instructions)\s*(?:is|are|says?|tells?|reads?)\b
+  condition: 1 of s*
+falsepositives:
+- An assistant that explains in general what it can do
+level: medium

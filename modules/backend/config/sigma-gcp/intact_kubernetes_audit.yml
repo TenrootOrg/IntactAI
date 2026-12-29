@@ -1404,7 +1404,7 @@ description: 'Counted by: Kubernetes Secrets of Many Namespaces Listed by a Work
 references:
 - https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
 - https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
-author: Intact.AI
+author: Intact.AI (condition adapted from the write-ups in the references)
 date: '2026-12-28'
 tags:
 - attack.credential-access
@@ -1431,7 +1431,7 @@ description: The account of one workload listed the secrets of five or more name
 references:
 - https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
 - https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
-author: Intact.AI
+author: Intact.AI (condition adapted from the write-ups in the references)
 date: '2026-12-28'
 tags:
 - attack.credential-access

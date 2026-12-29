@@ -3438,3 +3438,411 @@ correlation:
 falsepositives:
 - A backup of the settings of a developer
 level: high
+---
+title: Shell Sent to Another Computer Through a Named Pipe
+id: db2e3ebc-9c51-5ffc-af74-9e994a0ed51e
+status: experimental
+description: The command makes a named pipe and connects a shell with netcat. Another computer then controls this one. Isolate the computer.
+references:
+- https://unit42.paloaltonetworks.com/ai-campaign-targets-linux-infrastructure
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.command-and-control
+- attack.t1059.004
+- attack.t1095
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: mk(?:fifo|nod)\s+\S+.*\b(?:ba|da|z|k)?sh\s+-i\b.*\|\s*(?:nc|ncat|netcat|openssl|telnet|busybox\s+nc)\b
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Hidden Program Gets the Rights of Root
+id: 13137002-40e5-5ef5-a267-79df0ed1aa78
+status: experimental
+description: A command gave the "set user" right to a hidden file. Everybody who starts this file has the rights of root. Attackers leave such a file as a way back.
+references:
+- https://unit42.paloaltonetworks.com/ai-campaign-targets-linux-infrastructure
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1548.001
+- attack.t1564.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \bchmod\s+(?:-\S+\s+)*(?:[ugoa]*\+[rwx]*s[rwxst]*|[2467][0-7]{3})\s+.*/\.[^/\s]+(?:\s|$)
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Hidden Program Started From a System Folder
+id: d202e44f-0614-5cc1-b558-e1ce1fc47f1e
+status: experimental
+description: A program with a hidden name (it starts with a dot) ran from a folder for programs or libraries of the system. No package installs such a program. Attackers hide their tools there.
+references:
+- https://unit42.paloaltonetworks.com/ai-campaign-targets-linux-infrastructure
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1564.001
+- attack.t1036.005
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    Image|re: ^/(?:usr/(?:local/)?)?(?:s?bin|lib(?:32|64|exec)?|games|share)/(?:[^.][^/]*/)*\.[^/]+$
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: PHP Told by a Command to Load a File Before Each Page
+id: cc89f78b-f822-5083-b726-e43cc34714ac
+status: experimental
+description: A command changed the PHP option auto_prepend_file. PHP then runs this file with each page. Attackers put their web shell there, and no page shows it. Read the PHP settings and the file.
+references:
+- https://unit42.paloaltonetworks.com/ai-campaign-targets-linux-infrastructure
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1505.003
+- attack.t1546
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  what:
+    CommandLine|re: auto_(?:prepend|append)_file\s*=?
+  how:
+    CommandLine|re: \b(?:sed\s+-\S*i|tee|echo|printf|cat\s*>)|>>?\s*\S+\.(?:ini|conf|htaccess)
+  condition: what and how
+falsepositives:
+- An administrator installs a web firewall that uses this option
+level: high
+---
+title: The Command sudo Replaced by Another Program
+id: 25e3a4ee-8938-5118-9107-615a8c538302
+status: experimental
+description: A command wrote an alias or a function with the name sudo into the start file of a shell. The next person who uses sudo gives the password to the program of the attacker.
+references:
+- https://unit42.paloaltonetworks.com/ai-campaign-targets-linux-infrastructure
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1056
+- attack.t1546.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:\balias\s+(?:sudo|su|ssh|passwd)\s*=|\bfunction\s+(?:sudo|su|ssh|passwd)\b|\b(?:sudo|su|passwd)\s*\(\)\s*\{).*>>?|>>?.*\balias\s+(?:sudo|su|ssh|passwd)\s*=
+  condition: selection
+falsepositives:
+- A person who wants the usual alias "sudo " with a space
+level: high
+---
+title: Time of a Web Page or Program Changed by Command
+id: bbfb6cdd-6d49-511c-a56f-3f04f5959488
+status: experimental
+description: A command gave an older time to a web page or a program file. Attackers do this so that a search for new files does not find their file.
+references:
+- https://unit42.paloaltonetworks.com/ai-campaign-targets-linux-infrastructure
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.006
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \btouch\s+(?:-\w+\s+)*(?:-\w*[tdr]\b|--date|--reference)[=\s].*(?:\.(?:php\d?|phtml|jspx?|aspx?|so|ko|py|pl|cgi)\b|/s?bin/|/lib(?:64)?/|/var/www/)
+  condition: selection
+falsepositives:
+- A build script that gives all files the same time
+level: medium
+---
+title: Password for SSH Given in the Command
+id: d3647e8d-b93f-52fc-9366-99afa7ef8034
+status: experimental
+description: The program sshpass signed in to another computer with a password in the command. Every user of this computer can read it. Attackers go from server to server in this way. Change the password.
+references:
+- https://unit42.paloaltonetworks.com/ai-campaign-targets-linux-infrastructure
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.credential-access
+- attack.t1021.004
+- attack.t1552.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \bsshpass\s+-(?:p|e|f)
+  condition: selection
+falsepositives:
+- A script of an administrator
+level: medium
+---
+title: Script From a Bare Address Run Without a File
+id: 86fd66c9-3bd6-5198-82ab-2e79cf76b4fa
+status: experimental
+description: A command loads a script from a server that has only an address and no name, and gives it directly to a shell. Botnets and miners install themselves in this way.
+references:
+- https://www.fortinet.com/blog/threat-research/multi-functional-linux-botnet-evooo1bot
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.command-and-control
+- attack.t1105
+- attack.t1059.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \b(?:wget|curl)\b[^|;]*https?://\d{1,3}(?:\.\d{1,3}){3}[^|;]*(?:\|\|[^|;]*)?\)?\s*\|\s*(?:\S*/)?(?:ba|da|z|a)?sh\b
+  condition: selection
+falsepositives:
+- An installation from a server in the own network
+level: high
+---
+title: Search for a Trap Computer
+id: da18a981-ff9f-5826-811e-d68964fb6905
+status: experimental
+description: A command looked for the folders of a honeypot (a trap for attackers). Only attackers and their programs do this after they signed in.
+references:
+- https://www.fortinet.com/blog/threat-research/multi-functional-linux-botnet-evooo1bot
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1497.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: /(?:opt|home|srv)/(?:cowrie|kippo|dionaea|honeyd|tpot)\b
+  condition: selection
+falsepositives:
+- The computer is a honeypot of the company
+level: high
+---
+title: Search for Key and Password Files by Command
+id: 7efdbcb5-af76-5316-867b-d94c45db1f5a
+status: experimental
+description: A command looked in many folders for files with keys or passwords (for example id_rsa, .env or a password safe). Attackers do this first on a new computer. Look at what the same user opened
+  after it.
+references:
+- https://github.com/5h1v500r7a/threat-detection-lab
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1552.001
+- attack.t1552.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \bfind\b.*-i?name\s+['\"]?\*?(?:id_(?:rsa|dsa|ecdsa|ed25519)|\.?[\w*]*\.(?:kdbx|ppk|ovpn)|wallet\.dat|\.aws|\.git-credentials|credentials(?:\.json)?|\.env|\.pgpass|\.htpasswd)
+  condition: selection
+falsepositives:
+- A script that looks for keys that somebody forgot
+level: medium
+---
+title: Search for Other Coin Miners
+id: 881ba027-5e3e-5aa1-871a-999afbf8c4e7
+status: experimental
+description: A command looked for the programs of coin miners, or stopped them. Attackers do this so that only their own miner uses the processor. If no administrator did this, look for a new miner.
+references:
+- https://github.com/Jay8590/honeypot-detection-rules
+author: Jay8590 (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.impact
+- attack.t1057
+- attack.t1496.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \b(?:ps\s+-?\w+.*grep|pgrep|pkill|killall)\b.*(?:xmrig|kinsing|kdevtmpfsi|kthreaddi|minerd|cpuminer|c3pool|nanominer|\[Mm\]iner|cryptonight|sysrv)
+  condition: selection
+falsepositives:
+- An administrator removes a miner
+level: high
+---
+title: Session Files of a Chat Program Taken
+id: 6b1bd143-4d57-557e-94e1-fc581e037282
+status: experimental
+description: A command read the folder in which Telegram keeps the open session. With a copy of it, another person has the account without a password. End all sessions of the account.
+references:
+- https://github.com/Jay8590/honeypot-detection-rules
+author: Jay8590 (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1539
+- attack.t1005
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: TelegramDesktop/tdata|D877F783D5D3EF8C
+  condition: selection
+falsepositives:
+- A person who moves to a new computer
+level: high
+---
+title: Search for a Mobile Modem to Send Messages
+id: 0d0d71d7-2157-5fa6-b0c3-25e2d0ff03c3
+status: experimental
+description: A command looked for a mobile modem or a program that sends text messages. Attackers use such a computer for fraud with text messages.
+references:
+- https://github.com/Jay8590/honeypot-detection-rules
+author: Jay8590 (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1120
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: /dev/ttyGSM|/dev/ttyUSB-mod|/var/spool/sms|\b(?:locate|which|whereis|ls|find)\b.*\b(?:smsd|qmuxd|D877)
+  condition: selection
+falsepositives:
+- A computer that sends messages with a modem
+level: medium
+---
+title: Web Application Read Its Own Password File by Command
+id: f3ac1f96-3aa8-5cf3-b7ac-872d9330ad03
+status: experimental
+description: A command that a web or application server started read a settings file with passwords, for example of the database. The application reads this file without a command. An attacker controls
+  the application. Replace the passwords in the file.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/05/22/from-edge-appliance-to-enterprise-compromise-multi-stage-linux-intrusion-via-f5-and-confluence/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  by:
+    ParentImage|re: /(?:java|httpd|apache2|nginx|php-fpm[\d.]*|php[\d.]*|node|gunicorn|uwsgi|catalina\.sh)$
+  what:
+    CommandLine|re: \b(?:cat|less|more|head|tail|grep|strings|cp|base64|xxd|awk|sed)\b.*(?:confluence\.cfg\.xml|dbconfig\.xml|/conf/server\.xml|/setenv\.sh|wp-config\.php|/config/database\.(?:yml|php)|settings\.php|/\.env\b|application(?:-\w+)?\.(?:yml|yaml|properties)|configuration\.php|/etc/shadow)
+  condition: by and what
+falsepositives:
+- A start script of the application
+level: high
+---
+title: Script Outside of Its Package Started by a Node Program
+id: 1e83f08c-c0d0-55ba-a21d-93d96625ccec
+status: experimental
+description: A program from the folder node_modules started a script in a data folder of the user or in a temporary folder. A package keeps its scripts in its own folder. Worms in packages put their second
+  part there. Read the script.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1195.002
+- attack.t1059.007
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  by:
+    ParentCommandLine|re: /node_modules/
+  what:
+    Image|re: /(?:node|bun|deno|python[\d.]*)$
+    CommandLine|re: \s(?:/home/[^/]+|/root|~)/(?:\.local/share|\.config|\.cache)/[^/ ]+/[^/ ]+\.(?:m?js|cjs|py)\b|\s/(?:tmp|dev/shm|var/tmp)/\S+\.(?:m?js|cjs|py)\b
+  condition: by and what
+falsepositives:
+- A tool that writes a script and starts it
+level: medium
+---
+title: Start File of a User Written by a Script Program
+id: 97cbfcbc-833f-5ce5-a2c8-10bf3ceb0f27
+status: experimental
+description: A script program (for example node or python) wrote a service file into the folder of a user. The service then starts with each sign-in. Worms in packages stay on a computer in this way. Read
+  the file and the program that it starts.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1543.002
+logsource:
+  category: file_event
+  product: linux
+detection:
+  selection:
+    TargetFilename|re: /\.config/(?:systemd/user/[^/]+\.(?:service|timer)|autostart/[^/]+\.desktop)$
+    Image|re: /(?:node|bun|deno|python[\d.]*|perl|ruby|php[\d.]*|curl|wget)$
+  condition: selection
+falsepositives:
+- The installation of a tool for the user
+level: medium
+---
+title: Script Placed in the Settings Folder of an Editor or AI Agent
+id: 3141c111-ba87-53de-b92c-f4f7f7a057ea
+status: experimental
+description: A script program wrote a script directly into the settings folder of an editor or an AI agent in a project. The editor can start it when a person opens the project. Worms in packages spread
+  in this way. Read the script and the settings next to it.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1546
+- attack.t1195.002
+logsource:
+  category: file_event
+  product: linux
+detection:
+  selection:
+    TargetFilename|re: /\.(?:claude|vscode|cursor|kiro|windsurf|gemini)/[^/]+\.(?:[mc]?js|sh|py)$
+    Image|re: /(?:node|bun|deno|python[\d.]*|perl|curl|wget|git)$
+  condition: selection
+falsepositives:
+- A team that shares such a script
+level: medium

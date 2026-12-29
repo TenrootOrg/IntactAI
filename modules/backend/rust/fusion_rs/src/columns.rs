@@ -1,5 +1,6 @@
 //! What the columns of a log mean, and its rows' fields: `detect_columns`, `normalize`, `native_hits`,
 //! `sigma_event`, `rule_fields` (external_logs.py), cloud_audit.py, gcp_audit.py, server_log.py, saas_audit.py, services/aws/cloudtrail_enrich.py.
+pub mod ai_log;
 pub mod cloud_audit;
 pub mod cloudtrail;
 pub mod db_log;

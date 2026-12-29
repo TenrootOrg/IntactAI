@@ -93,6 +93,13 @@ pub fn rows(ev: &Event) -> Vec<Row> {
         for (k, v) in [("ParentImage", &*image), ("ParentCommandLine", &*line), ("Image", &*exe), ("CommandLine", cmd)] {
             row.set(k, v.into());
         }
+        // What the event says about the file is about the shell, under the names of each product: with it, each command
+        // was a renamed "Cmd.Exe".
+        row.0.retain(|(k, _)| {
+            let k = crate::value::lower(k);
+            !(k.starts_with("processversioninfo") || k.starts_with("process.pe.") || k.starts_with("process.hash.") || k.contains("original_file_name")
+                || matches!(&*k, "originalfilename" | "product" | "company" | "description" | "fileversion" | "hashes" | "imphash" | "md5" | "sha1" | "sha256"))
+        });
         row.set("OriginalFileName", crate::value::Val::Null);
         row
     }).collect()

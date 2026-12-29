@@ -3546,7 +3546,7 @@ detection:
   selection:
     Provider_Name: Service Control Manager
     EventID: 7045
-    ImagePath|re: (?i)\b(?:rustdesk|meshagent|anydesk|supremo|ultraviewer|dwagsvc|dwagent|tacticalrmm|simplehelp|remoting_service|getscreen|aeroadmin|ammyy|action1_agent|netbird|tailscaled|pulseway|level-windows)\b
+    ImagePath|re: (?i)\b(?:rustdesk|meshagent|anydesk|supremo|ultraviewer|dwagsvc|dwagent|tacticalrmm|simplehelp|remoting_service|getscreen|aeroadmin|ammyy|action1_agent|netbird|tailscaled|pulseway|level-windows|screenconnect\.clientservice|goto ?resolve|zohomeeting|zohoassist|zaservice|zohours|ateraagent|srservice|splashtop|dameware|ninjarmmagent|syncro\.service|bomgar|kaseya|remotely_agent|totalsoftwaredeployment)\b
   condition: selection
 falsepositives:
 - The help desk uses this product
@@ -3870,4 +3870,408 @@ detection:
   condition: a or b
 falsepositives:
 - Maintenance of the host
+level: medium
+---
+title: Program Asked for a Service That Reads a Blockchain
+id: bacbf99d-b6a0-54d5-aabe-bbb52096aa87
+status: experimental
+description: A program that is no browser asked for the address of a public service that reads a blockchain (for example an Ethereum gateway or Arweave). Malware keeps the address of its server there, because
+  nobody can delete it. Programs of a company do not need such a service.
+references:
+- https://thedfirreport.com/?p=50191
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1102.001
+logsource:
+  category: dns_query
+  product: windows
+detection:
+  selection:
+    QueryName|re: (?i)(?:^|\.)(?:1rpc\.io|arweave\.net|g8way\.io|llamarpc\.com|publicnode\.com|infura\.io|alchemy\.com|drpc\.org|blockpi\.network|bsc-dataseed\d*\.(?:binance\.org|bnbchain\.org)|cloudflare-eth\.com|merkle\.io|nodies\.app|blastapi\.io|ankr\.com|flashbots\.net)\.?$
+  browser:
+    Image|re: (?i)\\(?:chrome|msedge|msedgewebview2|firefox|brave|opera|iexplore|vivaldi|arc|safari|tor)\.exe$
+  condition: selection and not browser
+falsepositives:
+- A wallet or a project that works with a blockchain
+level: medium
+---
+title: Program of a User Asked for a Storage Service
+id: 8e68e562-6f0d-5eab-b6bd-c57706ce5485
+status: experimental
+description: A program in the folders of a user asked for a cloud storage service that attackers often use for stolen data (for example Wasabi, Backblaze or MEGA). It is no browser. Look at the amount of
+  data that left this computer.
+references:
+- https://thedfirreport.com/?p=50191
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+logsource:
+  category: dns_query
+  product: windows
+detection:
+  selection:
+    QueryName|re: (?i)(?:^|\.)(?:wasabisys\.com|backblazeb2\.com|mega\.(?:nz|io|co\.nz)|userstorage\.mega\.co\.nz|pcloud\.com|put\.io|gofile\.io|filebin\.net|bashupload\.com|transfer\.sh|temp\.sh|file\.io|storjshare\.io|idrivee2\.com)\.?$
+    Image|re: (?i)\\Users\\|\\ProgramData\\|\\Temp\\|\\PerfLogs\\
+  browser:
+    Image|re: (?i)\\(?:chrome|msedge|msedgewebview2|firefox|brave|opera|iexplore|vivaldi|arc|safari|tor)\.exe$
+  condition: selection and not browser
+falsepositives:
+- The company uses this storage service
+level: medium
+---
+title: Program Without a Window in an Autostart Key
+id: 8037c95b-e2f1-5a8c-bad2-1a187bfe2219
+status: experimental
+description: An autostart key starts a program through "conhost --headless". This hides its window. Normal products do not need this. Read the command and collect the files that it names.
+references:
+- https://thedfirreport.com/?p=50191
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1547.001
+- attack.t1564.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  key:
+    CommandLine|re: (?i)\\CurrentVersion\\Run
+  how:
+    CommandLine|re: (?i)\bconhost(?:\.exe)?[\\\"]*\s+--headless
+  condition: key and how
+falsepositives:
+- None is known
+level: high
+---
+title: Hidden Program Written to an Autostart Key
+id: d441524f-c3ec-5a4a-b9c9-01ad8cb9059b
+status: experimental
+description: The value of an autostart key starts a program through "conhost --headless". This hides its window. Normal products do not need this. Read the value and collect the files that it names.
+references:
+- https://thedfirreport.com/?p=50191
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1547.001
+- attack.t1564.003
+logsource:
+  category: registry_set
+  product: windows
+detection:
+  selection:
+    TargetObject|re: (?i)\\CurrentVersion\\Run
+    Details|re: (?i)\bconhost(?:\.exe)?\"?\s+--headless
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Program Placed in the Shared Folder of the Domain
+id: d91c51e5-bca0-54cb-96c8-423365eaa7db
+status: experimental
+description: A program or script was written to SYSVOL or NETLOGON. Every computer of the domain can start it from there. Attackers place ransomware there and start it with a group policy.
+references:
+- https://thedfirreport.com/?p=50191
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1570
+- attack.t1484.001
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection:
+    TargetFilename|re: (?i)\\SYSVOL\\.*\.(?:exe|dll|bat|cmd|ps1|vbs|js|msi)$
+  condition: selection
+falsepositives:
+- An administrator adds a sign-in script
+level: medium
+---
+title: Program Written to the Shared Folder of the Domain Over the Network
+id: 8a6b82db-9f90-5311-bd8d-2e35b2b83a25
+status: experimental
+description: Another computer opened a program or script in SYSVOL or NETLOGON for writing. Every computer of the domain can start it from there. Attackers place ransomware there and start it with a group
+  policy.
+references:
+- https://thedfirreport.com/?p=50191
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1570
+- attack.t1484.001
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 5145
+    ShareName|re: (?i)\\(?:SYSVOL|NETLOGON)$
+    RelativeTargetName|re: (?i)\.(?:exe|dll|bat|cmd|ps1|vbs|js|msi)$
+    AccessMask|re: (?i)^0x(?:[0-9a-f]*[2367abef]|[0-9a-f]*[4-7c-f][0-9a-f])$
+  condition: selection
+falsepositives:
+- An administrator adds a sign-in script
+level: medium
+---
+title: Scheduled Task Added to a Group Policy
+id: 6dfea58f-8e84-59eb-ab32-29cfcb9214b5
+status: experimental
+description: The file with scheduled tasks of a group policy was changed. Such a task runs on every computer of the policy. Attackers start ransomware everywhere in this way. Read the task.
+references:
+- https://thedfirreport.com/?p=50191
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.lateral-movement
+- attack.t1053.005
+- attack.t1484.001
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection:
+    TargetFilename|re: (?i)\\(?:SYSVOL|Policies)\\.*\\Preferences\\ScheduledTasks\\ScheduledTasks\.xml$
+  condition: selection
+falsepositives:
+- A planned change of a policy
+level: medium
+---
+title: Registry Link to the Keys of the Group Policy
+id: 61ac771e-e579-5138-af0b-2e4b451b25b3
+status: experimental
+description: A program made a link in the registry that points to the policy keys of Windows. The system then writes its own values into a protected key. This gives the attacker the rights of the system.
+references:
+- https://www.huntress.com/blog/citrixbleed-2-dragonforce-ransomware
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1068
+- attack.t1112
+logsource:
+  category: registry_set
+  product: windows
+detection:
+  selection:
+    TargetObject|endswith: \SymbolicLinkValue
+    Details|re: (?i)\\(?:Group Policy|GPO-List|Policies|Services|Image File Execution Options)\\
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Foreign Program Started by the Service for Software Installation
+id: 7b2ad6de-79d7-5ed7-ac87-e146de74d4c8
+status: experimental
+description: The Windows service AppMgmt started a program that is not in the Windows folder. A known trick for more rights changes this service so that it starts the program of the attacker as the system.
+references:
+- https://www.huntress.com/blog/citrixbleed-2-dragonforce-ransomware
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1543.003
+- attack.t1068
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  by:
+    ParentCommandLine|re: (?i)-s\s+AppMgmt\b
+  own:
+    Image|re: (?i)^(?:\\|C:\\)(?:Windows\\|Program Files|msiexec\.exe)
+  condition: by and not own
+falsepositives:
+- None is known
+level: high
+---
+title: Service for a Program in a Temporary or Public Folder
+id: 285eb68d-c433-52a7-a442-8069602a08ea
+status: experimental
+description: The Security log shows a new service whose program is in a temporary or public folder. Installers put the program of a service in Program Files. Remote control tools and ransomware use such
+  folders.
+references:
+- https://github.com/faisalalsulaim-dev/detection-rules-with-tests
+author: faisalalsulaim-dev (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1543.003
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4697
+    ServiceFileName|re: (?i)(?:\\Users\\Public\\|%PUBLIC%\\|\\AppData\\Local\\Temp\\|%TEMP%\\|\\Windows\\Temp\\|\\PerfLogs\\|\\ProgramData\\[^\\]+\.exe|\\\$Recycle\.Bin\\)
+  condition: selection
+falsepositives:
+- An installer that uses a service only while it runs
+level: medium
+---
+title: Program in a Temporary Folder Started by a Web Server
+id: a64a433f-97bf-5ce3-a52a-de14935eceb6
+status: experimental
+description: The program of a web server started a program in a temporary or public folder. A web server does not install programs. An attacker sent this file through a weakness of the web application.
+  Isolate the server.
+references:
+- https://thedfirreport.com/?p=43853
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1105
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  by:
+    ParentImage|re: (?i)\\(?:w3wp|httpd|nginx|tomcat\d*w?|php-cgi|php-fpm|ws_tomcatservice|umworkerprocess)\.exe$
+  what:
+    Image|re: (?i)^[A-Z]:\\(?:.*\\)?(?:Temp|Tmp|Users\\Public|PerfLogs)\\.*\.exe$
+  own:
+    Image|re: (?i)\\(?:Microsoft\.NET|dotnet)\\
+  condition: by and what and not own
+falsepositives:
+- A web application that unpacks its own helper program
+level: high
+---
+title: Attack on the Password of a Domain Controller by Command
+id: a9ed8b06-554d-5707-bef1-cb0550b4020e
+status: experimental
+description: 'The command has the form of a tool for the weakness Zerologon (CVE-2020-1472): the name of a domain controller, its computer account and a command. If it works, the attacker controls the domain.
+  Look at the domain controller immediately.'
+references:
+- https://thedfirreport.com/?p=43853
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.credential-access
+- attack.t1210
+- attack.t1068
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)\\?\bzero(?:logon)?[\w-]*\.(?:exe|py)\b.*\S\$|\s[\w-]+\s+[\w-]+\$\s+administrator\s+-c\s
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Saved Passwords of a Browser Written to a File
+id: 5afe12dc-0d7a-57ad-be13-e2910ab5590f
+status: experimental
+description: A browser wrote all its saved passwords to a file. Each person who has this file can read them. On a server, or with an account of an administrator, attackers do this.
+references:
+- https://arcticwolf.com/?p=133342
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.003
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection:
+    TargetFilename|re: '(?i)\\(?:Chrome|Google Chrome|Microsoft Edge|Edge|Brave|Opera|Firefox)?[ _-]?(?:Passwords?|logins)(?: \(\d+\))?\.csv$'
+    Image|re: (?i)\\(?:chrome|msedge|brave|firefox|opera)\.exe$
+  condition: selection
+falsepositives:
+- A person who moves to a password safe
+level: medium
+---
+title: SSH Makes a Way Into the Network
+id: b9fb0a2f-cb4b-5a7c-8fb8-86c1c8d381ef
+status: experimental
+description: The program ssh opened a proxy on this computer (option -D). Every program can then send its traffic through the other computer. Attackers use this to go around the firewall.
+references:
+- https://arcticwolf.com/?p=133342
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1572
+- attack.t1090
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  what:
+    Image|endswith:
+    - \ssh.exe
+    - \plink.exe
+  how:
+    CommandLine|re: \s-\w*D\s*(?:[\w.]+:)?\d{2,5}\b
+  condition: what and how
+falsepositives:
+- An administrator who opens web pages of a closed network
+level: medium
+---
+title: File With the Name of a Ransom Note
+id: 2e3d61b7-cde7-5ef9-bc20-cdd34540a119
+status: experimental
+description: A new file has a name that ransomware gives to its message, for example "RESTORE FILES.html". Read the file. If it asks for money, isolate the computer at once and look for encrypted files.
+references:
+- https://thedfirreport.com/?p=43853
+- https://arcticwolf.com/?p=133342
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection:
+    TargetFilename|re: (?i)\\[^\\]*(?:how[ _-]?to[ _-]?(?:decrypt|restore|recover|back)|(?:restore|recover|decrypt|unlock)[ _-]?(?:my|your|all)?[ _-]?files|decryption[ _-]?(?:info|instructions?|note)|files?[
+      _-]?(?:are[ _-]?)?encrypted|your[ _-]?data[ _-]?(?:is|was)[ _-]?(?:stolen|encrypted))[^\\]*\.(?:txt|html?|hta|rtf)$
+  own:
+    TargetFilename|re: (?i)\\(?:docs?|help|node_modules|site-packages|Program Files[^\\]*)\\
+  condition: selection and not own
+falsepositives:
+- A manual about backups
+level: medium
+---
+title: Settings of the Remote Tool MeshAgent Written
+id: 11ac0dfc-a9f0-5535-80fe-1867757fa7f0
+status: experimental
+description: A program wrote the settings file of MeshAgent (.msh). This tool gives another person full control of the computer. Attackers use it with a changed name. Ask the IT team if they use it.
+references:
+- https://arcticwolf.com/?p=133342
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1219
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection:
+    TargetFilename|re: (?i)\\[^\\]+\.msh$
+  own:
+    TargetFilename|re: (?i)\\(?:gmsh|mesh(?:es)?|cad|models?)\\
+  condition: selection and not own
+falsepositives:
+- The IT team uses this tool; a program for 3D models
 level: medium
