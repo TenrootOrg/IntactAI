@@ -303,6 +303,18 @@ plan_build() {
                 PLAN_ACTION[$m]="upgrade"
                 continue
             fi
+            # Presidio has no container between reports, so its pin says nothing
+            # about its image: a docker prune deleted it from a server, and each
+            # later upgrade to the same version planned a noop. Only an answer
+            # from docker counts; no answer is not a missing image.
+            local found
+            if [[ "$m" == presidio ]] \
+               && found="$("${DOCKER_BIN:-docker}" images -q "intact-presidio:${target}" 2>/dev/null)" \
+               && [[ -z "$found" ]]; then
+                log_warn "  ${m}: already at ${target}, but its image is missing — installing it again"
+                PLAN_ACTION[$m]="upgrade"
+                continue
+            fi
             # The operator explicitly asked for this one to be re-applied.
             #
             # --only is NOT that request: it is checked further up, and a
