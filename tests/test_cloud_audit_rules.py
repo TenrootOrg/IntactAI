@@ -347,7 +347,8 @@ class OverTime(Case):
         self.assertEqual(self.found(*keys(9)), {})
         gone = lambda n: [azure("Microsoft.Storage/storageAccounts/delete", f"/s/acc{i}", T % (i // 3, i % 3)) for i in range(n)]  # noqa: E731
         self.assertFires("Many Azure Resources Deleted Within 15 Minutes", "medium", *gone(20))
-        self.assertEqual(self.found(*gone(19)), {})
+        self.assertEqual(self.found(*gone(19)), {"Many Azure Storage Accounts Deleted Within 15 Minutes": "high"})
+        self.assertEqual(self.found(*gone(14)), {})
 
     def test_directory_mapped_through_graph(self):
         def g(path, i, ua="python-requests/2.32"):
