@@ -59,7 +59,6 @@
                                 <h3 class="text-lg font-semibold text-white">System Actions</h3>
                                 <p class="text-sm text-gray-400">This list shows maintenance, upgrades, packages, support bundles, case export and import, decision-model scores, uploads of memory symbol tables, purges and saved settings.</p>
                             </div>
-                            <button @click="$store.settings.loadActions()" class="px-3 py-1.5 text-sm bg-gray-700 hover:bg-gray-600 text-gray-200 rounded">↻ Refresh</button>
                         </div>
                         <template x-if="$store.settings.actionsLoading">
                             <p class="text-sm text-gray-400">Intact gets the list of actions…</p>
@@ -445,6 +444,7 @@
                          The Dashboard banner opens this tab with the show-security event. -->
                     <div x-show="settingsTab === 'security'" data-needs="settings" x-data="securityPanel()" x-transition
                          @show-security.window="settingsTab = 'security'; load()"
+                         x-init="$watch('settingsTab', t => t === 'security' && load())"
                          id="security-panel" class="space-y-4">
                         <div class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                             <div class="flex items-center justify-between mb-4">
@@ -452,7 +452,6 @@
                                     <h3 class="text-lg font-semibold text-white">Audit forwarding</h3>
                                     <p class="text-gray-400 text-sm">Forward each audit log entry to an external SIEM or syslog server (RFC 5424 format, JSON content).</p>
                                 </div>
-                                <button type="button" @click="load()" class="bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded text-sm">Refresh</button>
                             </div>
                             <form @submit.prevent="save()" class="flex flex-wrap items-center gap-3 p-3 bg-gray-900 rounded-lg border border-gray-700">
                                 <label class="flex items-center gap-2 text-sm text-gray-300">
@@ -604,7 +603,7 @@
                                     <p class="text-gray-400 text-sm">Alerts from the audit log: repeated failed sign-ins, lockouts, new Admins, two-step login set to off, and refused requests.</p>
                                 </div>
                                 <label class="flex items-center gap-2 text-sm text-gray-300 whitespace-nowrap">
-                                    <input type="checkbox" x-model="unackedOnly" @change="load()" class="w-4 h-4 rounded bg-gray-700 border-gray-600 text-blue-500 cursor-pointer">
+                                    <input type="checkbox" x-model="unackedOnly" @change="loadAlerts()" class="w-4 h-4 rounded bg-gray-700 border-gray-600 text-blue-500 cursor-pointer">
                                     Unacknowledged only
                                 </label>
                             </div>
@@ -654,7 +653,7 @@
                                 <h3 class="text-lg font-semibold text-white">Logs</h3>
                                 <p class="text-sm text-gray-400">The container log of each service. Intact masks passwords, keys and tokens. A log updates only while it is open.</p>
                             </div>
-                            <button @click="$store.settings.loadSystemLogs()" class="px-3 py-1.5 text-sm bg-gray-700 hover:bg-gray-600 text-gray-200 rounded">↻ Refresh</button>
+                            <button @click="$store.settings.loadSystemLogs()" class="bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded text-sm">Refresh</button>
                         </div>
                         <template x-if="$store.settings.systemLogsLoading && !$store.settings.systemLogs.length">
                             <p class="text-sm text-gray-400">Intact gets the list of logs…</p>
@@ -981,7 +980,7 @@
                                 <div class="flex items-center justify-between mb-3">
                                     <div>
                                         <h4 class="text-white font-medium">Import Upgrade Package</h4>
-                                        <p class="text-gray-400 text-sm">Upload the release bundle or all its module files together. Then select the modules to apply.</p>
+                                        <p class="text-gray-400 text-sm">Upload the release bundle, or all its module files together. Then select the modules to upgrade.</p>
                                     </div>
                                     <input type="file" id="upgrade-package-input" accept=".tar,.tar.gz,.tgz" multiple class="hidden" @change="$store.settings.importUpgradePackage($event)">
                                     <button @click="document.getElementById('upgrade-package-input').click()" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm flex items-center justify-center gap-2 w-44">
@@ -1003,7 +1002,7 @@
                                  @keydown.escape.window="$store.settings.showApplyPackageModal && $store.settings.closeApplyPackageModal()">
                                 <div class="bg-gray-800 rounded-lg p-6 w-full max-w-lg border border-gray-700 shadow-xl max-h-[90vh] flex flex-col" @click.stop>
                                     <div class="flex items-center justify-between mb-4">
-                                        <h3 class="text-xl font-bold text-white">Apply Uploaded Package</h3>
+                                        <h3 class="text-xl font-bold text-white">Upgrade from a package</h3>
                                         <button @click="$store.settings.closeApplyPackageModal()" class="text-gray-400 hover:text-white">
                                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
                                         </button>
@@ -1107,7 +1106,7 @@
                                         <button @click="$store.settings.applyUploadedPackage()"
                                                 :disabled="$store.settings.applying || !$store.settings.applySelectedModules.length"
                                                 class="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 px-4 py-2 rounded text-sm font-medium">
-                                            <span x-show="!$store.settings.applying">Apply</span>
+                                            <span x-show="!$store.settings.applying">Upload and upgrade</span>
                                             <span x-show="$store.settings.applying">In progress…</span>
                                         </button>
                                     </div>
@@ -1284,14 +1283,11 @@
                                     <label class="block text-xs text-gray-400 mb-1">Server URL</label>
                                     <input type="text" x-model="$store.settings.config.agentic.offline_llm.url"
                                            @change="$store.settings.loadOfflineModels()"
-                                           :placeholder="$store.settings.config.agentic.offline_llm.provider === 'openai-compatible' ? 'http://litellm-host:4000 (paste the address your server shows)' : 'http://ollama-host:11434'"
-                                           title="The address of the LLM server as the INTACT BACKEND sees it, not your browser. 'localhost' does not work. For a server on the same docker network, use the container name (e.g. http://intact_ollama:11434). For other servers, use the LAN IP."
+                                           :placeholder="$store.settings.config.agentic.offline_llm.provider === 'openai-compatible' ? 'http://litellm.example:4000' : 'http://ollama.example:11434'"
+                                           title="Intact connects to this address, not your browser. If the server is a container on the Docker network of Intact, enter the container name: http://intact_ollama:11434"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
-                                    <p x-show="/^https?:\/\/(localhost|127\.0\.0\.1)/i.test($store.settings.config.agentic.offline_llm.url || '')"
-                                       x-transition class="text-[11px] text-yellow-600 mt-1">
-                                        "localhost" does not work here. Use the
-                                        container name or the LAN IP of the server.
-                                    </p>
+                                    <p class="text-xs mt-1"
+                                       :class="/^https?:\/\/(localhost|127\.0\.0\.1)/i.test($store.settings.config.agentic.offline_llm.url || '') ? 'text-yellow-400' : 'text-gray-500'">Enter the network address of the server. "localhost" does not work.</p>
                                     <!-- The address as the platform showed it is enough (with or without
                                          /v1, a full endpoint, Open WebUI's /api): the backend asks the
                                          server where its API is. This shows what it found. -->
@@ -2010,9 +2006,10 @@
                                 <div class="grid grid-cols-3 gap-3">
                                     <div>
                                         <label class="block text-xs text-gray-400 mb-1">Server URL</label>
-                                        <input type="text" x-model="$store.settings.config.agentic.decision_model.url" placeholder="http://decision-host:8080/v1/systemone"
-                                               title="The full endpoint, as the INTACT BACKEND sees it. The server must use the Jev request format. Intact refuses a public address."
+                                        <input type="text" x-model="$store.settings.config.agentic.decision_model.url" placeholder="http://decision.example:8080/v1/systemone"
+                                               title="Enter the full address with the path. The server must use the Jev request format. Intact refuses a public address."
                                                class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
+                                        <p class="text-xs text-gray-500 mt-1">Enter the network address of the server. "localhost" does not work.</p>
                                     </div>
                                     <div>
                                         <label class="block text-xs text-gray-400 mb-1">Model</label>
@@ -2275,7 +2272,7 @@
                             <div class="grid grid-cols-2 gap-3">
                                 <div>
                                     <label class="block text-xs text-gray-400 mb-1">Server URL</label>
-                                    <input type="text" x-model="$store.settings.config.timesketch.ollama_url" class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm" placeholder="http://localhost:11434">
+                                    <input type="text" x-model="$store.settings.config.timesketch.ollama_url" class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm" placeholder="http://ollama.example:11434" title="Timesketch connects to this address, not your browser. If the server is a container on the Docker network of Timesketch, enter the container name.">
                                 </div>
                                 <div>
                                     <label class="block text-xs text-gray-400 mb-1">Model</label>
@@ -2325,7 +2322,7 @@
                                     </div>
                                 </div>
                             </div>
-                            <p class="text-xs text-gray-500 mt-2">The URL must work <span class="text-gray-400">from inside the Timesketch container</span>. "localhost" does not work.</p>
+                            <p class="text-xs text-gray-500 mt-2">Enter the network address of the server. "localhost" does not work.</p>
                         </div>
 
                         <!-- OpenRouter (API) -->
@@ -2498,10 +2495,9 @@
                                     <input type="password" x-model="$store.settings.config.timesketch.litellm_key" class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm" placeholder="empty if the proxy needs no key">
                                 </div>
                             </div>
-                            <p class="text-xs text-gray-500 mt-2">The URL must work <span class="text-gray-400">from inside the Timesketch container</span>. "localhost" does not work.</p>
+                            <p class="text-xs text-gray-500 mt-2">Enter the network address of the server. "localhost" does not work.</p>
                         </div>
 
-                        <p class="text-xs text-gray-500 mt-4">Note: Timesketch uses these settings only after its container restarts.</p>
                         <p x-show="['openrouter','litellm'].includes($store.settings.config.timesketch.llm_mode)" x-transition class="text-xs text-gray-500 mt-1">
                             OpenRouter and LiteLLM are add-on providers from IntactAI.
                         </p>
@@ -2510,7 +2506,8 @@
                         <!-- Save Button. Test and Update catalog are Agentic's own: the same
                              one-token probe (/api/config/llm/test) and the same refresh of the
                              selected provider's catalog, which both tabs' pickers read. -->
-                        <div class="mt-4 pt-4 border-t border-gray-700 flex justify-end">
+                        <div class="mt-4 pt-4 border-t border-gray-700 flex justify-end items-center">
+                            <span data-needs="host" class="text-xs text-gray-400 mr-3">When you save, Timesketch restarts.</span>
                             <button x-show="$store.settings.config.timesketch.llm_mode === 'openrouter'"
                                     @click="$store.settings.testTimesketchLlm()"
                                     :disabled="$store.settings.tsLlmTesting"
@@ -2540,7 +2537,7 @@
                             <button data-needs="host" @click="$store.settings.saveTimesketch()" :disabled="$store.settings.saving" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium">
                                 <span x-text="$store.settings.saving ? 'In progress…' : 'Save Timesketch Settings'"></span>
                             </button>
-                            <span x-show="!host" class="text-xs text-gray-400">A save restarts Timesketch. Thus only the Super-admin can save these settings.</span>
+                            <span x-show="!host" class="text-xs text-gray-400">Only the Super-admin can save these settings, because Timesketch restarts.</span>
                         </div>
                     </div>
 
@@ -3059,8 +3056,8 @@
                                     A request can take up to one minute.
                                 </span>
                                 <span x-show="$store.settings.githubQuota && $store.settings.githubQuota.remaining <= 10">
-                                    ⚠ The GitHub quota is low: <span class="font-mono" x-text="($store.settings.githubQuota?.remaining || 0) + '/' + ($store.settings.githubQuota?.limit || 60)"></span> calls available
-                                    (resets <span class="font-mono" x-text="$store.settings.githubQuota?.reset_hm || ''"></span>). Each time you open this window, Intact uses 2 calls.
+                                    ⚠ GitHub permits only <span class="font-mono" x-text="$store.settings.githubQuota?.remaining || 0"></span> more calls
+                                    until <span class="font-mono" x-text="$store.settings.githubQuota?.reset_hm || ''"></span>. Each time you open this window, Intact uses 2 calls.
                                     <!-- The full walkthrough lives HERE, not in the error toast.
                                          It used to be ~200 words of numbered steps and URLs inside
                                          a popup that vanishes and cannot be copied from. This
@@ -3069,13 +3066,10 @@
                                     <template x-if="$store.settings.githubQuota && !$store.settings.githubQuota.authed">
                                         <span>
                                             <br>
-                                            <span class="text-gray-300">To increase the limit from 60 to 5000 calls each hour:</span>
-                                            create a token at
+                                            To increase the limit to 5000 calls each hour, create a
                                             <a href="https://github.com/settings/tokens/new" target="_blank" rel="noopener"
-                                               class="text-blue-400 hover:underline font-mono">github.com/settings/tokens/new</a>
-                                            with <span class="text-gray-300">no scope selected</span>. Such a token is
-                                            sufficient, and a leak of it does no damage. Put it in
-                                            <span class="font-mono">config.yaml</span> under
+                                               class="text-blue-400 hover:underline">GitHub token</a> without a scope.
+                                            Then put it in <span class="font-mono">config.yaml</span>, in
                                             <span class="font-mono">options.github_token</span>. No restart is necessary.
                                         </span>
                                     </template>

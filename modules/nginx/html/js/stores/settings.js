@@ -1483,12 +1483,12 @@ document.addEventListener('alpine:init', () => {
                         });
                         const d = await r.json();
                         if (r.ok && d.success) {
-                            this.showMessage('Apply started. See Settings → Actions.', 'success');
+                            this.showMessage('The upgrade started. See Settings → Actions.', 'success');
                         } else {
-                            this.showMessage('Apply failed: ' + (d.error || 'unknown'), 'error');
+                            this.showMessage('The upgrade did not start: ' + (d.error || 'unknown error'), 'error');
                         }
                     } catch (e) {
-                        this.showMessage('Apply request failed: ' + e.message, 'error');
+                        this.showMessage('The upgrade did not start: ' + e.message, 'error');
                     }
                 })();
                 return;
@@ -1515,13 +1515,13 @@ document.addEventListener('alpine:init', () => {
                 const d = await r.json();
                 if (r.ok && d.success) {
                     this.closeApplyPackageModal();
-                    this.showMessage('Apply started. See Settings → Actions.', 'success');
+                    this.showMessage('The upgrade started. See Settings → Actions.', 'success');
                     setTimeout(() => { window.ActiveCase.gotoSystemWorkflows(); }, 500);
                 } else {
-                    this.showMessage('Apply failed: ' + (d.error || 'unknown'), 'error');
+                    this.showMessage('The upgrade did not start: ' + (d.error || 'unknown error'), 'error');
                 }
             } catch (e) {
-                this.showMessage('Apply request failed: ' + e.message, 'error');
+                this.showMessage('The upgrade did not start: ' + e.message, 'error');
             }
             this.applying = false;
         },
@@ -1982,18 +1982,9 @@ document.addEventListener('alpine:init', () => {
             // the in-modal banner) and the release list (so the
             // dropdown is populated). The plan/module-list only fires
             // when the operator actually picks a release in the
-            // dropdown — see onSelectedRefChange. Quota warning is the
-            // only top-toast that fires on open, and only when the
-            // quota is uncomfortably low.
-            const quota = await this.fetchGithubQuota();
-            if (quota && quota.success && quota.remaining <= 10) {
-                this.showTopToast(
-                    `The GitHub quota is low: ${quota.remaining}/${quota.limit} calls available ` +
-                    `(resets ${quota.reset_hm}). The upgrade uses ~2 more.` +
-                    (quota.authed ? '' : ' To increase the limit, set GITHUB_TOKEN in modules/backend/.env.'),
-                    'error'
-                );
-            }
+            // dropdown — see onSelectedRefChange. A low quota shows in the
+            // window itself, once.
+            await this.fetchGithubQuota();
             await this.fetchUpgradeRefs();
         },
 
