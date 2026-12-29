@@ -98,6 +98,17 @@ verify_installation() {
         capture_diagnostic_logs "Nginx" intact_nginx
     fi
 
+    # Presidio has no container between reports, so only its image shows that it
+    # is there. Without it, reports go to the model without the name check.
+    local presidio_image
+    presidio_image="intact-presidio:$(read_config "['versions']['presidio']")"
+    if docker image inspect "$presidio_image" > /dev/null 2>&1; then
+        log_success "Presidio: Installed"
+    else
+        log_warn "Presidio: image ${presidio_image} is missing"
+        UNHEALTHY_MODULES+=("Presidio")
+    fi
+
     # Test Velociraptor — checks the gRPC API port (8001) is listening on the
     # host. Velociraptor's web UI is HTTPS-behind-self-signed-cert so a curl
     # is unreliable; we just confirm the container is up AND the port is open.
