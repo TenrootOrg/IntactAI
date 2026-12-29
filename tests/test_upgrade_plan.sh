@@ -235,6 +235,34 @@ test_presidio_stays_out_of_a_run_without_intact() {
     assert_contains "${PLAN_ACTION[presidio]}" "excluded by --only"
 }
 
+_presidio_plan() {   # <docker images output> <docker exit code> -> the planned action
+    FAKE_OUT="$1" FAKE_RC="$2"
+    _setup
+    UPKG_VERSIONS[presidio]=2.2.366; PLAN_CURRENT[presidio]=2.2.366
+    UPKG_VERSIONS[elk]=9.6.0;        PLAN_CURRENT[elk]=9.6.0
+    _fake_docker() { echo "$*" >> "$LOG_FILE"; printf '%s' "$FAKE_OUT"; return "$FAKE_RC"; }
+    DOCKER_BIN=_fake_docker
+    plan_build
+    DOCKER_BIN=docker
+}
+
+test_presidio_comes_back_when_its_image_is_missing() {
+    _presidio_plan "" 0
+    assert_eq "${PLAN_ACTION[presidio]}" "upgrade"
+    assert_contains "$(cat "$LOG_FILE")" "images -q intact-presidio:2.2.366"
+    assert_contains "${PLAN_ACTION[elk]}" "noop"
+}
+
+test_presidio_with_its_image_is_a_noop() {
+    _presidio_plan "0fa1b2c3" 0
+    assert_contains "${PLAN_ACTION[presidio]}" "noop"
+}
+
+test_no_answer_from_docker_is_not_a_missing_image() {
+    _presidio_plan "" 1
+    assert_contains "${PLAN_ACTION[presidio]}" "noop"
+}
+
 test_a_module_absent_from_the_package_is_skipped() {
     _setup
     PLAN_CURRENT[volweb]=3.16.0
