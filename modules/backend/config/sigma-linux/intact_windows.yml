@@ -7360,7 +7360,7 @@ logsource:
   product: windows
 detection:
   s:
-    CommandLine|re: (?i)\s--?(?:get-id|get-alias|set-password)\b|\s--install\s+[\"']?[^\"]*(?:\\ProgramData|\\Users\\|\\Temp)[^\"]*[\"']?.*\s--silent\b
+    CommandLine|re: (?i)\s--?(?:get-id|get-alias|set-password)\b|\s--install\s+[\"']?[^\"]*(?:\\ProgramData|\\Users\\|\\Temp)[^\"]*[\"']?.*\s--silent\b|\s--?silent[-_]?install\b.*\s--?(?:relay|password|id-server|config)\b
   n:
     CommandLine|re: (?i)anydesk|rustdesk|[\\/](?:programdata|users)[\\/]
   condition: s and n
@@ -7449,3 +7449,90 @@ detection:
 falsepositives:
 - None is known
 level: high
+---
+title: Archive Given the Ending of a Picture or Document
+id: 03f51ac2-14c7-53da-9488-1e35cf4cf5d8
+status: experimental
+description: A command gave a packed file (zip, 7z, rar) the ending of a picture, a film or a document. A person does this to take data past a filter. Look at what is in the archive and where it went.
+references:
+- https://attack.mitre.org/techniques/T1036/008/
+- https://attack.mitre.org/techniques/T1560/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.exfiltration
+- attack.t1036.008
+- attack.t1560.001
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: (?i)\b(?:ren|rename|rename-item|rni|move|move-item)\b[^|&]*\.(?:7z|rar|zip|tgz|gz|cab)\b[^|&]*\.(?:jpe?g|png|gif|bmp|mp[34]|avi|mov|pdf|docx?|xlsx?|txt|log|ico|ttf)[\"'\s)]*$
+  var:
+    CommandLine|re: (?i)\bfor\s+%+\w\s+in\s+\([^)]*\.(?:7z|rar|zip)\b[^)]*\).*\bren(?:ame)?\b.*\.(?:jpe?g|png|gif|bmp|mp[34]|avi|mov|pdf|docx?|xlsx?|txt|log|ico)\b
+  condition: s or var
+falsepositives:
+- A person who corrects a wrong ending
+level: medium
+---
+title: One Account Refused at Many Shares (counted event)
+name: intact_one_account_refused_at_many_shares
+id: 178c2eef-014c-5803-b6fe-1ddf8df1a751
+status: experimental
+description: 'Counted by: One Account Refused at Many Shares'
+references:
+- https://attack.mitre.org/techniques/T1135/
+- https://attack.mitre.org/techniques/T1039/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1135
+- attack.t1039
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID:
+    - 5140
+    - 5145
+    Keywords|re: (?i)^0x8010|audit failure
+  own:
+    ShareName|re: (?i)\\(?:IPC|ADMIN|[A-Z]|PRINT)\$$
+  pc:
+    SubjectUserName|endswith: $
+  condition: s and not own and not pc
+level: informational
+---
+title: One Account Refused at Many Shares
+id: 103668a7-2893-5d43-9252-0d3d71fa2483
+status: experimental
+description: The file server refused one account at five or more different shares within 10 minutes. The person, or an attacker with the account, looks for data that the account must not see. Ask the person,
+  and look at which shares let the account in.
+references:
+- https://attack.mitre.org/techniques/T1135/
+- https://attack.mitre.org/techniques/T1039/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1135
+- attack.t1039
+correlation:
+  type: value_count
+  rules:
+  - intact_one_account_refused_at_many_shares
+  group-by:
+  - SubjectUserName
+  timespan: 10m
+  condition:
+    gte: 5
+    field: ShareName
+falsepositives:
+- A new employee whose rights are not set yet
+level: medium

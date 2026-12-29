@@ -133,8 +133,10 @@ c947b146-0abc-4c87-9c64-b17e9d7274a2:
   when: {CommandLine|re: '(?i)\\services\\[^\\"]+\\(parameters|triggerinfo)\b[^"]*"?\s+/(v|f)\b'}
   unless: {CommandLine|contains: ["\\WinDefend\\", "\\WdNis", "\\WdFilter", "\\Sense\\", "\\EventLog\\", "\\MpsSvc\\"]}
 a16980c2-0c56-4de0-9a79-17971979efdd:
-  why: "Cmd.EXE Missing Space Characters Execution Anomaly -- the name of another program ends with cmd"
-  when: {Image|endswith: "\\dnscmd.exe"}
+  why: "Cmd.EXE Missing Space Characters Execution Anomaly -- the name of another program ends with cmd, or an empty window that stays open"
+  when:
+  - {Image|endswith: "\\dnscmd.exe"}
+  - {CommandLine|re: '(?i)^"?([a-z]:\\windows\\(system32|syswow64)\\)?cmd(\.exe)?"?\s+/[kq]\s*$'}
 fd877b94-9bb5-4191-bb25-d79cbd93c167:
   why: "Dumping of Sensitive Hives Via Reg.EXE -- one key below SYSTEM saved before a change, not the hive"
   when: {CommandLine|re: '(?i)\\system\\(currentcontrolset|controlset\d+)\\(services\\\w|control\\session manager\\)'}
@@ -201,6 +203,19 @@ adf876b3-f1f8-4aa9-a4e4-a64106feec06:
   why: "Testing Usage of Uncommonly Used Port -- the port of the web, at the end of the line"
   when: {ScriptBlockText|re: '(?i)-port\s+(80|443)\b'}
   unless: {ScriptBlockText|re: '(?i)-port\s+(\d{1,3}\d{3}|[0-35-79]\d{0,2}|4[0-35-9]\d?|8[1-9]\d?)\b'}
+77caf516-34e5-4df9-b4db-20744fea0a60:
+  why: "AWS Successful Console Login Without MFA -- a role from the sign-in of the company: AWS writes NO there each time, the second factor is asked before AWS"
+  when: {userIdentity.type: AssumedRole}
+a520b1fe-cc9e-4f56-b762-18354594c52f:
+  why: "AWS Successful Single-Factor Authentication -- a role from the sign-in of the company, as in the rule before"
+  when: {userIdentity.type: AssumedRole}
+44778a54-a838-5ee4-8bfe-36d48f78efb9:
+  why: "AWS Backup Or Recovery Point Deleted -- the backup service removes its own old copies"
+  when: {sourceIPAddress: backup.amazonaws.com}
+30bcce26-51c5-49f2-99c8-7b59e3af36c7:
+  why: "Execution Of Script Located In Potentially Suspicious Directory -- the folder in which a configuration tool puts its own modules"
+  when: {CommandLine|re: '/\.ansible/tmp/ansible-tmp-[\d.-]+/AnsiballZ_\w+\.py'}
+  unless: {CommandLine|re: '\s(/var|/dev/shm)?/tmp/'}
 5cc90652-4cbd-4241-aa3b-4b462fa5a248:
   why: "Potential Recon Activity Via Nltest.EXE -- which domain controller answers this machine"
   when: {CommandLine|re: '(?i)/(dsgetdc|dnsgetdc):'}

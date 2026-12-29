@@ -2629,3 +2629,162 @@ correlation:
 falsepositives:
 - A tool of the cloud team with a wrong list of accounts
 level: medium
+---
+title: AWS One Identity Refused by Many Services (counted event)
+name: intact_aws_one_identity_refused_by_many_services
+id: c431ed30-cfc3-565f-b84a-6aa22b7f1272
+status: experimental
+description: 'Counted by: AWS One Identity Refused by Many Services'
+references:
+- https://attack.mitre.org/techniques/T1526/
+- https://attack.mitre.org/techniques/T1580/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1526
+- attack.t1580
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    errorCode|re: (?i)AccessDenied|UnauthorizedOperation|NotAuthorized
+  aws:
+    userIdentity.type: AWSService
+  con:
+    intact.console: 'true'
+  condition: s and not aws and not con
+level: informational
+---
+title: AWS One Identity Refused by Many Services
+id: e6f93744-7f69-57cb-92d1-81f9101665c8
+status: experimental
+description: AWS refused one identity at six or more different services within 10 minutes. A thief of a key tries in this way what the key can do. An application asks only for the services that it needs.
+  Find out who holds the key, and switch it off if nobody can explain it.
+references:
+- https://attack.mitre.org/techniques/T1526/
+- https://attack.mitre.org/techniques/T1580/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1526
+- attack.t1580
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_one_identity_refused_by_many_services
+  group-by:
+  - userIdentity.arn
+  timespan: 10m
+  condition:
+    gte: 6
+    field: eventSource
+falsepositives:
+- A tool that examines the account without enough rights
+level: medium
+---
+title: AWS Many Secrets Read Fast With a Permanent Key (counted event)
+name: intact_aws_many_secrets_read_fast_with_a_permanent_key
+id: a2c48b8a-462f-57c0-b835-da246cd099fe
+status: experimental
+description: 'Counted by: AWS Many Secrets Read Fast With a Permanent Key'
+references:
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventName:
+    - GetSecretValue
+    - GetParameter
+    userIdentity.accessKeyId|startswith: AKIA
+  bad:
+    errorCode|exists: true
+  condition: s and not bad
+level: informational
+---
+title: AWS Many Secrets Read Fast With a Permanent Key
+id: 54df7402-a70e-5f3c-b830-bdc45899be87
+status: experimental
+description: A permanent access key of a user read five or more different secrets within one minute. Applications use roles and read their own secret. A thief reads all secrets one after the other. Switch
+  the key off and change the secrets that were read.
+references:
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_many_secrets_read_fast_with_a_permanent_key
+  group-by:
+  - userIdentity.arn
+  timespan: 1m
+  condition:
+    gte: 5
+    field: requestParameters.secretId
+falsepositives:
+- A script of an administrator that reads all settings
+level: medium
+---
+title: AWS Many Files Read With a File Program (counted event)
+name: intact_aws_many_files_read_with_a_file_program
+id: 7893be34-d86f-593b-b6fc-4e9b637d12cf
+status: experimental
+description: 'Counted by: AWS Many Files Read With a File Program'
+references:
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventName: GetObject
+    userAgent|re: (?i)s3 ?browser|cyberduck|winscp|rclone|s5cmd|cloudberry|mountainduck|filezilla|transmit/
+  bad:
+    errorCode|exists: true
+  condition: s and not bad
+level: informational
+---
+title: AWS Many Files Read With a File Program
+id: bf53b1bf-0a6f-56da-bb25-1708df5e71d8
+status: experimental
+description: A file program for people (for example S3 Browser, Cyberduck, WinSCP or rclone) read 20 or more files of a storage bucket within 10 minutes. Thieves of keys copy data in this way. Ask who uses
+  this program with this key.
+references:
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_many_files_read_with_a_file_program
+  group-by:
+  - userIdentity.arn
+  timespan: 10m
+  condition:
+    gte: 20
+    field: requestParameters.key
+falsepositives:
+- A person whose work is with these files
+level: medium

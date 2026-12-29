@@ -259,6 +259,10 @@ class OrdinaryForms(unittest.TestCase):
         "05b2aa93": ("reg delete \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\ntds\\parameters\" /v \"Search Time Threshold (msecs)\" /f",
                      "reg delete HKLM\\SYSTEM\\CurrentControlSet\\Services\\WinDefend\\Parameters /v x /f"),
         "a16980c2": (("dnscmd.exe", "dnscmd /recordadd test.example.com test MX 10 mail.example.com"), ("cmd.exe", "cmd/cwhoami")),
+        "77caf516": (("aws", "AssumedRole"), ("aws", "IAMUser")),
+        "a520b1fe": (("aws", "AssumedRole"), ("aws", "Root")),
+        "44778a54": (("aws", "backup.amazonaws.com"), ("aws", "203.0.113.9")),
+        "30bcce26": ("sh -c /home/deploy/.ansible/tmp/ansible-tmp-17977.11-22-88/AnsiballZ_apt.py", "sh -c /tmp/.x/run.sh"),
         "fd877b94": ("reg export \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Shares\" shares.reg", "reg save HKLM\\SYSTEM C:\\Windows\\Temp\\s"),
         "2d3cdeec": ("appcmd.exe list traces /site.name:Shop /text:*", "appcmd.exe list apppool /text:*"),
         "6c8fbee5": ("sc sdset bits D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;SU)", "sc sdset bits D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;KA;;;WD)"),
@@ -301,7 +305,7 @@ class OrdinaryForms(unittest.TestCase):
             for text, level in zip(self.CASES[i[:8]], (form.get("level", "low"), "high")):
                 image, text = text if isinstance(text, tuple) else (text.split()[0].removesuffix(".exe") + ".exe", text)
                 row = {"Computer": "w1", "EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Image": "C:\\Windows\\System32\\" + image,
-                       "CommandLine": text, "ScriptBlockText": text, "c-useragent": text, "CurrentDirectory": "C:\\Windows\\System32\\"}
+                       "CommandLine": text, "ScriptBlockText": text, "c-useragent": text, "userIdentity.type": text, "sourceIPAddress": text, "CurrentDirectory": "C:\\Windows\\System32\\"}
                 with self.subTest(i, command=text):
                     self.assertEqual([level], [r["level"] for r in S.evaluate(row, [r for r in rules if r["id"] == i])])
 

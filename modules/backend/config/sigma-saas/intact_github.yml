@@ -1038,3 +1038,63 @@ correlation:
 falsepositives:
 - A check of the security team
 level: medium
+---
+title: GitHub Many Repositories Cloned Fast With a Token (counted event)
+name: intact_github_many_repositories_cloned_fast_with_a_token
+id: d406e4cb-ac51-5cca-8822-ea1554bf6aae
+status: experimental
+description: 'Counted by: GitHub Many Repositories Cloned Fast With a Token'
+references:
+- https://attack.mitre.org/techniques/T1213/003/
+- https://attack.mitre.org/techniques/T1528/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1213.003
+- attack.t1528
+logsource:
+  product: github
+  service: intact
+detection:
+  s:
+    intact.event: git.clone
+    saas.programmaticaccesstype|re: (?i)personal access token|oauth
+  public:
+    saas.publicrepo: 'true'
+  public2:
+    saas.repositorypublic: 'true'
+  bot:
+    saas.actorisbot: 'true'
+  condition: s and not public and not public2 and not bot
+level: informational
+---
+title: GitHub Many Repositories Cloned Fast With a Token
+id: a351d632-3c24-59ad-bac3-f328e1afd805
+status: experimental
+description: One access token of a person cloned 10 or more repositories that are not public within 5 minutes. Nobody works in this way by hand. A thief with a stolen token copies all code at once. Cancel
+  the token and look for passwords in this code.
+references:
+- https://attack.mitre.org/techniques/T1213/003/
+- https://attack.mitre.org/techniques/T1528/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1213.003
+- attack.t1528
+correlation:
+  type: value_count
+  rules:
+  - intact_github_many_repositories_cloned_fast_with_a_token
+  group-by:
+  - intact.actor
+  timespan: 5m
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A backup of the code that uses the token of a person
+level: medium

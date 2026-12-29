@@ -5637,3 +5637,57 @@ detection:
 falsepositives:
 - An installer that unpacks itself there
 level: medium
+---
+title: Script on the Command Line Connects Out and Gives Away a Shell
+id: 00f8896f-548c-52ea-9772-207499f456ad
+status: experimental
+description: A script on the command line opened a connection to another computer and joined it to a shell. The person at the other end can now type commands on this machine. Isolate the machine and look
+  for the way in.
+references:
+- https://attack.mitre.org/techniques/T1059/006/
+- https://attack.mitre.org/techniques/T1059/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.command-and-control
+- attack.t1059.006
+- attack.t1059.004
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  net:
+    CommandLine|re: (?i)\b(?:python[\d.]*|pypy\d?|perl|ruby|php[\d.]*|node|lua[\d.]*)\b.*\s-(?:c|e|r|rsocket)\b.*(?:create_connection|\.connect(?:_ex)?\(|fsockopen|TCPSocket|net\.connect|inet_aton|Socket::INET)
+  sh:
+    CommandLine|re: (?i)dup2|pty\.spawn|/bin/(?:ba|da|z|k)?sh\b|child_process|open\(STDIN|subprocess\.|\bexec\b.*\bsh\b
+  condition: net and sh
+falsepositives:
+- A test of the security team
+level: high
+---
+title: Root Shell Through a Program That sudo Permits
+id: 2421bd8f-d5a6-5e54-abfe-c65bbb7485d7
+status: experimental
+description: The log of sudo shows a permitted program that started a shell or a command of its own, for example tar with a checkpoint action or find with -exec. A right for one program became a right for
+  all. Look at what this account did next, and correct the sudo settings.
+references:
+- https://gtfobins.github.io/
+- https://attack.mitre.org/techniques/T1548/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  s:
+    intact.program: sudo
+    CommandLine|re: (?i)^(\S*/)?(tar\s.*--checkpoint-action|(find|fd)\s.*-exec\s+\S*/?(ba|da|z)?sh\b|(vi|vim|vimdiff|view|less|man|more)\s.*[!:]\s*!?\S*/?(ba|da|z)?sh\b|awk\s.*system\(|(perl|ruby)\s+-e\s.*exec|python[\d.]*\s+-c\s.*(pty|os\.system|execl)|env\s+\S*/?(ba|da|z)?sh\b|nmap\s+--interactive|gdb\s.*-ex\s.*sh\b|rsync\s.*-e\s.*sh\s+-c|php\s+-r\s.*(system|exec)|make\s.*--eval[=
+      ]|zip\s.*(-TT|--unzip-command)\s)
+  condition: s
+falsepositives:
+- An administrator who has all rights in any case
+level: high
