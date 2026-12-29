@@ -2317,7 +2317,9 @@ logsource:
 detection:
   link:
     CommandLine|re: ^(\S*/)?((ba|da)?sh -c .*)?(\S*/)?ln\s+(-[a-zA-Z]*s\w*|--symbolic)\s+(-\S+\s+)*(/etc/(shadow|sudoers|gshadow)-?|/root(/\S*)?|/\.?|/home/[^/\s]+/\.ssh(/\S*)?)\s+[^/\s]\S*\s*$
-  condition: link
+  log:
+    CommandLine|re: \bln\s+(-\S+\s+)*(/etc/(shadow|gshadow|sudoers|passwd|crontab|pam\.d/|ssh/|sudoers\.d/|cron\.d/)\S*|/root/\S*|/home/[^/\s]+/\.ssh/\S*)\s+/\S*(\.(log|out|err|txt|pid)|/logs?/\S+)\s*$
+  condition: link or log
 falsepositives:
 - An administrator who makes a link to an own folder below /root
 level: high
@@ -5091,3 +5093,329 @@ detection:
 falsepositives:
 - None is known
 level: high
+---
+title: Answer of a Command Sent in the Name of an Address
+id: 54da5ee4-a3fc-5b7f-ac2f-5e6aad38b268
+status: experimental
+description: A command puts the answer of another command, for example the name of the account, into the address of a server. The attacker reads it there. This shows that a hole in the server works. Find
+  the request that started it.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.reconnaissance
+- attack.t1071.004
+- attack.t1595.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: (?i)\b(?:nslookup|dig|host|ping|curl|wget)\b[^|;&]*(?:`|\$\()\s*(?:/\S*/)?(?:id|whoami|env|printenv|cat|ls|pwd|uname\s+-a)\b[^`)]*(?:`|\))
+  path:
+    CommandLine|re: (?i)://[\w.-]+(?::\d+)?/\S*\$\(\s*(?:cat|pwd|ls)\s+[^)]*(?:version|release|\.txt)
+  condition: s and not path
+falsepositives:
+- A test of the own network that somebody ordered
+level: high
+---
+title: Program Page Written Into a Web Folder by a Shell
+id: 2781463c-ec3a-5cc7-9bb7-d2c7eb9aacd8
+status: experimental
+description: A shell or a download program wrote a program page (.jsp, .php, .aspx) into the folder of a web site. An attacker who can start a command on the server leaves such a page to come back. Read
+  the file.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1505.003
+logsource:
+  category: file_event
+  product: linux
+detection:
+  selection:
+    Image|re: /(?:ba|da|z|k|a)?sh$|/(?:curl|wget|base64|tee|busybox|java|perl[\d.]*)$
+    TargetFilename|re: (?i)(?:/(?:webapps|htdocs|wwwroot|public_html|www/html|www/public)/|/var/www/|/srv/(?:www|http)/|/usr/share/nginx/).*\.(?:jspx?|jspf|php\d?|phtml|aspx?|ashx|cfm)$
+  condition: selection
+falsepositives:
+- A script that installs a web application
+level: medium
+---
+title: Rules for the Sign-in of Linux Changed
+id: def77531-e8e0-5d88-8d01-4592e8d1a9e3
+status: experimental
+description: A program that is not an installer wrote a file in /etc/pam.d. These files say what the computer checks when a person signs in or uses sudo. One changed line lets everybody in, or starts a
+  program at each sign-in. Compare the file with the package.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1556.003
+logsource:
+  category: file_event
+  product: linux
+detection:
+  what:
+    TargetFilename|re: ^/etc/pam\.d/[^/]+$
+  own:
+    Image|re: /(?:dpkg(?:-\w+)?|rpm\w*|dnf\S*|yum\w*|apt\w*|apk|pacman|zypper|dockerd|containerd\S*|packagekitd|python3?[\d.]*|platform-python\S*|pam-auth-update|pam-config|auth(?:select|config)|rsync|tar|perl[\d.]*|cloud-init)$
+  condition: what and not own
+falsepositives:
+- An administrator who sets up a second factor
+level: medium
+---
+title: Timed Task That Starts a Hidden File
+id: 085856fb-8d64-51eb-9963-6eeac85e9936
+status: experimental
+description: A command sets a timed task that starts a file with a hidden name (it starts with a dot). A list of files does not show this name. Malware and mining programs come back in this way. Read the
+  file, and look for more timed tasks.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1053.003
+- attack.t1564.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:@(?:reboot|hourly|daily)|(?:[\d*][\d*/,-]*\s+){4}[\d*][\d*/,-]*)\s+(?:root\s+)?(?:(?:/\S*/)?(?:ba|da)?sh\s+(?:-c\s+)?)?['\"]?(?:/|~|\$HOME)[\w./-]*/\.[\w-]+(?:\.sh)?(?:[\s'\";)>&|]|$)
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Passwords or Keys Asked From the Directory by Command
+id: 378f691f-d20e-54f0-a419-65ded98501b9
+status: experimental
+description: A command asked the directory (LDAP) for a field that holds a password or a key. With a key of this kind, an attacker makes a sign-in for each user without a password. Change the passwords
+  and keys.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552
+- attack.t1087.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)\bldapsearch\b.*\s\w*(?:password|passwd|authkey|tokenkey|privatekey|secretkey|pkinitkey|krbprincipalkey|nthash)\b(?!=)
+  condition: selection
+falsepositives:
+- An administrator who repairs the directory
+level: medium
+---
+title: Settings of the Mail Server Shown With Passwords
+id: 8456a6fd-1bb4-5539-a863-eed5f95624e0
+status: experimental
+description: A command printed the settings of the mail server together with all its passwords. Attackers use them to sign in to the directory and the database of the mail system, and on the other mail
+  servers.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \bzmlocalconfig\s+(?:-\w+\s+)*(?:-\w*s\b|--show\b)
+  condition: selection
+falsepositives:
+- An administrator who repairs the mail server
+level: medium
+---
+title: Whole Mailbox Saved to a File by Command
+id: 6d48afad-7fce-5bd1-bd42-29906f1c36a8
+status: experimental
+description: A command saved the whole mailbox of a user to an archive. An attacker on the mail server takes the mail of important people in this way. Ask the administrator for the reason.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1114.001
+- attack.t1560
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)\bzmmailbox\b.*\b(?:getRestURL|gru)\b.*\bfmt=(?:tgz|zip|tar)|\bdoveadm\s+(?:\S+\s+)*(?:backup|sync)\s.*\s(?:maildir|mbox|mdbox):/(?:tmp|var/tmp|dev/shm|var/www)/
+  condition: selection
+falsepositives:
+- A move of mailboxes to a new server
+level: medium
+---
+title: Archive Written Into a Web Folder
+id: 2ddb461a-1c66-53ac-b6d5-a2c07bf0fb40
+status: experimental
+description: A command packed files into an archive in the folder of a web site. Each person who knows the name can then download it with a browser. Delete the archive, and look in the web log for its download.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1560.001
+- attack.t1074.001
+- attack.t1567
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: (?i)(?:\btar\s+-?[a-zA-Z]*c[a-zA-Z]*\s+(?:-\S+\s+)*|\bzip\s+(?:-\S+\s+)*|\b7z[ar]?\s+a\s+(?:-\S+\s+)*|\brar\s+a\s+(?:-\S+\s+)*)['\"]?/\S*(?:/(?:webapps|htdocs|wwwroot|public_html)/|/?var/www/|/?srv/(?:www|http)/|/?usr/share/nginx/)\S*
+  own:
+    CommandLine|re: (?i)/(?:backups?|releases?|downloads?|dist|private|storage)/
+  pic:
+    CommandLine|re: (?i)(?:\btar\s+-?[a-zA-Z]*c[a-zA-Z]*\s+(?:-\S+\s+)*|\bzip\s+(?:-\S+\s+)*|\b7z[ar]?\s+a\s+(?:-\S+\s+)*|\brar\s+a\s+(?:-\S+\s+)*)['\"]?[^\s'\"]+\.(?:ico|png|jpe?g|gif|svg|css|js|html?|woff2?|webp|mp[34])['\"]?(?:\s|$)
+  condition: s and not own and not pic
+falsepositives:
+- An administrator who packs a web site inside its own folder
+level: medium
+---
+title: Archive With the Name of a Picture or a Page
+id: 1eca7430-e95f-5ee6-9e9c-308b6408c0d7
+status: experimental
+description: A command packed files into an archive, and gave it the name of a picture, a page or a style file. It looks harmless in a folder and in a web log. Attackers take data out in this way. Look
+  for downloads of this name.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.defense-evasion
+- attack.t1560.001
+- attack.t1036.008
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)(?:\btar\s+-?[a-zA-Z]*c[a-zA-Z]*\s+(?:-\S+\s+)*|\bzip\s+(?:-\S+\s+)*|\b7z[ar]?\s+a\s+(?:-\S+\s+)*|\brar\s+a\s+(?:-\S+\s+)*)['\"]?[^\s'\"]+\.(?:ico|png|jpe?g|gif|svg|css|js|html?|woff2?|webp|mp[34])['\"]?(?:\s|$)
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Program Page Sent Into the Web Folder of Another Server
+id: 39697cb3-02dc-516c-82ec-eb5d6b38d683
+status: experimental
+description: A command copied one program page (.jsp, .php, .aspx) to the web folder of another server. Attackers place the same page on each server of a group. Read the file on all servers.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.persistence
+- attack.t1570
+- attack.t1505.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)\b(?:rsync|scp)\b.*\S+\.(?:jspx?|php\d?|phtml|aspx?|ashx)['\"]?\s+[\w.@-]+:\S*(?:/(?:webapps|htdocs|wwwroot|public_html)/|/var/www/|/srv/(?:www|http)/|/usr/share/nginx/)
+  condition: selection
+falsepositives:
+- A quick repair of one page on several servers
+level: medium
+---
+title: Program Has Almost the Name of a System Program
+id: 05db891a-8104-52eb-87b4-7eeafcbcf7b3
+status: experimental
+description: A program runs with the name of a program of Linux and one more sign in front of it, for example _chronyd or .kworker. Attackers use such names so that the program does not attract attention
+  in a list.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1036.005
+- attack.t1036.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    Image|re: /[._-]+(?:chronyd?|sshd?|crond?|systemd[\w-]*|kworker\w*|kthreadd?\w*|ksoftirqd\w*|dbus-daemon|r?syslogd|udevd|NetworkManager|auditd|agetty|init|watchdogd|migration)$
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Program Started From the Memory Without a File
+id: 3c8ff01b-557b-5d82-b2c2-84a3e7c8e461
+status: experimental
+description: 'A program ran from an open handle in the memory: it is not on the disk. Attackers load programs in this way so that no scan of files finds them. Save the memory before you restart the machine.'
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.execution
+- attack.t1620
+- attack.t1027.011
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|re: '^/?memfd:'
+  c:
+    CommandLine|re: ^/proc/(?:self|\d+)/fd/\d+(?:\s|$)
+  own:
+    Image|re: (?i)memfd:(?:runc|crun|lxc|snap|systemd|youki|containerd)|/(?:runc|crun|conmon|bwrap|flatpak\S*|snap\S*|systemd\S*)$
+  condition: (s or c) and not own
+falsepositives:
+- None is known
+level: high
+---
+title: Files Copied to Cloud Storage With a Link That Holds the Key
+id: fbbc9853-c89b-50aa-9ee3-62a21fd68d0e
+status: experimental
+description: A program copied local files to a storage account of Azure. The key for the storage is a part of the address, so the account can belong to anybody. Attackers take data out in this way. Ask
+  who owns the storage account.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/30/unauthenticated-command-injection-on-internet-facing-mail-servers-tracking-cve-2026-73570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+logsource:
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)\bazcopy(?:\.exe)?\"?\s+(?:copy|cp|sync|c)\s+(?:--?\S+\s+)*[\"']?(?:/|[A-Z]:\\|\.|\\\\)[^\"'\s]*[\"']?\s.*https://[\w-]+\.(?:blob|file|dfs)\.core\.windows\.net/\S*(?:\?|&)(?:sv|sig|se|sp)=
+  condition: selection
+falsepositives:
+- A backup or a move of data to an own storage account
+level: medium

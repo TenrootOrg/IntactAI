@@ -6,7 +6,8 @@ use crate::pyre::I;
 use crate::sigma_name as n;
 use crate::value::Row;
 
-lazy_re!(WINDOWS, r#"^\s*"?(?:[^"\s]*\\)?cmd(?:\.exe)?"?\s+(?:/[^\s/]+\s*)*?/[ckr]\s*(.+)$"#, I);
+// A program that starts cmd.exe itself may leave its name out: the line is then "/c nltest /dclist:"
+lazy_re!(WINDOWS, r#"^\s*(?:"?(?:[^"\s]*\\)?cmd(?:\.exe)?"?\s+)?(?:/[^\s/]+\s*)*?/[ckr]\s*(.+)$"#, I);
 lazy_re!(UNIX, r"^\s*(?:\S*/)?(?:ba|da|z|k|a)?sh\s+(?:-\w+\s+)*?-\w*c\s+(.+)$");
 lazy_re!(WINDIR, r"^%(?:systemroot|windir)%", I);
 lazy_re!(SHORT, r"\\PROGRA~([123])\\", I);

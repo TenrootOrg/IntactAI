@@ -2207,7 +2207,7 @@ logsource:
   service: web
 detection:
   s:
-    intact.web|re: (?i)\?(?:[^&=]*=[^&=]*&)*[^&=]+=(?:null|undefined|nan|none|nil|true|false|-1|0|-?9{5,}|-?214748364[78]|'{1,2}|"{1,2}|\.\./|\[\]|\{\}|%00|\x00)$
+    intact.web|re: (?i)\?[^&=]+=(?:null|undefined|nan|none|nil|-1|-?9{5,}|-?214748364[78]|'{1,2}|"{1,2}|\.\./|\[\]|\{\}|%00|\x00)$
   condition: s
 level: informational
 ---
@@ -2236,4 +2236,87 @@ correlation:
     field: intact.web
 falsepositives:
 - A test of the own team
+level: medium
+---
+title: Script Sent to the Script Page of a Build Server
+id: 7246b324-f255-5930-904f-53164734c237
+status: experimental
+description: A request sent a script to the script page of a build server, and the server accepted it. The script runs with all rights of the server and can read each saved password and key. Ask the administrator.
+  If nobody knows it, change all keys that the build server holds.
+references:
+- https://attack.mitre.org/techniques/T1059/
+- https://www.jenkins.io/doc/book/managing/script-console/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.credential-access
+- attack.t1059
+- attack.t1552
+logsource:
+  product: server
+  service: web
+detection:
+  s:
+    cs-method: POST
+    cs-uri-stem|re: (?i)/scriptText/?$|/computer/[^/]+/script/?$|^/(?:jenkins/|ci/)?script/?$
+  ok:
+    intact.web_ok: 'true'
+  condition: s and ok
+falsepositives:
+- An administrator of the build server who runs a script
+level: medium
+---
+title: Key File of a Build Server Sent to a Visitor
+id: f75719fe-679e-54b1-a3c2-a568f5a21d4d
+status: experimental
+description: The build server sent its main key, its first password or its list of saved passwords to a visitor. With these files, a person opens all passwords and keys that the server holds. Change all
+  of them.
+references:
+- https://attack.mitre.org/techniques/T1059/
+- https://www.jenkins.io/doc/book/managing/script-console/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  s:
+    intact.web|re: (?i)(?:secrets/+(?:master\.key|hudson\.util\.Secret|initialAdminPassword|org\.jenkinsci\.\S+)|(?:^|[/=])(?:\S*jenkins\S*/)credentials\.xml)
+  ok:
+    intact.web_ok: 'true'
+  condition: s and ok
+falsepositives:
+- None is known
+level: high
+---
+title: List of Saved Passwords of a Build Server Read by a Program
+id: f44bc6e2-00d2-534c-94b3-7b0992660883
+status: experimental
+description: A request read the list of the saved passwords and keys of a build server in a form for programs. Administrators use the page for people. The list shows which systems the server can reach.
+references:
+- https://attack.mitre.org/techniques/T1059/
+- https://www.jenkins.io/doc/book/managing/script-console/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1552
+- attack.t1555
+logsource:
+  product: server
+  service: web
+detection:
+  s:
+    cs-uri-stem|re: (?i)/credentials/store/[^/]+/(?:domain/[^/]+/)?(?:.*/)?(?:api/(?:json|xml|python)|config\.xml)$
+  ok:
+    intact.web_ok: 'true'
+  condition: s and ok
+falsepositives:
+- A program of the own team that checks the saved keys
 level: medium
