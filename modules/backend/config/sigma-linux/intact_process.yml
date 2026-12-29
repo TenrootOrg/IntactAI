@@ -5956,3 +5956,66 @@ correlation:
 falsepositives:
 - An administrator who removes an old folder
 level: medium
+---
+title: Hidden Program Started From the Temporary Folder
+id: 25b03cf7-0ba9-558c-ab2d-53d86e9fd860
+status: experimental
+description: A program or script whose name starts with a point ran from a temporary folder. The point hides it from a usual list of files. Malware puts its commands there and deletes them after the start.
+  Isolate the computer, and look at what started it.
+references:
+- https://threatlabs.netskope.com/blog/2026/06/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://attack.mitre.org/techniques/T1564/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1564.001
+- attack.t1059.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  a:
+    Image|re: ^(?:/private)?(?:/var)?/(?:tmp|dev/shm)/(?:[^/]+/)*\.[^/]+$
+  b:
+    CommandLine|re: ^(?:/\S+/)?(?:(?:ba|z|da|k)?sh\s+)?(?:/private)?(?:/var)?/(?:tmp|dev/shm)/(?:[^/\s]+/)*\.[^/\s.][^/\s]*(?:\s|$)
+  x11:
+    CommandLine|re: /\.(?:mount_|X11|ICE|font|org\.chromium)
+  condition: (a or b) and not x11
+falsepositives:
+- None is known
+level: high
+---
+title: Keys for Other Systems Copied to the Temporary Folder
+id: 019dde43-45c2-56b9-9889-2902d572ddb7
+status: experimental
+description: A command copied or packed the folder with the keys for SSH, a cloud or Kubernetes into a temporary folder. Attackers collect them there before they take them away. Change all keys and tokens
+  of this user.
+references:
+- https://www.huntress.com/blog/macsync-stealer-rat-reverse-engineering
+- https://attack.mitre.org/techniques/T1552/004/
+- https://attack.mitre.org/techniques/T1552/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1552.004
+- attack.t1552.001
+- attack.t1074.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|re: /(?:cp|ditto|tar|rsync|zip|mv|sudo)$
+    CommandLine|re: (?i)/\.(?:ssh|aws|kube|azure|gnupg|docker|config/gcloud)(?:[/\s]|$)
+  to:
+    CommandLine|re: (?i)(?:/private)?(?:/var)?/(?:tmp|dev/shm)/\S*
+  back:
+    CommandLine|re: (?i)\s\S*/\.(?:ssh|aws|kube|azure|gnupg|docker|config/gcloud)(?:/\S*)?\s*$
+  condition: s and to and not back
+falsepositives:
+- A script that makes a container image
+level: high

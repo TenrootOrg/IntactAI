@@ -262,3 +262,14 @@ fdd1bfb5-f60b-4a35-910e-f36ed3d0b32f:
   why: "Suspicious New Service Creation -- a service in the shared host of Windows; its library is judged by the registry"
   level: medium
   when: {CommandLine|re: '(?i)binpath=?\s*[\\"'']*([a-z]:\\windows|%systemroot%)\\system32\\svchost\.exe\s+-k\s+[\w-]+(\s+-p)?[\\"'']*(\s|$)'}
+# Three macOS rules that match the usual work of a build script, an inventory agent or a program that shows a message.
+1bc2e6c5-0885-472b-bed6-be5ea8eace55:
+  why: "MacOS Scripting Interpreter AppleScript -- the script only shows a message"
+  when: {CommandLine|re: '(?i)\s-e\s+\W*display (notification|alert|dialog)\b'}
+  unless: {CommandLine|re: '(?i)hidden answer|password|do shell script|curl|https?:|base64|keychain|system events'}
+4809c683-059b-4935-879d-36835986f8cf:
+  why: "System Information Discovery Using System_Profiler -- one plain question about the hardware"
+  when: {CommandLine|re: '(?i)^\W*(\S*/)?system_profiler(\s+(-\w+(\s+(mini|basic|full|\d+))?|SP(Hardware|Network|USB)DataType))+\s*$'}
+2d5e7a8b-f484-4a24-945d-7f0efd52eab0:
+  why: "System Information Discovery Using Ioreg -- the serial number, which most licence checks read"
+  when: {CommandLine|re: '(?i)^\W*(\S*/)?ioreg(\s+-(rd1|d2|r|w0|l|c))+\s+IOPlatformExpertDevice\s*$'}

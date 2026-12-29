@@ -289,6 +289,9 @@ class OrdinaryForms(unittest.TestCase):
         "5cc90652": ("nltest /dsgetdc:example.com", "nltest /domain_trusts /all_trusts"),
         "c9fbe8e9": ("bcdedit /deletevalue {current} numproc", "bcdedit /set {default} safeboot network"),
         "aa7a3fce": ("Export-Certificate -Cert $c -FilePath c:\\certs\\ca.cer", "Export-PfxCertificate -Cert $c -FilePath c:\\certs\\a.pfx -Password $p"),
+        "1bc2e6c5": ('osascript -e display notification "Build done" with title "Shop"', 'osascript -e display dialog "Password" default answer "" with hidden answer'),
+        "4809c683": ("system_profiler SPHardwareDataType", "sh -c system_profiler SPHardwareDataType | grep -i vmware"),
+        "2d5e7a8b": ("ioreg -rd1 -c IOPlatformExpertDevice", "sh -c ioreg -l | grep -e VirtualBox -e VMware"),
         "2d10095e": ("Get-Recipient -Identity alice@example.com", "New-MailboxExportRequest -Mailbox alice -FilePath \\\\srv\\c$\\a.pst; Get-Recipient"),
     }
 

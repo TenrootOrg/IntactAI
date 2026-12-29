@@ -1375,3 +1375,275 @@ detection:
 falsepositives:
 - A backup or a move of a user profile
 level: medium
+---
+title: macOS Script Asks for the Password in a False System Window
+id: 126b547d-8e61-58de-a56a-5c80a045cdb6
+status: experimental
+description: A script showed a window that looks like a message of macOS and asked for the password. Malware steals the password in this way. macOS itself never asks with a script. Change the password of
+  the person, and isolate the computer.
+references:
+- https://microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers
+- https://threatlabs.netskope.com/blog/2026/06/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://attack.mitre.org/techniques/T1056/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1056.002
+- attack.t1059.002
+logsource:
+  category: process_creation
+  product: macos
+detection:
+  s:
+    CommandLine|contains|all:
+    - display dialog
+    - hidden answer
+  t:
+    CommandLine|re: (?i)system (?:preferences|settings)|macos|keychain|security ?update|apple|(?:enter|need|require)[^\"]{0,30}password
+  condition: s and t
+falsepositives:
+- A script of the administrators that asks for the password
+level: high
+---
+title: macOS Documents Collected in the Temporary Folder
+id: 7f5893dd-ff11-54d3-8a1d-ed52d63dd3ae
+status: experimental
+description: A script put documents, password safes or browser data into a folder below /tmp. Programs that steal data collect it there before they send it. Isolate the computer, and look for an archive
+  in /tmp and an upload after it.
+references:
+- https://microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers
+- https://threatlabs.netskope.com/blog/2026/06/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://attack.mitre.org/techniques/T1074/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1074.001
+- attack.t1005
+logsource:
+  category: file_event
+  product: macos
+detection:
+  s:
+    TargetFilename|re: (?i)^(?:/private)?(?:/var)?/tmp/[^/]+/(?:.*/)?(?:filegrabber/.*|[^/]+\.(?:docx?|xlsx?|pdf|pages|numbers|key|kdbx|wallet|seed|ovpn|rdp)|login data|cookies(?:\.binarycookies|\.sqlite)?|key4\.db|logins\.json|login\.keychain(?:-db)?|notestore\.sqlite)$
+  by:
+    Image|re: (?i)/(?:osascript|sh|bash|zsh|cp|curl|python3?|ditto|rsync)$
+  condition: s and by
+falsepositives:
+- A script that converts documents
+level: high
+---
+title: macOS Program Code of an Installed Application Replaced by a Command
+id: 8e06c7df-1dc4-538f-a564-26286b6031e8
+status: experimental
+description: A command wrote the program code inside an installed application (app.asar). Malware changes wallets and chat programs in this way, so that they send secrets away. An installation from the
+  command line does the same. Compare the application with a new copy.
+references:
+- https://threatlabs.netskope.com/blog/2026/06/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://www.huntress.com/blog/macsync-stealer-rat-reverse-engineering
+- https://attack.mitre.org/techniques/T1554/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1554
+- attack.t1574
+logsource:
+  category: file_event
+  product: macos
+detection:
+  s:
+    TargetFilename|re: (?i)^/Applications/[^/]+\.app/Contents/Resources/(?:app|electron)\.asar$
+    Image|re: (?i)/(?:osascript|sh|bash|zsh|cp|mv|curl|python3?|unzip|node)$
+  condition: s
+falsepositives:
+- An installation with a package tool
+level: medium
+---
+title: macOS Hidden Folder With the Name of Apple
+id: 11d26b82-a875-560f-967b-f843f7d2ab93
+status: experimental
+description: A file was written into a hidden folder whose name starts with com.apple. Apple does not hide its folders in this place. Malware keeps its program there. Isolate the computer and save the folder.
+references:
+- https://threatlabs.netskope.com/blog/2026/06/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://attack.mitre.org/techniques/T1564/001/
+- https://attack.mitre.org/techniques/T1036/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1564.001
+- attack.t1036.005
+logsource:
+  category: file_event
+  product: macos
+detection:
+  s:
+    TargetFilename|re: (?i)^(?:/Users/[^/]+)?/(?:Library/(?:Application Support|LaunchAgents|LaunchDaemons|Caches)|Users/Shared|\.local(?:/share)?|\.config)/\.com\.apple\.[^/]+/.
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: macOS Program With the Name of Apple in the Home Folder
+id: dafcea5d-6f48-5f2d-899e-3c4067b69b39
+status: experimental
+description: A program with a name that starts with com.apple ran from the home folder of a user. The programs of Apple are in the system folders. Isolate the computer, save the file, and look for the start
+  item that starts it.
+references:
+- https://www.huntress.com/blog/macsync-stealer-rat-reverse-engineering
+- https://attack.mitre.org/techniques/T1036/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1036.005
+logsource:
+  category: process_creation
+  product: macos
+detection:
+  s:
+    Image|re: (?i)^/Users/[^/]+/(?:.*/)?\.?com\.apple\.[\w.-]+$
+  own:
+    Image|contains:
+    - /Library/Developer/
+    - /DerivedData/
+    - .app/Contents/
+    - .xpc/
+  condition: s and not own
+falsepositives:
+- None is known
+level: high
+---
+title: macOS Start Item Gets a Hidden Program by Command
+id: e3a3f6ec-164e-5574-8190-78c220fab1a8
+status: experimental
+description: PlistBuddy or defaults wrote a start item that starts a program from a hidden folder or from /tmp. The program then starts at each sign-in. Look at the file and remove the start item.
+references:
+- https://www.huntress.com/blog/macsync-stealer-rat-reverse-engineering
+- https://attack.mitre.org/techniques/T1543/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1543.001
+- attack.t1547.011
+logsource:
+  category: process_creation
+  product: macos
+detection:
+  s:
+    Image|re: (?i)/(?:PlistBuddy|defaults|plutil)$
+    CommandLine|re: (?i)Program(?:Arguments)?\b.*\s\"?(?:/Users/[^/]+/(?:[^\s]*/)?\.|(?:/private)?(?:/var)?/tmp/|/Users/Shared/).*Launch(?:Agents|Daemons)/
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: macOS Script Opens the Settings for Access to All Files
+id: 1e18947c-6090-52c5-9d64-72d01d725037
+status: experimental
+description: A script opened the page of the system settings where a program gets access to all files. Malware asks the person to switch this on, so that it can read mail, messages and cookies. Ask the
+  person what the message said, and look at the list on this page.
+references:
+- https://www.huntress.com/blog/macsync-stealer-rat-reverse-engineering
+- https://attack.mitre.org/techniques/T1548/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1548
+- attack.t1204.002
+logsource:
+  category: process_creation
+  product: macos
+detection:
+  s:
+    Image|endswith: /open
+    CommandLine|contains: Privacy_AllFiles
+    ParentImage|re: /(?:osascript|sh|bash|zsh|curl|python3?|perl|ruby)$
+  condition: s
+falsepositives:
+- A script of the administrators that prepares a computer
+level: medium
+---
+title: macOS Script Looks for a Virtual Machine
+id: cd0b7a35-fc3c-5715-be27-4889c9c08a40
+status: experimental
+description: A script examined the hardware for the names of virtual machines (QEMU, VMware, VirtualBox, Parallels). Malware does this and stops when somebody examines it. Look at the script and where it
+  came from.
+references:
+- https://microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers
+- https://attack.mitre.org/techniques/T1497/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.discovery
+- attack.t1497.001
+logsource:
+  category: process_creation
+  product: macos
+detection:
+  s:
+    CommandLine|re: (?i)(?:system_profiler|ioreg|sysctl)\b.*(?:qemu|vmware|virtualbox|virtualmac|parallels|kvm)
+  condition: s
+falsepositives:
+- A tool that makes a list of all computers
+level: medium
+---
+title: macOS Script Closed the Terminal
+id: 9d0561c6-94aa-5064-8256-0e1d965167fc
+status: experimental
+description: A script closed the program Terminal. Malware does this after a person pasted a command, so that the person does not see what happened. Ask the person which command it was and where it came
+  from.
+references:
+- https://www.huntress.com/blog/macsync-stealer-rat-reverse-engineering
+- https://attack.mitre.org/techniques/T1564/
+- https://attack.mitre.org/techniques/T1204/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1564
+- attack.t1204.004
+logsource:
+  category: process_creation
+  product: macos
+detection:
+  s:
+    Image|re: /(?:killall|pkill)$
+    CommandLine|re: (?i)\s(?:-\w+\s+)*\"?(?:Terminal|iTerm2?|Warp|Ghostty)\"?\s*$
+    ParentImage|re: /(?:osascript|sh|bash|zsh|curl|python3?|perl|ruby)$
+  condition: s
+falsepositives:
+- A script that changes the settings of the Terminal
+level: medium
+---
+title: macOS Password Written to a Hidden File
+id: a9076cf5-a14f-5a06-aede-f01cd07cbf32
+status: experimental
+description: A script wrote a hidden file with the name of a password into the home folder. Malware keeps the password of the person there. Change the password, and isolate the computer.
+references:
+- https://www.sophos.com/blog/why-amos-matters-the-macos-malware-stealing-data-at-scale
+- https://attack.mitre.org/techniques/T1552/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+- attack.t1056.002
+logsource:
+  category: file_event
+  product: macos
+detection:
+  s:
+    TargetFilename|re: (?i)^/Users/[^/]+/(?:\.local/)?\.(?:pass(?:wd|word)?|pwd|psw)$
+    Image|re: /(?:osascript|sh|bash|zsh|curl|python3?|perl|ruby)$
+  condition: s
+falsepositives:
+- None is known
+level: high
