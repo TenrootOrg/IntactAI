@@ -101,6 +101,29 @@ class _Base(unittest.TestCase):
         return self.mod.stream_collect_and_analyze("run_1", flows, ["Big.Artifact"], minutes)
 
 
+class TestTheHeartbeatSaysHowMuchIsLeft(_Base):
+    """It divided by the sources that already had rows, so it read 4/4, 5/5 ...
+    10/10 while 20 artifacts were at work."""
+
+    def heartbeats(self):
+        return [m for _l, m in self.logs if "Still running" in m]
+
+    def test_the_total_is_every_query_of_the_flow(self):
+        flow = self.flow
+        self.mod.check_flow_status = lambda *a: (
+            "RUNNING", {"queries_done": int(flow.now // 60), "queries_total": 20})
+        self.collect(minutes=3)
+        beats = self.heartbeats()
+        self.assertGreater(len(beats), 1)
+        self.assertTrue(all("of 20 queries finished" in b for b in beats), beats)
+        self.assertIn("rows from 1 sources so far", beats[-1])
+
+    def test_a_flow_that_has_not_started_shows_no_false_total(self):
+        self.mod.check_flow_status = lambda *a: ("RUNNING", {"queries_done": 0, "queries_total": 0})
+        self.collect(minutes=2)
+        self.assertIn("no query started", self.heartbeats()[0])
+
+
 class TestItFetchesOnlyWhatIsNew(_Base):
 
     def test_no_row_is_downloaded_twice(self):

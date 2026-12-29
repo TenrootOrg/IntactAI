@@ -4,7 +4,7 @@
     the graph only) must still regenerate the report it was owed;
   - a fresh arming with nothing stale stays a silent no-op;
   - a long import does not use up the busy-retry budget;
-  - giving up on a run stuck "running" names that run in the case log.
+  - a run stuck "running" delays the fuse, it never cancels it.
 
 Reuses test_autofuse's fake store and fast real timers.
 """
@@ -78,19 +78,14 @@ class TestImportWaitAndBusyRetryCountSeparately(base._Base):
         self.assertTrue(deferred and "1/3" in deferred[0], deferred)
 
 
-class TestStuckRunGiveUpIsNamed(base._Base):
+class TestStuckRunDoesNotBlockTheCase(base._Base):
 
-    def test_give_up_names_the_stuck_run(self):
+    def test_the_last_wait_fuses_what_has_landed(self):
         self.store.members = ["hunt_H.123"]
         self.store.member_status = "running"
-        autofuse._fire("case_1", "x", autofuse.MAX_IMPORTING_RETRIES - 1, 0)
-        skipped = [(s, d) for a, s, d in self.store.events if a == "Refusion skipped"]
-        self.assertEqual(len(skipped), 1)
-        status, detail = skipped[0]
-        self.assertEqual(status, "warning")
-        self.assertIn("hunt_H.123", detail)
-        self.assertIn("NOT in the graph", detail)
-        self.assertEqual(self.store.fuses, [])
+        autofuse._fire("case_1", "x", autofuse.MAX_IMPORTING_RETRIES, 0)
+        self.assertEqual(len(self.store.fuses), 1)
+        self.assertNotIn("Refusion skipped", self.store.actions())
 
 
 if __name__ == "__main__":

@@ -193,5 +193,18 @@ class NoFetchAsksForHugeParts(unittest.TestCase):
             self.assertLessEqual(n, 5000, f"max_row={v} at offset {m.start()}")
 
 
+class TestFlowStatusCountsQueries(unittest.TestCase):
+    """The heartbeat's "7 of 40 queries finished": query_stats also lists the
+    queries without rows, artifacts_with_results does not."""
+
+    def test_done_and_total_come_from_query_stats(self):
+        for state in ("RUNNING", "ERROR"):
+            row = {"state": state, "artifacts_with_results": ["A"],
+                   "query_stats": [{"status": "OK"}, {"status": "GENERIC_ERROR"},
+                                   {"status": "PROGRESS"}, {"status": "PROGRESS"}]}
+            status, info = _base.check_flow_status(_Stub([[row]]), "C.1", "F.1")
+            self.assertEqual((status, info["queries_done"], info["queries_total"]), (state, 2, 4))
+
+
 if __name__ == "__main__":
     unittest.main()
