@@ -773,3 +773,33 @@ detection:
 falsepositives:
 - A real help page of a service
 level: medium
+---
+title: Program or Script Loaded From a Bare Internet Address
+id: 0912d382-0276-5d0b-9410-57be241df0db
+status: experimental
+description: A computer loaded a program or a script from an address of numbers and not from a name. Makers of software use names. Malware often uses a bare address, because it costs nothing and changes
+  fast. Find the program that asked for the file, and look for the file on the computer.
+references:
+- https://attack.mitre.org/techniques/T1105/
+- https://github.com/0xHarshdeep/detection-as-code
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1105
+logsource:
+  category: proxy
+detection:
+  full:
+    c-uri|re: (?i)^https?://(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?/\S*\.(?:ps1|psm1|exe|dll|scr|hta|vbs|vbe|jse|wsf|bat|cmd|msi|msix|sh|elf|jar|pyc?|bin|so|lnk|iso|img|xll|ko)(?:$|[?#])
+  host:
+    cs-host|re: ^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$
+    c-uri|re: (?i)^/\S*\.(?:ps1|psm1|exe|dll|scr|hta|vbs|vbe|jse|wsf|bat|cmd|msi|msix|sh|elf|jar|pyc?|bin|so|lnk|iso|img|xll|ko)(?:$|[?#])
+  in1:
+    c-uri|re: ^(?:https?://)?(?:10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)
+  in2:
+    cs-host|re: ^(?:https?://)?(?:10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)
+  condition: (full or host) and not in1 and not in2
+falsepositives:
+- A device or a small program that gets its update from an address of numbers
+level: medium

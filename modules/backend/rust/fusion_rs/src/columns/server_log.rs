@@ -66,15 +66,17 @@ lazy_re!(FORM, r"^[\w.\[\]%$~-]{1,100}=");
 lazy_re!(PASSWORD_FIELD, r"((?:^|&)[^=&]*(?:pass|pwd|secret|token|pin|otp)[^=&\[]*=)([^&\s'\x22;<>()|]+)(?=&|$)", I);
 lazy_re!(SUDO, r"\bsudo(?:\[\d+\])?:.*?\bCOMMAND=(.+)$");
 lazy_re!(CRON, r"\bcron[a-z]*(?:\[\d+\])?: ?\([^)]*\) CMD \((.+)\)\s*$", I);
+// Each command that a person typed in the shell of a VMware ESXi host: "shell[2099]: [root]: esxcli vm process list"
+lazy_re!(ESXI, r"\b(?:ESXShell|shell)\[\d+\]: \[([\w.@\\-]+)\]: (.+)$");
 lazy_re!(USER, r#"\bsasl_username=([^\s,]+)|\b(?:for|user)(?: invalid)?(?: user)?[ =:]+[<'"\[]?([\w.@$\\-]{2,64})"#, I);
 lazy_re!(SQL, concat!(r"\s*(?:select|insert|update|delete|create|alter|drop|grant|revoke|exec|execute|copy|load|set|truncate|backup|restore|show|call|",
     r"declare|with|use|begin|do|merge|attach|flush|reconfigure|install|rename|change)\b"), I);
 lazy_re!(SQL_LINE, concat!(r#"(?:\b(?:LOG|STATEMENT): +(?:(?:statement|execute [^:]*): +)?|\bAUDIT: (?:SESSION|OBJECT),\d+,\d+,\w+,[^,]*,[^,]*,[^,]*,"?"#,
     r"|\b\d+ (?:Query|Execute|Prepare)\s+|,(?:QUERY|QUERY_DDL|QUERY_DML|QUERY_DCL),[^,]*,')(.+)$"), S);
 lazy_re!(FIREWALL, r"\bSRC=([\da-fA-F:.]+) DST=([\da-fA-F:.]+) (?:.*? DPT=(\d+))?");
-lazy_re!(ASKED_BY, r"\bsudo(?:\[\d+\])?: +([^\s:]+) : |\b(?:FAILED|Successful|BAD) su for \S+ by (\S+)|\(to [^)\s]+\) (\S+) on |'su [^']*' (?:failed )?for (\S+)|\bsession opened for user \S+ by ([^\s(]+)\(uid=|\bauthentication failure;(?:.*?\bruser=(\S+)|.*\buser=(\S+))");
+lazy_re!(ASKED_BY, r"\bsudo(?:(?:\[\d+\])?:| (?:-|\d+) \S+ (?:-|\[.*?\])) +([^\s:]+) : |\b(?:FAILED|Successful|BAD) su for \S+ by (\S+)|\(to [^)\s]+\) (\S+) on |'su [^']*' (?:failed )?for (\S+)|\bsession opened for user \S+ by ([^\s(]+)\(uid=|\bauthentication failure;(?:.*?\bruser=(\S+)|.*\buser=(\S+))");
 lazy_re!(ACCOUNT_OF, r"\bnew user: name=([^,\s]+)|\b(?:add|change|lock|unlock) (?:user )?'([^']+)'|\bdelete user '([^']+)'|\buser \S+ (?:added|removed) by (\S+) (?:to|from) group|\bpassword changed for (\S+)|\bpassword for '?([^\s']+)'? changed");
-lazy_re!(SYSLOG_PROGRAM, r"(?:<\d+>)?(?:\d+ )?(?:[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\S+) \S+ ([\w./-]{2,40})(?:\[\d+\])?: ");
+lazy_re!(SYSLOG_PROGRAM, r"(?:<\d+>)?(?:\d+ )?(?:[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\S+) \S+ ([\w./-]{2,40})(?:(?:\[\d+\])?: | (?:-|\d+) \S+ (?:-|\[.*?\]) )");
 lazy_re!(PROGRAM_NAME, r"[\w./-]{2,40}");
 
 thread_local! {
@@ -311,6 +313,14 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
     if let Some(m) = SYSLOG_PROGRAM.begin(s) {
         out.set("intact.program", m.get(1).unwrap_or("").into());
     }
+    if let Some(m) = ESXI.search(s) {
+        let cmd = strip(m.get(2).unwrap_or(""));
+        let program = cmd.split(' ').next().unwrap_or("");
+        out.set("CommandLine", cmd.into());
+        out.set("Image", if program.contains('/') { program.into() } else { format!("/bin/{program}").into() });
+        out.set("intact.program", "esxi-shell".into());
+        out.set("User", m.get(1).unwrap_or("").into());
+    }
     let said = TEXT_SSHD.search(s);                        // the name before the address is the visitor's own text
     if let Some(ip) = said.as_ref().map_or_else(|| find_ipv4(s), |m| m.get(2).map(String::from).and_then(address)) {
         out.set("intact.client", ip.into());
@@ -361,8 +371,16 @@ fn look<'a>(r: &Fields<'a>, names: &[&str]) -> Option<&'a Val> {
 /// `_audit_columns`: an auditd event that a collector took apart (Auditbeat, Laurel), under auditd's own names
 fn audit_columns(r: &Fields, has: Has) -> Result<Option<Row>, Raised> {
     let some = |n: &str| whole(r, n).filter(|v| v.truthy());
+    // One record as JSON: {"type": "EXECVE", "a0": "nc", "a1": "-e", ...}. The key=value form got its command when it was read.
+    let plain: Val = if some("a0").is_some() && some("commandline").is_none() && some("type").is_some_and(|t| t.to_text().eq_ignore_ascii_case("EXECVE")) {
+        Val::List((0..64).map_while(|i| whole(r, &format!("a{i}"))).cloned().collect())
+    } else {
+        Val::Null
+    };
     let (args, exe, mut kind, laurel): (_, _, Vec<String>, bool);
-    if let Some(beat) = some("auditd.messagetype") {
+    if plain.truthy() {
+        (args, exe, kind, laurel) = (Some(&plain), whole(r, "exe"), vec!["EXECVE".into()], false);
+    } else if let Some(beat) = some("auditd.messagetype") {
         (args, exe, kind, laurel) = (whole(r, "process.args"), whole(r, "process.executable"), vec![beat.to_text().to_uppercase()], false);
     } else if some("syscall.syscall").is_some() {
         (args, exe, laurel) = (whole(r, "execve.argv"), whole(r, "syscall.exe"), true);
@@ -426,6 +444,12 @@ pub fn joins(n: &mut Row, ev: &Row) {
     let text = |k: &str| ev.get(k).filter(|v| v.truthy()).map(|v| v.to_text().into_owned());
     let mut got: Vec<(&str, Option<String>)> = Vec::new();
     let kind = ev.get("intact.line").and_then(Val::as_str);
+    // A file of lines with the same number of words was read as a table: the machine is in the head of the line.
+    if kind == Some("text") && !n.get("host").is_some_and(Val::truthy) {
+        if let Some(h) = text("_text").as_deref().and_then(super::normalize::header_host) {
+            n.set("host", h.into());
+        }
+    }
     match kind {
         _ if kind == Some("web") || ev.has("intact.web") => {
             let path = text("cs-uri-stem").unwrap_or_else(|| "/".into());
@@ -477,6 +501,10 @@ pub fn joins(n: &mut Row, ev: &Row) {
 /// The person who asked is the user of the row, not the account that they asked for.
 fn kernel_or_account(ev: &Row, got: &mut Vec<(&str, Option<String>)>) -> bool {
     let program = ev.text("intact.program");
+    if program == "esxi-shell" {
+        got.extend([("user", Some(ev.text("User"))), ("cmdline", Some(ev.text("CommandLine"))), ("process", Some(ev.text("Image")))]);
+        return true;
+    }
     let line = match &*program {
         "sudo" | "su" | "useradd" | "usermod" | "userdel" | "gpasswd" | "chpasswd" | "passwd" | "kernel" => ev.text("_text"),
         _ => return false,

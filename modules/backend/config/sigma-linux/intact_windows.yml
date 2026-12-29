@@ -5932,3 +5932,138 @@ detection:
 falsepositives:
 - A new server that nobody named yet
 level: medium
+---
+title: Page State With a Correct Key but Forged Content
+id: e11edf90-7fd1-5c2c-b8d2-591e63ed9f70
+status: experimental
+description: The web server got a page state (ViewState) that was signed with the correct key, but its content was not valid. Only a person who knows the key of the site can send it, and this is how an
+  attacker runs a program in the web server. Change the key of the site on each server, and look for programs that the web server started at this time.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/knowledgedeliver-viewstate-deserialization-vulnerability
+- https://www.elastic.co/security-labs/threat-command/nemesiis-post-exploitation-hunting-iis
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1505.004
+logsource:
+  product: windows
+detection:
+  e:
+    EventID: 1316
+  s:
+  - Message|re: (?is)viewstate verification failed.*reason:\s*viewstate was invalid
+  - Data|re: (?is)viewstate verification failed.*reason:\s*viewstate was invalid
+  condition: e and s
+falsepositives:
+- A site that got a new key or a new version while pages were open
+level: high
+---
+title: New Module Added to the Web Server IIS
+id: 0a90a663-678d-58c8-9266-520261da8f86
+status: experimental
+description: The configuration of IIS got a new module. A module sees each request, and it starts again with the web server. Attackers use one to keep their access, and it leaves no page in the site. Find
+  who installed it, and examine its file.
+references:
+- https://attack.mitre.org/techniques/T1505/004/
+- https://www.elastic.co/security-labs/threat-command/nemesiis-post-exploitation-hunting-iis
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1505.004
+logsource:
+  product: windows
+detection:
+  s:
+    EventID: 29
+    Channel: Microsoft-IIS-Configuration/Operational
+  m:
+    Message|re: (?i)/system\.webServer/globalModules/add\[
+  condition: s and m
+falsepositives:
+- A module of Microsoft or of a product, for example for the rewrite of addresses
+level: medium
+---
+title: Library Put Into the Folder of IIS by a Shell
+id: 6c34a8d6-28bb-59b0-af8f-9ba1ad3984d0
+status: experimental
+description: A shell, a script or the web server put a library into the system folder of IIS. The web server can load it as a module, and then it sees each request. Setup programs of Windows write there,
+  a shell does not.
+references:
+- https://attack.mitre.org/techniques/T1505/004/
+- https://www.elastic.co/security-labs/threat-command/nemesiis-post-exploitation-hunting-iis
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1505.004
+logsource:
+  category: file_event
+  product: windows
+detection:
+  s:
+    TargetFilename|re: (?i)\\windows\\(?:system32|syswow64)\\inetsrv\\[^\\]+\.dll$
+    Image|re: (?i)\\(?:cmd|powershell|pwsh|w3wp|certutil|curl|bitsadmin|wscript|cscript|mshta|rundll32|xcopy|robocopy)\.exe$
+  condition: s
+falsepositives:
+- A script of the company that installs a module
+level: high
+---
+title: Folder of a Web Site Opened to Everyone on Windows
+id: 55e2f06b-d1e1-5f2e-8308-f4ccac9cc07c
+status: experimental
+description: A command gave everyone the right to change the files of a web site. After this, each hole in the site can be used to put a program page there. Take the right back, and look for new or changed
+  files.
+references:
+- https://attack.mitre.org/techniques/T1222/001/
+- https://cloud.google.com/blog/topics/threat-intelligence/knowledgedeliver-viewstate-deserialization-vulnerability
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1222.001
+- attack.t1505.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|endswith: \icacls.exe
+    CommandLine|re: (?i)\\(?:inetpub|wwwroot|htdocs|webapps)\b.*/grant(?::r)?\s+[\"']?(?:everyone|\*S-1-1-0|users|\*S-1-5-32-545|(?:NT AUTHORITY\\)?authenticated users|\*S-1-5-11)[\"']?:\S*\b(?:F|M|W)\b
+  up:
+    CommandLine|re: (?i)\\(?:uploads?|cache|logs?|temp|app_data)\\?[\"']?\s
+  condition: s and not up
+falsepositives:
+- A quick repair of rights by an administrator
+level: medium
+---
+title: Program From a Folder of All Users Started Through WMI
+id: 722e8106-19fb-5a9b-97db-59a31820f3db
+status: experimental
+description: The management service of Windows (WMI) started a program from a folder where every program can write. Attackers use this to start a program without a visible parent, also from another machine.
+  Examine the file.
+references:
+- https://attack.mitre.org/techniques/T1047/
+- https://www.elastic.co/security-labs/threat-command/nemesiis-post-exploitation-hunting-iis
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1047
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    ParentImage|endswith: \wbem\WmiPrvSE.exe
+    Image|re: (?i)^[a-z]:\\(?:programdata\\[^\\]+(?:\\[^\\]+)?|users\\public\\.*|windows\\temp\\.*|perflogs\\.*|temp\\.*|users\\[^\\]+\\appdata\\local\\temp\\.*)\.exe$
+  ms:
+    Image|re: (?i)\\programdata\\(?:microsoft|package cache|chocolatey|dell|hp|lenovo)\\|\\(?:ccmcache|ansible|dismhost)|\\(?:setup|install|update)[^\\]*\.exe$
+  condition: s and not ms
+falsepositives:
+- A tool for the management of computers that keeps its programs there
+level: medium

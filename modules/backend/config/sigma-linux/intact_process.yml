@@ -4685,3 +4685,327 @@ detection:
 falsepositives:
 - A start script of the machine that reads its own name
 level: medium
+---
+title: Disks of Virtual Machines Overwritten or Encrypted by a Program
+id: ca2b1681-dd75-5e63-bd06-cdea16b6cf08
+status: experimental
+description: 'A program that is not part of VMware got the folder of the virtual disks (/vmfs) together with an option to overwrite, encrypt or stop. Ransomware for ESXi starts like this. Disconnect the
+  storage from the host at once, and do not start it again: keys can still be in memory.'
+references:
+- https://attack.mitre.org/techniques/T1486/
+- https://attack.mitre.org/techniques/T1561/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+- attack.t1561.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  disks:
+    CommandLine|re: (?:^|[\s=\"'])/vmfs(?:/volumes)?\b
+  what:
+    CommandLine|re: (?i)\s[-/]{1,2}(?:wipe|encrypt|crypt|allsys|detach|skip[-_]?vms?|no[-_]?(?:vm|snap)\S*|vmkill|vm-?stop|kill-?vm|fork|pass(?:word)?|depth|ext)\b
+  tool:
+    Image|re: /(?:esxcli|vim-cmd|vmkfstools|ls|find|du|cp|mv|rm|tar|grep|dd|cat|tail|head|less|more|vi|partedUtil|vsish|vmware-\S+|python3?|rsync|scp|sftp-server|ghettoVCB\.sh)$
+  condition: disks and what and not tool
+falsepositives:
+- None is known
+level: critical
+---
+title: Crash Record of a Virtualization Host Switched Off
+id: e3e0e2b1-5a6d-5ac3-8c68-1919cedf7f97
+status: experimental
+description: A command removed the place where an ESXi host writes the content of its memory after a crash. Ransomware groups do this before they start the encryption, so that no key stays on the disk.
+  Ask who gave the command.
+references:
+- https://attack.mitre.org/techniques/T1562/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.stealth
+- attack.t1562
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)\besxcli\s+system\s+coredump\s+(?:file|partition|network|vsan)\s+(?:set\b.*(?:--unconfigure|-u\b|--enable[= ]+(?:false|0)|-e\s+(?:false|0))|remove\b)
+  condition: selection
+falsepositives:
+- A technician moves the record to another disk
+level: high
+---
+title: Private Network Program Started Without Rights and Without a Trace
+id: 2912ce8c-c6c3-5f8e-9c80-f5d2e765a998
+status: experimental
+description: The program of a private network (Tailscale) runs in the mode for users without rights, and keeps its key only in memory or sends no log. The computer is then a door into the network from outside,
+  and a restart removes the trace. A container of Tailscale uses this mode also. On a server or in a container of another program it is a tunnel.
+references:
+- https://attack.mitre.org/techniques/T1572/
+- https://tailscale.com/kb/1112/userspace-networking
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1572
+- attack.t1090
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  mode:
+    CommandLine|contains: userspace-networking
+  hide:
+    CommandLine|re: --state=mem:|--no-logs-no-support|--socks5-server
+  own:
+    ParentImage|re: /containerboot$
+  condition: mode and hide and not own
+falsepositives:
+- A build server that joins the network for one task
+level: medium
+---
+title: Files Searched for Several Kinds of Secrets
+id: d72dcd3e-6a30-5346-915d-52c9425a7928
+status: experimental
+description: One command searched through many files for more than one kind of secret, for example passwords, tokens and keys. An attacker does this after the first access. A check of the source code before
+  a release also does it. Look at the folder and the account.
+references:
+- https://attack.mitre.org/techniques/T1552/001/
+- https://www.elastic.co/security-labs/ai-agent-attack-detection-hugging-face-breach
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  grep:
+    Image|re: /(?:[ef]?grep|rg|ag|ugrep)$
+    CommandLine|re: (?i)(?:passw|secret|token|api[_.-]?\??\*?key|private[_ .]key|credential|aws_)[^|]*\|[^|]*(?:passw|secret|token|api[_.-]?\??\*?key|private[_ .]key|credential|aws_)
+  where:
+    CommandLine|re: \s(?:/|/etc|/home|/root|/var|/opt|/srv|/mnt|/app|/data|/proc|/run|/usr|~)(?:/\S*)?(?:\s|$)
+  many:
+    CommandLine|re: \s-[a-zA-Z]*[rR][a-zA-Z]*\b|--recursive|^\S*(?:rg|ag|ugrep)\s
+  condition: grep and where and many
+falsepositives:
+- A check for secrets in the source code
+level: medium
+---
+title: Virtual Machine Started From the Shell of the Host
+id: 53b27e96-e581-51cd-9698-4ff3d6973546
+status: experimental
+description: Somebody started a virtual machine directly with the program vmx in the shell of an ESXi host. The machine then does not show in vCenter or in the web page of the host. Attackers hide a machine
+  of their own like this. Look for the file with the name in the command and copy it.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/vsphere-brickstorm-defender-guide
+- https://attack.mitre.org/techniques/T1564/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.stealth
+- attack.t1564.006
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: ^(?:nohup\s+)?(?:/usr/lib/vmware/bin/|/bin/)?vmx\s+(?:\S+\s+)*-x\s
+  condition: selection
+falsepositives:
+- Support of the manufacturer examines a machine that does not start
+level: high
+---
+title: Automatic Start of Virtual Machines Switched Off
+id: 4e10ff1e-d7de-56d6-8c84-ccd59750b9c9
+status: experimental
+description: A command switched off the start of the virtual machines together with their host. Ransomware does this so that no machine starts and locks its disks after a restart. An administrator does
+  it before maintenance.
+references:
+- https://sra.io/blog/single-point-of-failure-threat-hunting-and-defending-esxi-attacks/
+- https://attack.mitre.org/techniques/T1489/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)\bvim-cmd\s+hostsvc/autostartmanager/(?:enable_autostart\s+(?:0|false)|clear_autostart)
+  condition: selection
+falsepositives:
+- Preparation for maintenance
+level: medium
+---
+title: Account of a Web Server Used a Tool for Connections
+id: f985a24f-e66a-56ff-bc57-cb0148c057ea
+status: experimental
+description: The account of a web server or of its application started a program that opens connections or runs code from the command line, for example nc, socat or "python -c". A web page does not need
+  this. It is most often a web shell or a hole in the application. Look at the web log at the same moment.
+references:
+- https://attack.mitre.org/techniques/T1505/003/
+- https://github.com/SAMsploit1/wazuh-only-soc
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1505.003
+- attack.t1059
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  who:
+    User|re: (?i)^(?:www-data|apache|nginx|httpd|lighttpd|www|tomcat\d*|jetty|php-fpm|caddy|wwwrun)$
+  tool:
+    Image|re: /(?:nc|ncat|netcat|nc\.(?:openbsd|traditional)|socat|telnet|nmap|masscan|chisel|sshpass)$
+  code:
+    CommandLine|re: ^\S*(?:python[\d.]*\s+(?:-\w\s+)*-c\s.*(?:socket|pty|subprocess|exec\(|base64|os\.)|perl\s+(?:-\w+\s+)*-e\s.*(?:socket|exec|system)|ruby\s+(?:-\w+\s+)*-e\s.*(?:socket|exec)|php\d?[\d.]*\s+-r\s.*(?:fsockopen|exec|system|eval))
+  check:
+    CommandLine|re: ^\S*nc\S*\s+(?:-\w+\s+)*-\w*z
+  condition: who and (tool or code) and not check
+falsepositives:
+- A web page of the company that tests connections
+level: high
+---
+title: Program Page Written Into the Upload Folder of a Web Site
+id: 1feeaa78-da9f-53b3-8696-7799f2291814
+status: experimental
+description: A file that the web server runs as a program (for example .php or .jsp) was written into a folder for uploads or pictures. Such a folder holds only files of visitors. This is the usual place
+  of a web shell. Read the file, and find the request that wrote it in the web log.
+references:
+- https://attack.mitre.org/techniques/T1505/003/
+- https://github.com/SAMsploit1/wazuh-only-soc
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1505.003
+logsource:
+  category: file_event
+  product: linux
+detection:
+  page:
+    TargetFilename|re: (?i)/(?:www|html|htdocs|public_html|webapps|public|wwwroot)/(?:.*/)?(?:uploads?|images?|img|pictures|avatars?|media|attachments?|files)/(?:.*/)?[^/]+\.(?:php[3-8]?|phtml|phar|pht|jspx?|aspx?|ashx|cfm|cgi)$
+  usual:
+    TargetFilename|re: (?i)/(?:index\.php|cache/.*|wp-content/(?:plugins|themes)/.*|node_modules/.*|vendor/.*)$
+  condition: page and not usual
+falsepositives:
+- An add-on that keeps its own pages in the folder for uploads
+level: high
+---
+title: Administrator Account Written Into the Account File by a Command
+id: 3d5178c1-47ea-5d98-a55d-f6c486d01942
+status: experimental
+description: A command wrote a line with the number 0 into /etc/passwd. An account with this number has all rights on the machine, whatever its name is. Programs for accounts write this file, not a shell.
+references:
+- https://attack.mitre.org/techniques/T1136/001/
+- https://github.com/0xHarshdeep/detection-as-code
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1136.001
+- attack.t1098
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: '[\"'']?[\w.-]+:[^:\s]*:0:\d+:[^>|]*(?:>>?|\|\s*(?:sudo\s+)?tee\s+(?:-a\s+)?)\s*/etc/passwd\b'
+  u:
+    CommandLine|re: \buser(?:add|mod)\b.*\s(?:-o\s.*-u\s*0|-u\s*0\s.*-o|-ou\s*0)\b
+  condition: s or u
+falsepositives:
+- A test of a security team
+level: high
+---
+title: SSH Server Set to Let Root or Empty Passwords In
+id: d9bde7cb-5dbb-5c0b-81e4-618e29130b47
+status: experimental
+description: A command changed the configuration of the SSH server so that root can sign in, or an account without a password can. This opens a way back in. Compare the file with the one that the company
+  uses.
+references:
+- https://attack.mitre.org/techniques/T1098/004/
+- https://github.com/0xHarshdeep/detection-as-code
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1098.004
+- attack.t1556
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: (?i)(?:PermitRootLogin|PermitEmptyPasswords)[\s\\]+yes\b.*sshd_config
+  w:
+    CommandLine|re: \bsed\s+(?:-\S+\s+)*-\w*i|>|\btee\b|\becho\b|\bperl\s+-\w*i
+  condition: s and w
+falsepositives:
+- A new server that is set up with the password of root
+level: medium
+---
+title: Service or Timed Task Put in Place From a Folder for Temporary Files
+id: 50836bc9-8833-51f2-8558-1f459efeb7b3
+status: experimental
+description: A command copied or moved a service file or a timed task from a folder for temporary files into the folder of the system. The program in it starts again after each restart. Read the file and
+  the program that it starts.
+references:
+- https://attack.mitre.org/techniques/T1543/002/
+- https://github.com/0xHarshdeep/detection-as-code
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1543.002
+- attack.t1053.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: \b(?:cp|mv|install|ln)\s+(?:-\S+\s+)*(?:/tmp|/var/tmp|/dev/shm)/\S+\s+(?:-\S+\s+)*/(?:etc/(?:systemd/system|cron\.\w+|init\.d|profile\.d|rc\.local)|(?:usr/)?lib/systemd/system|var/spool/cron)(?:/|\s|$)
+  condition: s
+falsepositives:
+- A script of the company that installs a service in this way
+level: medium
+---
+title: Folder of a Web Site Opened for Writing to All
+id: e545b5d5-eac9-5d01-9230-eecb85d9baca
+status: experimental
+description: A command gave every account of the machine the right to write into the folder of a web site. After this, each hole in the site can be used to put a program page there. Take the right back,
+  and look for new files.
+references:
+- https://attack.mitre.org/techniques/T1222/002/
+- https://github.com/0xHarshdeep/detection-as-code
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1222.002
+- attack.t1505.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: \bchmod\s+(?:-\S+\s+)*(?:0?777|a\+\w*w\w*|o\+\w*w\w*|ugo\+\w*w\w*)\s+(?:\S+\s+)*/(?:var/www|srv/(?:www|http)|usr/share/nginx|opt/(?:bitnami|lampp)|home/[^/\s]+/public_html|usr/local/(?:www|apache2/htdocs))(?:/|\s|$)
+  up:
+    CommandLine|re: /(?:cache|uploads?|storage|logs?|tmp|sessions?)/?\s*$
+  condition: s and not up
+falsepositives:
+- A quick repair of rights by an administrator
+level: medium

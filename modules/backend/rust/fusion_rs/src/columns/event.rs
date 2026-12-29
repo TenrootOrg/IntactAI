@@ -99,10 +99,16 @@ pub enum Event {
 
 /// `sigma_event`: the row a Sigma rule is matched against
 pub fn sigma_event(raw: &Row) -> Result<Row, Raised> {
-    Ok(match sigma_extra(raw)? {
+    let mut ev = match sigma_extra(raw)? {
         Event::Whole(r) => r,
         Event::More(m) => with(raw, m),
-    })
+    };
+    // auditd's arguments hold the program as it was typed ("nc"); the rules ask for the end of a path ("/nc")
+    let image = ev.text("Image");
+    if !image.is_empty() && !image.contains('/') && ev.text("msg").starts_with("audit(") {
+        ev.set("Image", format!("/{image}").into());
+    }
+    Ok(ev)
 }
 
 /// {**raw, **more}
@@ -547,6 +553,16 @@ fn inner_fields(raw: &Row, depth: usize) -> Result<Row, Raised> {
         }
     }
     Ok(more.row)
+}
+
+/// An event of a firewall about itself (a changed setting, a sign-in of an administrator) belongs to the firewall; a connection does not.
+pub fn device_itself(n: &mut Row, ev: &Row) {
+    for (k, from) in [("host", "devname"), ("src_ip", "intact.source")] {
+        let v = ev.text(from);
+        if !v.is_empty() && !n.get(k).is_some_and(Val::truthy) {
+            n.set(k, v.into());
+        }
+    }
 }
 
 lazy_re!(VM_COMMAND, r"/virtualmachines/([\w.-]+)");

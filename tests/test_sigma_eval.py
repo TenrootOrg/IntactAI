@@ -240,6 +240,9 @@ class OrdinaryForms(unittest.TestCase):
     made here (it matches every row): what is examined is `when`, `unless` and `level` of the list."""
     # id: (ordinary, attack); a text is the command line, or the script block where the list asks for one
     CASES = {
+        "2aa1440c": ("bash -c echo aGk= | base64 -d > /tmp/out.txt", "bash -c echo aGk= | base64 -d | sh"),
+        "7e3c4651": ("cat /etc/ld.so.preload", "bash -c echo /tmp/x.so >> /etc/ld.so.preload"),
+        "fdd1bfb5": ("Mozilla/5.0", "Mozilla/4.0 (compatible; Metasploit RSPEC)"),
         "cc36992a": ("wevtutil sl Security /ms:104857600", "wevtutil sl Security /e:false /ms:104857600"),
         "1dd05363": ("mofcomp.exe storagewmi.mof", "mofcomp.exe C:\\Users\\Public\\a.mof"),
         "ce72ef99": ("net stop w3svc /y", "net stop WinDefend /y"),
@@ -291,7 +294,7 @@ class OrdinaryForms(unittest.TestCase):
             for text, level in zip(self.CASES[i[:8]], (form.get("level", "low"), "high")):
                 image, text = text if isinstance(text, tuple) else (text.split()[0].removesuffix(".exe") + ".exe", text)
                 row = {"Computer": "w1", "EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Image": "C:\\Windows\\System32\\" + image,
-                       "CommandLine": text, "ScriptBlockText": text, "CurrentDirectory": "C:\\Windows\\System32\\"}
+                       "CommandLine": text, "ScriptBlockText": text, "c-useragent": text, "CurrentDirectory": "C:\\Windows\\System32\\"}
                 with self.subTest(i, command=text):
                     self.assertEqual([level], [r["level"] for r in S.evaluate(row, [r for r in rules if r["id"] == i])])
 

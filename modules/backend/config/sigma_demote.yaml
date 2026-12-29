@@ -213,3 +213,20 @@ aa7a3fce-bef5-4311-9cc1-5f04bb8c308c:
   why: "Exchange PowerShell Module Usage -- one recipient or a list of them is shown"
   when: {ScriptBlockText|contains: "Get-Recipient"}
   unless: {ScriptBlockText|contains: ["New-Mailbox", "Search-Mailbox", "New-ManagementRole"]}
+33e814e0-1f00-4e43-9c34-31fb7ae2b174: "ESXi Network Configuration Discovery Via ESXCLI -- a list that each administrator of the host asks for"
+f41dada5-3f56-4232-8503-3fb7f9cf2d60: "ESXi Storage Information Discovery Via ESXCLI -- a list that each administrator of the host asks for"
+e80273e1-9faf-40bc-bd85-dbaff104c4e9: "ESXi System Information Discovery Via ESXCLI -- a list that each administrator of the host asks for"
+5f1573a7-363b-4114-9208-ad7a61de46eb: "ESXi VM List Discovery Via ESXCLI -- a list that each administrator of the host asks for"
+d54c2f06-aca9-4e2b-81c9-5317858f4b79: "ESXi VSAN Information Discovery Via ESXCLI -- a list that each administrator of the host asks for"
+2aa1440c-9ae9-4d92-84a7-a9e5f5e31695:
+  why: "Suspicious Activity in Shell Commands -- decoded text is written to a file and not run"
+  when: {CommandLine|re: '\| base64 -d >\s*[^;|&]+$'}
+  unless: {CommandLine|re: '(chmod|/etc/|/root/|\.ssh|cron|profile|bashrc|/usr/|/lib/|\.php|\.jsp)'}
+  level: medium
+7e3c4651-c347-40c4-b1d4-d48590fdf684:
+  why: "Code Injection by ld.so Preload -- the file is only read"
+  when: {CommandLine|re: '^\S*\b(cat|ls|stat|head|grep|less|file|md5sum|sha256sum|test)\s[^>|;&]*$'}
+fdd1bfb5-f60b-4a35-910e-f36ed3d0b32f:
+  why: "Exploit Framework User Agent -- the short name that many small programs send"
+  when: {c-useragent|re: '^Mozilla/5\.0$'}
+  level: medium

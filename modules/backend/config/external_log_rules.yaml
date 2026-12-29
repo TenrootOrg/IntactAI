@@ -1461,10 +1461,10 @@ native:
     title: "ESXi told to start programs that were not installed"
     reason: "a setting of the host was switched off: it now also starts programs that did not come with an installed package. Ransomware for ESXi needs this"
     fields: [fullFormattedMessage, description, message, msg, text, Message, SyslogMessage, line]
-    match: '(?is).*execInstalledOnly(.{0,60}?(\bto|->|-v|--value|\bset|\bis)|\W{0,3}=)?\W{0,6}(false|0|disabled)\b.*'
+    match: '(?is).*execInstalledOnly(.{0,60}?(\bto|->|-v|--value|-i|--int-value|\bset|\bis)|\W{0,3}=)?\W{0,6}(false|0|disabled)\b.*'
     severity: high
     examples:
-      fires: [{message: "Advanced option VMkernel.Boot.execInstalledOnly changed from TRUE to FALSE"}]
+      fires: [{message: "Advanced option VMkernel.Boot.execInstalledOnly changed from TRUE to FALSE"}, {message: "esxcli system settings advanced set -o /User/execInstalledOnly -i 0"}]
       quiet: [{message: "Advanced option VMkernel.Boot.execInstalledOnly changed from FALSE to TRUE"}]
 
   - id: host-lockdown-off
@@ -1481,11 +1481,11 @@ native:
     title: "SSH or the shell of an ESXi host switched on"
     reason: "a person can now sign in to the host with a command line. Attackers switch this on before they encrypt the virtual machines; administrators also do it for repairs"
     fields: [fullFormattedMessage, description, message, msg, text, Message, SyslogMessage, line]
-    match: '(?is).*(SSH access has been enabled|esx\.audit\.(ssh|shell)\.enabled|the ESXi (command line )?shell .{0,40}has been enabled).*'
+    match: '(?is).*(SSH access has been enabled|esx\.audit\.(ssh|shell)\.enabled|the ESXi (command line )?shell .{0,40}has been enabled|\bTSM(-SSH)?\b.{0,60}\b(set to on|turned on|started|activation policy)\b|\bservice (TSM|TSM-SSH|SSH|ESXi Shell) (was )?started).*'
     severity: low
     examples:
-      fires: [{message: "SSH access has been enabled on the host esx1"}]
-      quiet: [{message: "SSH access has been disabled on the host esx1"}]
+      fires: [{message: "SSH access has been enabled on the host esx1"}, {fullFormattedMessage: "Task: Update service activation policy, TSM-SSH set to on"}]
+      quiet: [{message: "SSH access has been disabled on the host esx1"}, {message: "Service TSM-SSH stopped on esx1"}]
 
   - id: vcenter-local-account
     title: "Local account made or made administrator in vCenter"

@@ -2429,3 +2429,54 @@ detection:
 falsepositives:
 - A test that the company ordered
 level: high
+---
+title: AWS Rights Tested With Calls That Change Nothing (counted event)
+name: intact_aws_rights_tested_with_calls_that_change_nothing
+id: 3cce0f12-4a55-5763-9f2d-77cb050f1bb8
+status: experimental
+description: 'Counted by: AWS Rights Tested With Calls That Change Nothing'
+references:
+- https://blog.qualys.com/product-tech/2026/08/26/hugging-face-ai-agent-intrusion-qualys-detection-mapping
+- https://docs.aws.amazon.com/AWSEC2/latest/APIReference/CommonParameters.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1580
+- attack.t1069.003
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    errorCode|re: (?:Client\.)?DryRunOperation
+  condition: selection
+level: informational
+---
+title: AWS Rights Tested With Calls That Change Nothing
+id: d8d80c23-49d3-5200-ad46-d6cd5940eec8
+status: experimental
+description: One identity sent four or more different calls with the option "dry run" within ten minutes. Such a call changes nothing and only says if the right exists. An attacker learns with it what stolen
+  keys can do, without damage and with few alarms. Look at the next calls of the same identity.
+references:
+- https://blog.qualys.com/product-tech/2026/08/26/hugging-face-ai-agent-intrusion-qualys-detection-mapping
+- https://docs.aws.amazon.com/AWSEC2/latest/APIReference/CommonParameters.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1580
+- attack.t1069.003
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_rights_tested_with_calls_that_change_nothing
+  group-by:
+  - userIdentity.arn
+  timespan: 10m
+  condition:
+    gte: 4
+    field: eventName
+falsepositives:
+- A tool for the rollout of servers that tests its rights before the start
+level: medium

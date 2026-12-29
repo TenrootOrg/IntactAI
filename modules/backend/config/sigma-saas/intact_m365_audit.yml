@@ -2718,3 +2718,33 @@ correlation:
 falsepositives:
 - A planned clean-up
 level: medium
+---
+title: Mailbox of Another Person Read With an Old Mail Protocol
+id: ff14d7e2-de4b-591b-9d16-3972192a9f7e
+status: experimental
+description: An account read the mail of a different mailbox through IMAP or POP. A person who works for a manager uses Outlook for this. The old protocols are the way of programs that copy a whole mailbox.
+  Ask both persons.
+references:
+- https://attack.mitre.org/techniques/T1114/002/
+- https://github.com/ethic-bakeery/detection-engineering
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  s:
+    Operation: MailItemsAccessed
+    LogonType:
+    - 1
+    - 2
+    ClientInfoString|re: (?i)Client=(?:IMAP4|POP3)
+  own:
+    MailboxOwnerUPN|fieldref: UserId
+  condition: s and not own
+falsepositives:
+- A program that reads a shared mailbox, for example of a help desk
+level: medium

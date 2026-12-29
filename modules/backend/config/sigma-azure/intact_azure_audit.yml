@@ -1908,3 +1908,54 @@ correlation:
 falsepositives:
 - The end of a test environment
 level: high
+---
+title: Entra Several Computers Registered by One Account (counted event)
+name: intact_entra_several_computers_registered_by_one_account
+id: aceb588f-7154-5d77-b29f-ea517276d2d7
+status: experimental
+description: 'Counted by: Entra Several Computers Registered by One Account'
+references:
+- https://reliaquest.com/blog/threat-spotlight-jalisco-toolkit-and-ai-powered-phishing-surge/
+- https://www.huntress.com/blog/device-code-phishing-m365-registrations
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(?:register device|add device)$
+    intact.ok: 'true'
+  condition: selection
+level: informational
+---
+title: Entra Several Computers Registered by One Account
+id: 3a6ab552-abbc-5841-a882-68f7809e69ae
+status: experimental
+description: One account registered four or more computers with different names within one hour. A person registers one computer, sometimes two. An attacker with a stolen token registers several, because
+  each one keeps the access after a new password. Remove the unknown computers, then end all sessions of the account.
+references:
+- https://reliaquest.com/blog/threat-spotlight-jalisco-toolkit-and-ai-powered-phishing-surge/
+- https://www.huntress.com/blog/device-code-phishing-m365-registrations
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+correlation:
+  type: value_count
+  rules:
+  - intact_entra_several_computers_registered_by_one_account
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 4
+    field: intact.object
+falsepositives:
+- A technician who prepares new computers with one account
+level: medium

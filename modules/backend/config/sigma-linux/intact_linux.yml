@@ -952,3 +952,75 @@ detection:
 falsepositives:
 - A new colleague who does not have the rights yet
 level: low
+---
+title: ESXi Refused to Start a Program That Was Not Installed
+id: 70ab757e-f033-5bfa-83ef-d3dd972a7634
+status: experimental
+description: A virtualization host stopped a program that did not come with an installed package. This protection stops most ransomware for ESXi. Find out who put the file there, and how. The next step
+  of an attacker is to switch the protection off.
+references:
+- https://attack.mitre.org/techniques/T1059/012/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1059
+- attack.t1204
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: (?i)exec of '[^']+' denied|execInstalledOnly.{0,80}(?:denied|prevented|blocked)|(?:denied|prevented|blocked).{0,120}execInstalledOnly
+  condition: selection
+falsepositives:
+- A script of an administrator or of a hardware maker that is not a package
+level: medium
+---
+title: Many Virtual Machines of a Host Switched Off in a Short Time (counted event)
+name: intact_many_virtual_machines_of_a_host_switched_off_in_a_short_time
+id: e772d842-8722-5dba-bb87-5c780ea0b81b
+status: experimental
+description: 'Counted by: Many Virtual Machines of a Host Switched Off in a Short Time'
+references:
+- https://attack.mitre.org/techniques/T1489/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '(?i)\bhostd(?:\[\d+\])?:.*(?:\bEvent \d+ : .* is powered off\b|State Transition \(VM_STATE_(?:ON|POWERING_OFF) -> VM_STATE_(?:POWERING_)?OFF\)|vim\.event\.VmPoweredOffEvent)'
+  condition: selection
+level: informational
+---
+title: Many Virtual Machines of a Host Switched Off in a Short Time
+id: 00cd45bd-76f3-59cc-a057-ce5786fac332
+status: experimental
+description: A virtualization host switched off 10 or more virtual machines within five minutes. Ransomware for ESXi does this so that it can encrypt the disks. Maintenance and a loss of power do it also.
+  Ask if the work was planned, and look for a program in /tmp of the host.
+references:
+- https://attack.mitre.org/techniques/T1489/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+correlation:
+  type: event_count
+  rules:
+  - intact_many_virtual_machines_of_a_host_switched_off_in_a_short_time
+  group-by:
+  - Computer
+  timespan: 5m
+  condition:
+    gte: 10
+falsepositives:
+- Planned maintenance of the host
+level: medium

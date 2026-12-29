@@ -212,3 +212,105 @@ detection:
 falsepositives:
 - A backup of the configuration
 level: medium
+---
+title: Object of a Firewall Named Like a Path to Another Folder
+id: 3344b15f-cbeb-5893-8505-ce1c4de1d3d5
+status: experimental
+description: An object in the configuration of a FortiGate has a name with "../". Such a name makes the firewall write a file outside the folder for scripts, and so run a program of the attacker. No administrator
+  gives this name. Examine the firewall as a compromised computer, and compare its configuration with an old copy.
+references:
+- https://unit42.paloaltonetworks.com/fortimanager-cve-2024-47575-peerstitch-malware/
+- https://attack.mitre.org/techniques/T1190/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  product: network_device
+detection:
+  selection:
+    cfgpath|re: .+
+    cfgobj|re: \.\.[/\\]
+  condition: selection
+falsepositives:
+- None is known
+level: critical
+---
+title: Script Put on a Firewall
+id: 97a70b4f-3739-56e2-8eda-97de90025b39
+status: experimental
+description: A script or an automatic command was added to a FortiGate. The firewall runs it by itself, also after a restart. An attacker keeps access with it or changes the rules again after a repair.
+  Read the script, and ask the administrator who is named.
+references:
+- https://unit42.paloaltonetworks.com/fortimanager-cve-2024-47575-peerstitch-malware/
+- https://docs.fortinet.com/document/fortigate/7.4.0/administration-guide/139441/automation-stitches
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1059.008
+- attack.t1053
+logsource:
+  product: network_device
+detection:
+  selection:
+    cfgpath:
+    - system.auto-script
+    - system.automation-action
+    action|re: (?i)add|edit
+  plain:
+    cfgpath: system.automation-action
+    cfgattr|re: action-type\[(?:email|fortiexplorer-notification|slack-notification|microsoft-teams-notification|alert|disable-ssid|system-actions|webhook)\]
+  condition: selection and not plain
+falsepositives:
+- A script for the backup of the configuration
+level: medium
+---
+title: Crash Log of a Firewall Deleted
+id: 207d8e88-d66b-54a4-8f5c-acdf2e9991d8
+status: experimental
+description: The record of crashed programs on a FortiGate was deleted by command. A program that was changed in memory crashes often, and this record shows it. An administrator reads this record, and has
+  almost no reason to delete it.
+references:
+- https://unit42.paloaltonetworks.com/fortimanager-cve-2024-47575-peerstitch-malware/
+- https://attack.mitre.org/techniques/T1070/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.stealth
+- attack.t1070
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: (?i)\bdiag(?:nose)? +debug +crashlog +clear\b
+  condition: selection
+falsepositives:
+- Support of the manufacturer cleans up before a test
+level: high
+---
+title: Program of a Firewall Crashed With a Memory Error
+id: adc6274f-b748-59b8-873e-656a8e914172
+status: experimental
+description: A program of the firewall stopped with signal 11 (memory error). This is usually a defect. It is also the trace of an attack on the program, for example on the VPN. Look for more of these events,
+  for connections at the same time and for a missing update.
+references:
+- https://unit42.paloaltonetworks.com/fortimanager-cve-2024-47575-peerstitch-malware/
+- https://attack.mitre.org/techniques/T1190/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: '(?i)application: \S+,.*\bsignal (?:11|6) received'
+  condition: selection
+falsepositives:
+- A defect of the firmware
+level: low

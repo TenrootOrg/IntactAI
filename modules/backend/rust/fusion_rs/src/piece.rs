@@ -79,6 +79,9 @@ impl pass::Rows for Columns<'_> {
         columns::server_log::joins(n, ev);
     }
     fn who_else(&self, n: &mut Row, ev: &Row) {
+        if ev.has("intact.device") {
+            return columns::device_itself(n, ev);
+        }
         if ev.has("intact.db") {
             columns::db_log::joins(n, ev);
         }

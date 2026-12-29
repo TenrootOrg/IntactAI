@@ -436,6 +436,10 @@ lazy_re!(RULE_IN_LIST, r#""(?:rule_?name|title|name)": ?"([^"]{3,200})""#, I);
 // The machine in front of the pairs of a syslog line; not the program ("sshd[12]:") and not the level of the log
 lazy_re!(HEADER_HOST, concat!(r"^(?:<\d+>)?(?:1 )?(?:[A-Z][a-z]{2}\s+\d{1,2}(?: \d{4})? \d{2}:\d{2}:\d{2}|\d{4}[-:]\d{2}[-:]\d{2}[T -]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\s+",
     r"(?!(?i:debug|info|notice|warn|warning|error|crit|critical|alert|emerg|fatal|trace|kernel|last)\b)([A-Za-z0-9][\w.-]{0,62})(?:\s|$)"));
+/// The machine in the head of a syslog line; None for an address
+pub fn header_host(line: &str) -> Option<&str> {
+    HEADER_HOST.begin(line).and_then(|c| c.get(1)).filter(|h| find_ip(h).is_none())
+}
 
 struct Field {
     name: Str,
@@ -563,7 +567,7 @@ fn norm_row(r: &Row, plan: &Plan, names: &Names) -> Result<Row, Raised> {
         }
     }
     if !n.has("host") {
-        if let Some(h) = cell(plan.header).and_then(Val::as_str).and_then(|h| HEADER_HOST.begin(h)).and_then(|c| c.get(1)).filter(|h| find_ip(h).is_none()) {
+        if let Some(h) = cell(plan.header).and_then(Val::as_str).and_then(header_host) {
             n.set("host", h.into());
         }
     }

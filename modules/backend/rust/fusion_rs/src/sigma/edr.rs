@@ -584,7 +584,7 @@ fn elastic(ev: &Event) -> Option<View> {
     let proc = own!(ev, "process.executable");
     let gone = et.contains("deletion") || ea.contains("delet");
     let file = own!(ev, "file.path");
-    let user = || who(ev, own!(ev, "user.domain"), own!(ev, "user.name"));
+    let user = || who(ev, own!(ev, "user.domain"), own!(ev, "user.name").filter(|v| v.truthy()).or_else(|| own!(ev, "user.effective.name")));
     if cat.contains("file") && truthy(file) {
         let changed = ["creation", "change", "modif", "rename", "overwrite"];
         let kind = if gone {

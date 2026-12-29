@@ -127,7 +127,7 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
             } else if row.has("intact.line") || row.has("intact.web") {
                 rows.line_joins(n, &row);
             }
-            if row.has("intact.db") || row.has("objectRef.subresource") {
+            if row.has("intact.db") || row.has("objectRef.subresource") || row.has("devname") && row.has("intact.device") && row.text("subtype") == "system" {
                 rows.who_else(n, &row);
             }
             let ev = Event::new(&row);
