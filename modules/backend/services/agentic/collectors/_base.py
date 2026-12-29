@@ -84,9 +84,10 @@ def _names_preview(names, limit=10):
 def check_flow_status(stub, client_id, flow_id):
     """Check the status of a Velociraptor flow.
 
-    Returns tuple: (status, error_info)
+    Returns tuple: (status, info)
         - status: 'RUNNING', 'FINISHED', 'ERROR', or None
-        - error_info: dict with backtrace/context if ERROR, else None
+        - info: `queries_done` and `queries_total`, plus backtrace/context if
+          ERROR; None if the flow could not be read
     """
     try:
         # Use get_flow() VQL function (same as kape_service)
@@ -106,8 +107,15 @@ def check_flow_status(stub, client_id, flow_id):
                         state = row.get('state') or row.get('State', '')
                         # Velociraptor flow states (case-insensitive check)
                         state_upper = str(state).upper()
+                        # One entry per query, also for a query that gives no rows
+                        # (artifacts_with_results never lists those).
+                        stats = row.get('query_stats') or []
+                        progress = {
+                            'queries_done': sum(1 for q in stats if q.get('status') != 'PROGRESS'),
+                            'queries_total': len(stats),
+                        }
                         if state_upper == 'FINISHED':
-                            return 'FINISHED', None
+                            return 'FINISHED', progress
                         elif state_upper in ('ERROR', 'CANCELLED', 'FAILED'):
                             # Extract error info for logging
                             backtrace = row.get('backtrace', '')
@@ -136,6 +144,7 @@ def check_flow_status(stub, client_id, flow_id):
                                         break
 
                             error_info = {
+                                **progress,
                                 # The flow's own error message (e.g. "Query
                                 # failed: max_rows exceeded"); the backtrace is
                                 # only a Go stack.
@@ -149,7 +158,7 @@ def check_flow_status(stub, client_id, flow_id):
                             }
                             return 'ERROR', error_info
                         elif state_upper in ('RUNNING', 'IN_PROGRESS', 'WAITING'):
-                            return 'RUNNING', None
+                            return 'RUNNING', progress
                 except Exception as e:
                     print(f"[AGENTIC] Flow status parse error: {e}", flush=True)
     except Exception as e:

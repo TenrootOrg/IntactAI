@@ -162,6 +162,10 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
 
     # Track discovered sources (including sub-artifacts)
     discovered_sources = {}  # flow_id -> set of source names
+    # flow_id -> (queries finished, queries in the flow). The heartbeat used to
+    # divide by discovered_sources, which holds only sources that already have
+    # rows: it read 4/4, 5/5, ... 10/10 and never said how much was left.
+    query_progress = {}
     # Sources skipped because Case Analysis has no mapper for them, already
     # named in the log. They were dropped without a word, so an analyst read
     # "1 row across 1 artifact" as Users/Client.Info returning nothing (C-017).
@@ -279,6 +283,8 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
                             f"[Velociraptor] Collected but not kept for Case Analysis (no mapper reads "
                             f"them; the rows stay in Velociraptor): {', '.join(new_skips)}", "info")
                 _merge(client_id, got)
+                if error_info and error_info.get('queries_total'):
+                    query_progress[flow_id] = (error_info['queries_done'], error_info['queries_total'])
                 if flow_id in was_done:
                     drained.add(flow_id)
 
@@ -368,12 +374,15 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
             if poll_count % HEARTBEAT_EVERY_N_POLLS == 0:
                 remaining_min = remaining // 60
                 remaining_sec = remaining % 60
-                total_sources = sum(len(srcs) for srcs in discovered_sources.values())
+                queries_done = sum(d for d, _t in query_progress.values())
+                queries_total = sum(t for _d, t in query_progress.values())
+                queries = (f"{queries_done} of {queries_total} queries finished"
+                           if queries_total else "no query started")
                 total_rows = sum(len(r) for r in all_results.values())
 
                 add_log_to_run(run_id,
                     f"[Velociraptor] Still running — {remaining_min}m {remaining_sec}s left | "
-                    f"{len(all_results)}/{total_sources} sources | {total_rows} rows so far",
+                    f"{queries} | {total_rows} rows from {len(all_results)} sources so far",
                     "info")
 
                 # Per-client breakdown (multi-client only) so the operator
@@ -400,12 +409,12 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
                         fid = col.get('flow_id')
                         if not cid or not fid:
                             continue
-                        n_sources = len(discovered_sources.get(fid, set()))
+                        done, total = query_progress.get(fid, (0, 0))
                         # ✓ marker on done flows; no marker while running
                         # (avoids the previous trailing-ellipsis that looked
                         # like the line was truncated).
                         marker = " ✓" if fid in completed_flows else ""
-                        per_client_parts.append(f"{_name(cid)}:{n_sources}{marker}")
+                        per_client_parts.append(f"{_name(cid)}: {f'{done} of {total}' if total else 'not started'}{marker}")
                     if per_client_parts:
                         add_log_to_run(
                             run_id,
