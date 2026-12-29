@@ -137,6 +137,9 @@ def _drop_attribution(x):
             if not ((k == "by" or k.endswith("_by")) and k not in _NOT_A_PERSON)}
 
 
+_DECIDED_CARDS = ("applied", "rejected", "undone")       # actions.py's final states
+
+
 def _system_types():
     from services.workflow_service import SYSTEM_TYPES
     return SYSTEM_TYPES
@@ -989,6 +992,14 @@ def import_case_bundle(zip_path, *, run_id=None, name=None, cancel=None, importe
             for k in _STRIP_FROM_CASE:
                 new_det.pop(k, None)
             new_det = _drop_attribution(new_det)   # a bundle from a build that kept them
+            # A card shows stored text but runs its stored arguments, and only a card made
+            # on this box went through the checks of actions.propose. Decided ones are history.
+            cards = [a for a in (new_det.get("case_actions") or []) if isinstance(a, dict)]
+            if cards:
+                new_det["case_actions"] = [a for a in cards if a.get("status") in _DECIDED_CARDS]
+                if len(cards) > len(new_det["case_actions"]):
+                    prog.log(f"Skipped {len(cards) - len(new_det['case_actions'])} action card(s) that nobody "
+                             "had decided: ask for them again in the chat")
             new_det["name"] = disp
             new_det["member_run_ids"] = new_members
             if not isinstance(new_det.get("masking"), dict):

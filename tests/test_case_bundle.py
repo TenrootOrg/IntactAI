@@ -436,6 +436,28 @@ class TestWhatMustNotTravel(BundleTestBase):
                      if r.get("case_id") == res["case_id"]]
         self.assertNotIn("case_export", types_now)
 
+    def test_a_run_brings_no_paths_to_clean_up_and_is_not_left_running(self):
+        # The restart clean-up deletes the file a memory run names; here that is
+        # whatever file this box has at the path.
+        case_id, members = self.make_case(runs=2)
+        row = self.ws.rows[members[0]]
+        row.update(automation_type="memory", status="running")
+        row["details"].update(host_path="/app/data/intact.db", upload_dir="/app/data",
+                              _cleanup_state={"host_path": "/app/data/intact.db"})
+        path, _ = self.export(case_id)
+        res = cb.import_case_bundle(path)
+        runs = {r["automation_type"]: r for r in self.ws.rows.values() if r.get("case_id") == res["case_id"]}
+        self.assertEqual("failed", runs["memory"]["status"])
+        self.assertEqual({"client_name", "hunt_id"}, set(runs["memory"]["details"]))
+
+    def test_only_decided_action_cards_are_imported(self):
+        case_id, _ = self.make_case()
+        self.ws.rows[case_id]["details"]["case_actions"] = [
+            {"id": s, "status": s} for s in ("pending", "applied", "asked", "applying", "rejected", "undone")]
+        path, _ = self.export(case_id)
+        d = self.ws.rows[cb.import_case_bundle(path)["case_id"]]["details"]
+        self.assertEqual(["applied", "rejected", "undone"], [a["id"] for a in d["case_actions"]])
+
     def test_a_restricted_case_keeps_only_this_boxs_people_and_the_importer(self):
         case_id, _ = self.make_case()
         self.ws.rows[case_id]["details"].update(restricted=True, allowed_users=["ghost"],
