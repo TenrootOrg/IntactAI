@@ -34,13 +34,17 @@ def _backend_container_name() -> str:
 
 
 def _remove_host_dump(host_path: str, log: Callable[[str, str], None]) -> None:
+    from . import raw_store
+    # The path comes from a stored row, and a row can come from an imported case.
+    if not os.path.realpath(host_path).startswith(os.path.realpath(raw_store.DUMPS_DIR) + os.sep):
+        log(f"cleanup: {host_path} is not in the memory image folder, left alone", "warning")
+        return
     try:
         p = Path(host_path)
         if p.is_file():
             p.unlink()
             log(f"cleanup: removed host dump {host_path}", "info")
             try:
-                from . import raw_store
                 raw_store.forget(host_path)
             except Exception:  # noqa: BLE001
                 pass

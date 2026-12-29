@@ -918,6 +918,14 @@ def import_case_bundle(zip_path, *, run_id=None, name=None, cancel=None, importe
                 row["details"] = det
                 row["case_id"] = new_case_id if role != "baseline" else None
                 _save_row(row)
+                # Paths and flow ids of the SOURCE box. The restart clean-up deletes what
+                # they name, and here they name somebody else's file.
+                for k in ("_cleanup_state", "cleanup_state", "host_path", "upload_dir"):
+                    det.pop(k, None)
+                if row.get("status") in ("running", "pending"):
+                    # Its worker is on the source box: nothing here ever finishes it.
+                    row["status"] = "failed"
+                    row["error"] = "The run was still in progress when the case was exported."
                 created.append(("run", row["run_id"]))
                 prog.log(f"Wrote {role or 'run'} row {row['run_id']} "
                          f"({row.get('automation_type')})")
