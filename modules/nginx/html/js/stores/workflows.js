@@ -569,7 +569,8 @@ document.addEventListener('alpine:init', () => {
             const escapeHtml = (s) => {
                 const div = document.createElement('div');
                 div.textContent = s == null ? '' : String(s);
-                return div.innerHTML;
+                // Quotes too: innerHTML leaves them, and the URL goes into href="...".
+                return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
             };
             const escaped = escapeHtml(message);
 
@@ -581,7 +582,7 @@ document.addEventListener('alpine:init', () => {
             if (urlMatch) {
                 const escapedUrl = escapeHtml(urlMatch[1]);
                 if (escaped.includes(escapedUrl)) {
-                    return escaped.replace(escapedUrl, `<a href="${escapedUrl}" class="text-purple-400 hover:text-purple-300 underline" download>Download collector</a>`);
+                    return escaped.replace(escapedUrl, () => `<a href="${escapedUrl}" class="text-purple-400 hover:text-purple-300 underline" download>Download collector</a>`);
                 }
             }
             return escaped;
