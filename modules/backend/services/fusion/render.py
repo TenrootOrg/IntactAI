@@ -143,10 +143,10 @@ _TECH_TACTIC_2 = {
     **{t: "Discovery" for t in ("T1010", "T1120", "T1124", "T1201", "T1217", "T1613", "T1614", "T1619", "T1654",
                                 "T1589", "T1590", "T1591", "T1592", "T1593", "T1595")},
     **{t: "Lateral Movement" for t in ("T1080",)},
-    **{t: "Command & Control" for t in ("T1001", "T1008")},
+    **{t: "Command & Control" for t in ("T1001", "T1008", "T1205")},
     **{t: "Exfiltration" for t in ("T1005", "T1039", "T1074", "T1113", "T1114", "T1115", "T1119", "T1123", "T1125", "T1213",
                                    "T1560", "T1602")},
-    **{t: "Impact" for t in ("T1495", "T1498", "T1499", "T1561")},
+    **{t: "Impact" for t in ("T1495", "T1498", "T1499", "T1561", "T1657")},
 }
 # Fallback keywords, matched as WHOLE words on the detection name only.
 _KW_TACTIC = (
