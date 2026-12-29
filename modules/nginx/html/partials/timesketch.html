@@ -100,8 +100,6 @@
                                         <label class="block text-sm font-medium text-gray-300">Machines</label>
                                         <div class="flex gap-2">
                                             <button type="button" onclick="timesketchClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">↻ Refresh</button>
-                                            <button onclick="selectAllTimeSketchClients()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Select All</button>
-                                            <button onclick="deselectAllTimeSketchClients()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">None</button>
                                         </div>
                                     </div>
                                     <input type="text" id="timesketch-client-search" placeholder="Filter by name, OS, or label..."
@@ -139,18 +137,6 @@
                                         <p id="ts-dropzone-text" class="text-gray-400">Click to select a ZIP file, or drag it here</p>
                                         <p class="text-xs text-gray-500 mt-2">Velociraptor offline collection or triage output (all sizes; keep this page open until the upload is completed)</p>
                                     </div>
-
-                                    <!-- Upload Progress -->
-                                    <div id="ts-upload-progress" class="hidden mt-4">
-                                        <div class="flex justify-between text-xs text-gray-400 mb-1">
-                                            <span id="ts-upload-filename"></span>
-                                            <span id="ts-upload-percent">0%</span>
-                                        </div>
-                                        <div class="bg-gray-700 rounded-full h-2.5">
-                                            <div id="ts-upload-bar" class="bg-blue-600 h-2.5 rounded-full transition-all duration-300" style="width: 0%"></div>
-                                        </div>
-                                        <p id="ts-upload-status" class="js-run-status text-xs text-gray-400 mt-1"></p>
-                                    </div>
                                 </div>
 
                                 <!-- Sketch (Upload mode): the case's, as in automation -->
@@ -164,7 +150,7 @@
                                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path>
                                     </svg>
-                                    Upload & Import to TimeSketch
+                                    <span id="ts-upload-label">Upload & Import to TimeSketch</span>
                                 </button>
                             </div>
                         </div>

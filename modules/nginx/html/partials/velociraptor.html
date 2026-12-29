@@ -98,8 +98,6 @@
                                     <label class="block text-sm font-medium text-gray-300">Machines</label>
                                     <div class="flex gap-2">
                                         <button type="button" onclick="forensicsClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">↻ Refresh</button>
-                                        <button onclick="selectAllForensicsClients(true)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Select All</button>
-                                        <button onclick="selectAllForensicsClients(false)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">None</button>
                                     </div>
                                 </div>
                                 <input type="text" id="forensics-client-search" placeholder="Filter by name, OS, or label..."
@@ -231,13 +229,13 @@
                                                 <input type="radio" name="offline-gen-target" value="windows:standard" checked
                                                        class="text-blue-600 bg-gray-800 border-gray-600 focus:ring-blue-500">
                                                 <span class="text-gray-300">Modern</span>
-                                                <span class="text-xs text-gray-500">(modern Windows — Server 2012+, Win 10/11)</span>
+                                                <span class="text-xs text-gray-500">(Windows 10 / 11, Server 2016 or later)</span>
                                             </label>
                                             <label class="flex items-center gap-2 cursor-pointer">
                                                 <input type="radio" name="offline-gen-target" value="windows:legacy"
                                                        class="text-blue-600 bg-gray-800 border-gray-600 focus:ring-blue-500">
                                                 <span class="text-blue-300">Legacy v0.7.x</span>
-                                                <span class="text-xs text-gray-500">(Server 2008 R2 / Win 7)</span>
+                                                <span class="text-xs text-gray-500">(Windows 7 / 8.1, Server 2008 R2 / 2012 / 2012 R2)</span>
                                             </label>
                                         </div>
                                     </div>
@@ -357,22 +355,11 @@
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
                                     <p class="text-xs text-gray-500 mt-1">If the collection is not encrypted, leave this field empty. For X509/PGP, enter the session password that you recovered with your private key.</p>
                                 </div>
-                                <!-- Upload Progress -->
-                                <div id="offline-upload-progress" class="hidden">
-                                    <div class="flex justify-between text-xs text-gray-400 mb-1">
-                                        <span id="offline-upload-filename"></span>
-                                        <span id="offline-upload-percent">0%</span>
-                                    </div>
-                                    <div class="bg-gray-700 rounded-full h-2.5">
-                                        <div id="offline-upload-bar" class="bg-gradient-to-r from-blue-500 to-blue-600 h-2.5 rounded-full transition-all duration-300" style="width: 0%"></div>
-                                    </div>
-                                    <p id="offline-upload-speed" class="text-xs text-gray-400 mt-1"></p>
-                                </div>
                                 <button onclick="importOfflineResults()" id="offline-import-btn" class="w-full bg-blue-600 hover:bg-blue-700 px-4 py-3 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2" disabled>
                                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
                                     </svg>
-                                    Import Results
+                                    <span id="offline-import-label">Import Results</span>
                                 </button>
                                 <div id="offline-import-status" class="js-run-status text-sm text-gray-400 hidden"></div>
                             </div>

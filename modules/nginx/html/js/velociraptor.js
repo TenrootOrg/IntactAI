@@ -343,19 +343,11 @@ function importOfflineResults() {
         return;
     }
 
-    // Show progress UI
-    const progressDiv = document.getElementById('offline-upload-progress');
-    const progressBar = document.getElementById('offline-upload-bar');
-    const progressPercent = document.getElementById('offline-upload-percent');
-    const progressSpeed = document.getElementById('offline-upload-speed');
-    const filenameEl = document.getElementById('offline-upload-filename');
-    const statusEl = document.getElementById('offline-import-status');
-    const importBtn = document.getElementById('offline-import-btn');
-
-    progressDiv.classList.remove('hidden');
-    statusEl.classList.add('hidden');
-    filenameEl.textContent = selectedImportFile.name;
-    importBtn.disabled = true;
+    // The button says that it works until the server took the file; Workflows
+    // shows the progress of the upload.
+    document.getElementById('offline-import-status').classList.add('hidden');
+    document.getElementById('offline-import-label').textContent = 'In progress…';
+    document.getElementById('offline-import-btn').disabled = true;
 
     // Optional decryption password for an encrypted collection (sent via tus
     // metadata to the import hook). Empty for unencrypted collections.
@@ -369,38 +361,35 @@ function importOfflineResults() {
         onProgress: (info) => {
             // Progress is tracked in workflow logs, no need to update UI here
         },
-        onSuccess: () => {
-            // Upload complete - workflow will continue in background
-            resetOfflineImport();
-        },
+        // The form was reset when the server took the file; it can hold the next one now.
+        onSuccess: () => {},
         onError: (error) => {
             // Error will be logged in workflow, but show alert for immediate feedback
             alert(`Upload failed: ${error.message}`);
             resetOfflineImport();
+        },
+        onCancel: () => resetOfflineImport(),      // the System-workspace guard, or Stop
+        // To Workflows once the server took the file, like the Timesketch upload:
+        // a refusal then shows here, not after the page has moved on (C-071).
+        onAccepted: () => {
+            resetOfflineImport();
+            Alpine.store('app').switchTab('workflows');
         }
     });
 
     // Start upload
     uploader.upload(selectedImportFile);
-
-    // Immediately switch to Workflows tab to watch progress there
-    resetOfflineImport();
-    Alpine.store('app').switchTab('workflows');
 }
 
 // Reset offline import UI
 function resetOfflineImport() {
     selectedImportFile = null;
-    // Same ids importOfflineResults shows; the old offline-progress-* ids exist
-    // nowhere, so the stale progress box never hid.
-    const progressDiv = document.getElementById('offline-upload-progress');
-    const progressBar = document.getElementById('offline-upload-bar');
+    const label = document.getElementById('offline-import-label');
     const importBtn = document.getElementById('offline-import-btn');
     const dropzoneText = document.getElementById('offline-dropzone-text');
     const fileInput = document.getElementById('offline-import-file');
 
-    if (progressDiv) progressDiv.classList.add('hidden');
-    if (progressBar) progressBar.style.width = '0%';
+    if (label) label.textContent = 'Import Results';
     if (importBtn) importBtn.disabled = false;
     if (dropzoneText) dropzoneText.textContent = 'Click to select a ZIP file, or drag it here';
     if (fileInput) fileInput.value = '';
