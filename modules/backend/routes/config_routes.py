@@ -446,7 +446,8 @@ def get_ollama_models():
     Query params: `url` (required), `kind` (ollama | openai-compatible). The key
     for a gateway that requires auth (a LiteLLM proxy) comes in the
     X-LLM-Api-Key header, not the URL, so it never lands in nginx's access log;
-    a masked one means the saved offline key. `api_key` in the query still works.
+    a masked one means the saved offline key, for the saved server only. A key in the
+    query is ignored: a link can carry a query, never a header.
 
     Deliberately not routed through _serve_catalog: that machinery serves one
     global on-disk catalog per provider, which is the wrong shape here. The
@@ -462,11 +463,15 @@ def get_ollama_models():
     from services.llm_catalogs.ollama import list_models, OllamaListError
     url = (request.args.get('url') or '').strip()
     kind = (request.args.get('kind') or 'ollama').strip()
-    from urllib.parse import unquote
+    from urllib.parse import unquote, urlsplit
     # The page percent-encodes the header (a masked key's bullets are not Latin-1).
-    api_key = (unquote(request.headers.get('X-LLM-Api-Key') or '') or request.args.get('api_key') or '').strip()
+    api_key = unquote(request.headers.get('X-LLM-Api-Key') or '').strip()
     if api_key.startswith(_API_KEY_MASK_PREFIX):
-        api_key = ((_load_config().get('agentic') or {}).get('offline_llm') or {}).get('api_key') or ''
+        saved = (_load_config().get('agentic') or {}).get('offline_llm') or {}
+        # The path can differ (with or without /v1), the server cannot: any other
+        # address would receive the saved key.
+        same = urlsplit(url)[:2] == urlsplit((saved.get('url') or '').strip())[:2]
+        api_key = (saved.get('api_key') or '') if same else ''
     try:
         models = list_models(url, kind=kind, api_key=api_key or None)
     except OllamaListError as e:

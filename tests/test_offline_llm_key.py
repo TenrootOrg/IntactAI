@@ -117,6 +117,23 @@ class Routes(unittest.TestCase):
             self.c.get(q)
         self.assertEqual(["sk-typed", KEY, "sk-a/b+c%d", None], seen)
 
+    def test_the_saved_key_goes_only_to_the_saved_server(self):
+        seen = []
+        from services.llm_catalogs import ollama
+        from urllib.parse import quote
+        mask = quote("••••••••abcd", safe="")
+        with mock.patch.object(ollama, "list_models",
+                               side_effect=lambda url, kind="ollama", api_key=None, **k: seen.append(api_key) or []):
+            q = "/api/config/ollama/models?kind=ollama&url="
+            for url in ("http://other:4000/v1", "http://litellm:4001/v1", "https://litellm:4000/v1",
+                        "http://litellm:4000@other/v1", "http://litellm:4000.other/v1"):
+                self.c.get(q + quote(url, safe=""), headers={"X-LLM-Api-Key": mask})
+            self.c.get(q + "http://other:4000&api_key=" + mask)          # a link: no header
+            self.c.get(q + "http://litellm:4000/v1&api_key=" + mask)
+            self.assertEqual([None] * 7, seen)
+            self.c.get(q + "http://litellm:4000", headers={"X-LLM-Api-Key": mask})
+        self.assertEqual(KEY, seen[-1], "the same server without /v1 still gets the key")
+
     def test_connection_test_uses_the_saved_key_for_a_masked_one(self):
         sent = []
         from services.agentic.analyzers import _llm
