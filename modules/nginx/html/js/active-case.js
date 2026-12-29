@@ -37,7 +37,8 @@
     const now = Date.now();
     if (now - _wsBlockedAt < 3000) return;   // collapse duplicate 409s from one action
     _wsBlockedAt = now;
-    try { window.alert(msg); } catch (e) { /* headless / no window.alert */ }
+    // dialogs.js loads after this file; the browser's own window is for a page without it.
+    try { window.uiNotice ? window.uiNotice(msg, 'error') : window.alert(msg); } catch (e) { /* headless / no window.alert */ }
   }
 
   // Redirect to the login page on the first 401 and swallow the rest.
@@ -60,7 +61,7 @@
       if ((!reason || reason === 'none') && acc && acc.status && acc.status.authenticated) reason = 'signed_out';
       let q = reason ? ('?reason=' + encodeURIComponent(reason)) : '';
       const h = location.hash || '';
-      if (/^#[A-Za-z0-9_-]{1,64}$/.test(h)) q += (q ? '&' : '?') + 'next=' + encodeURIComponent(h);
+      if (/^#[A-Za-z0-9_-]{1,64}(\/[A-Za-z0-9_.!~*'()%-]{0,200})?$/.test(h)) q += (q ? '&' : '?') + 'next=' + encodeURIComponent(h);
       try { location.replace('/login.html' + q); }
       catch (e) { location.href = '/login.html' + q; }
     };
@@ -371,7 +372,7 @@
     const { id, cases } = await ensureActiveCase();
     const options = cases.map(c =>
       `<option value="${c.case_id}" ${c.case_id === id ? 'selected' : ''}>` +
-      `${c.is_default ? '★ ' : c.is_system ? '⚙ ' : ''}${c.restricted ? '🔒 ' : ''}${escapeHtml(c.name || c.case_id)}</option>`).join('');
+      `${escapeHtml(c.name || c.case_id)}${c.is_system ? ' (system)' : ''}${c.restricted ? ' (restricted)' : ''}</option>`).join('');
     el.innerHTML =
       `<span style="font-size:12px;color:var(--muted,#8b949e)">Case</span>
        <select class="ac-select" style="width:auto;min-width:160px">${options}
@@ -535,12 +536,12 @@
   async function renderLabel(el) {
     if (!el) return;
     el.dataset.mounted = '1';
-    const name = await nameOf(get());
-    const hint = el.dataset.hint || 'All work here uses this org.';
-    const text = `Velociraptor org: <b>${esc(name)}</b> &mdash; the org of the active case. ${esc(hint)} To change the org, edit the case.`;
-    el.innerHTML = el.dataset.style === 'case'            // Case Analysis (cases.html) styling
-      ? `<div class="cfghint">${text}</div>`
-      : `<p class="text-xs text-gray-400">${text}</p>`;
+    const id = get(), name = await nameOf(id), cs = el.dataset.style === 'case';   // case: the styles of cases.html
+    const line = (t, tip) => `<${cs ? 'div class="cfghint"' : 'p class="text-xs text-gray-400"'}${tip ? ` title="${tip}"` : ''}>${t}</${cs ? 'div' : 'p'}>`;
+    // The bar at the top shows the org; with only the root org there is nothing to say.
+    const one = id === 'root' && (await list()).length < 2;
+    el.innerHTML = (one ? '' : line(`Velociraptor org: <b>${esc(name)}</b>`, 'This is the org of the active case. To change it, edit the case.'))
+      + (el.dataset.hint ? line(esc(el.dataset.hint)) : '');
   }
   function mountAll(all) {
     document.querySelectorAll(all ? '.velo-org-slot' : '.velo-org-slot:not([data-mounted])').forEach(renderLabel);

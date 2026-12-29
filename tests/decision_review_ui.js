@@ -1,5 +1,5 @@
 // Run with jsdom and node: the review dialog's verdict card (2026-12-21). Autopilot proposes;
-// the analyst sees the pictures, the rows and what speaks against it, and picks attack, false
+// the analyst sees the pictures, the rows and what speaks against it, and picks true positive, false
 // positive, expected, or sends it to the organisation. All HTTP stays in this synthetic case.
 const {JSDOM}=require('jsdom'), fs=require('fs'), assert=require('assert/strict');
 const root=__dirname+'/../modules/nginx/html/';
@@ -28,15 +28,16 @@ w.fetch=async (url,opt={})=>{
   return {ok:true,json:async()=>data,text:async()=>''};
 };
 const script=html.split('<script>\n').at(-1).split('</script>')[0];
+w.eval(fs.readFileSync(root+'js/components/dialogs.js','utf8')); w.uiAsk=async m=>w.confirm(m);
 w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async function init(){')[0]+
   "\nwindow.p=Pilot;sel='a';tab='chat';render({case_id:'a',name:'Sample',counts:{}},'',{});");
 (async()=>{
   await w.p.review(); await tick(); await tick();
   const lane=$('dialog section').firstElementChild;
   assert.ok(lane.textContent.includes('Decision 1 of 1'), 'the decision comes first, before the questionnaire');
-  assert.ok(lane.textContent.includes('Autopilot: attack (true positive)'));
+  assert.ok(lane.textContent.includes('Autopilot: True positive'));
   assert.deepEqual($$('dialog section > div:first-child [data-do]').map(b=>b.textContent.trim()),
-                   ['Attack','False positive','Expected activity','Ask the organisation']);
+                   ['True positive','False positive','Expected activity','Ask the organisation']);
   assert.equal($('.evpics img').getAttribute('src'),'data:image/png;base64,AAAA');
   assert.ok($('.evrows').textContent.includes('Windows.EventLogs.Sysmon · row 4'));
   assert.ok($('.against').textContent.includes('fires on 54 computer(s)'));

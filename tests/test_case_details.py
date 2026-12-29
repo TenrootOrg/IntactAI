@@ -132,9 +132,10 @@ class Page(unittest.TestCase):
                  re.search(r"let _cfgBase=0, _cdBase=null, _evBase=0;", src).group(0),
                  re.search(r"function orgLabel\([^\n]*", src).group(0),
                  re.search(r"function orgName\([^\n]*", src).group(0),
+                 re.search(r"function _caseStatus\([^\n]*", src).group(0),
                  re.search(r"function _usd\([^\n]*", src).group(0)] + \
                 [re.search(r"function %s\(.*?\n\}" % n, src, re.S).group(0)
-                 for n in ("orgOptionsHtml", "_aiCostChip", "caseMetaHtml", "caseEditForm")]
+                 for n in ("orgOptionsHtml", "_aiCostChip", "_caseStatusColor", "caseBadgesHtml", "caseFactsHtml", "caseMetaHtml", "caseEditForm")]
         js = "const esc=s=>String(s);\nlet _orgOpts=[{id:'root',name:'root'},{id:'OFM5G',name:'Acme'}];\n" + "\n".join(parts) + """
 console.log(JSON.stringify([
   caseMetaHtml({name:'old case'}),
@@ -148,14 +149,17 @@ console.log(JSON.stringify([
   caseMetaHtml({velo_org:'OFM5G'}),
   caseEditForm({case_id:'c4', name:'gone', velo_org:'DELETED'}),
   caseMetaHtml({ai_cost_usd:0.43, ai_budget_usd:5}),
-  caseEditForm({case_id:'c5', name:'b', ai_budget_usd:5, ai_cost_usd:1.24})]));"""
+  caseEditForm({case_id:'c5', name:'b', ai_budget_usd:5, ai_cost_usd:1.24}),
+  caseFactsHtml({name:'old case'}),
+  caseFactsHtml({case_status:'contained', case_owner:'Dan', created_at:'2026-11-22T10:00:00Z', ai_cost_usd:0.43, ai_budget_usd:5}),
+  caseFactsHtml({case_status:5, case_owner:['x']})]));"""
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as t:
             t.write(js)
         try:
             out = json.loads(subprocess.run([node, t.name], capture_output=True, text=True, check=True).stdout)
         finally:
             os.unlink(t.name)
-        self.assertIn(">Open<", out[0])
+        self.assertNotIn(">Open<", out[0])                       # the header: only Contained and Closed have a badge
         self.assertIn(">Contained<", out[1])
         for o in out:
             self.assertNotIn("chip c-", o)                        # no case severity shown anywhere
@@ -163,10 +167,15 @@ console.log(JSON.stringify([
             self.assertNotIn("cdf-sev", o)
         self.assertIn("Description <span", out[5])               # "(optional)"
         self.assertIn("(optional)", out[5])
-        self.assertIn("owner: Dan", out[1])
-        self.assertIn(">Open<", out[2])                          # damaged: defaults, no crash
+        self.assertIn("Owner: Dan", out[1])
+        self.assertNotIn("sg-hint", out[2])                      # damaged: defaults, no crash
         self.assertNotIn("huge", out[2])
-        self.assertIn(">Open<", out[3])
+        self.assertNotIn("sg-hint", out[3])
+        self.assertIn(">Open<", out[12])                         # the case list: each card has its status
+        self.assertIn("No owner", out[12])
+        for want in (">Contained<", "Owner: Dan", "$0.430</span> / $5.00", "Created 2026-11-22"):
+            self.assertIn(want, out[13])
+        self.assertIn(">Open<", out[14])                         # damaged: defaults, no crash
         self.assertIn('id="cdf-name" value="Default" maxlength="100" disabled style="opacity:.5', out[4])
         self.assertIn("The built-in Default case keeps its name.", out[4])
         self.assertNotIn("keeps its name", out[5])
@@ -175,10 +184,10 @@ console.log(JSON.stringify([
         self.assertIn('<option value="open" selected>', out[5])         # damaged status: Open
         self.assertIn('value="typed before a redraw"', out[6])          # typing survives a list redraw
         self.assertNotIn("caseDetailsBox", src)                         # not in the Analysis rail any more
-        self.assertIn("org: root", out[0])                              # an old case: root
+        self.assertNotIn("Org:", out[0])                                # an old case: root, the default, is not shown
         self.assertIn('id="cdf-org" data-was="OFM5G"', out[7])          # the case's org, editable
         self.assertIn('<option value="OFM5G" selected>Acme (OFM5G)</option>', out[7])
-        self.assertIn("org: Acme<", out[8])                             # by name (8d051425)
+        self.assertIn("Org: Acme<", out[8])                             # by name (8d051425)
         self.assertIn('value="DELETED" selected>DELETED (not in Velociraptor now)', out[9])  # kept, said
         self.assertIn("AI cost", out[10])                              # the list card: cost and budget
         self.assertIn("$0.430</span> / $5.00", out[10])
@@ -257,7 +266,7 @@ class CreateAsksForTheDetails(unittest.TestCase):
         js = """
 const vals={cname:' IR 05 ',cowner:' Dan ',cdesc:' phishing '};
 const $=s=>({value:vals[s.slice(1)]}); let sent=null;
-const api=(p,o)=>{sent=JSON.parse(o.body); return {then(){return {catch(){}};}};}; const toast=()=>{};
+const api=(p,o)=>{sent=JSON.parse(o.body); return {then(){return {catch(){}};}};}; const toast=()=>{}, uiClearErrors=()=>{};
 """ + fn + "\ncreateWorkspace(); console.log(JSON.stringify(sent));"
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True)
         self.assertEqual(json.loads(out.stdout), {"name": "IR 05", "case_owner": "Dan", "case_description": "phishing",

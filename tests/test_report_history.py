@@ -142,7 +142,7 @@ class Page(unittest.TestCase):
         self.assertIn("body:JSON.stringify({use_llm:true})", src)
         # ONE Export button, then the format (three download buttons before)
         menu = re.search(r'<details class="expmenu">.*?</details>', src, re.S).group(0)
-        self.assertIn(">⬇ Export</summary>", menu)
+        self.assertIn(">Export</summary>", menu)
         for path, label in (("/report/download/html", "HTML"), ("/report/download", "Markdown")):
             self.assertIn("${dl('%s','%s')}" % (path, label), menu)
         self.assertNotIn("PDF')}", src)                                    # the PDF export is gone (2026-12-23)
@@ -182,13 +182,13 @@ console.log(JSON.stringify([reportHistoryHtml({case_id:'c1', report_history:H}, 
             self.assertIn('/reports/0123456789ab/download?fmt=%s" target="_blank">%s</a>' % (f, l), out[0])
         self.assertNotIn(">MD</a>", out[0])
         self.assertIn(">Final</span>", out[0])                            # an old stage report keeps it
-        self.assertIn("This is the report of 2026-09-30 10:12 UTC — the current report", out[1])
-        self.assertIn("● Shown", out[1])
+        self.assertIn("This is the report of 2026-09-30 10:12 UTC, the current report", out[1])
+        self.assertIn(">Shown</b>", out[1])
         self.assertIn(">View</button>", out[1])
-        self.assertIn("This is the <b>Final</b> report of 2026-09-28 08:00 UTC — not the current one", out[2])
+        self.assertIn("This is the <b>Final</b> report of 2026-09-28 08:00 UTC, not the current one", out[2])
         # AI or offline, said on every row (2026-11-22: "template report" in grey was missed)
         rows = out[0].split('class="erow"')[1:]
-        self.assertIn(">AI report (LLM)</span>", rows[0])
+        self.assertIn(">AI report</span>", rows[0])
         self.assertIn("current", rows[0])
         self.assertIn(">Offline report (no AI)</span>", rows[1])
         self.assertNotIn("template report", out[0])

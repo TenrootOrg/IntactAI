@@ -23,7 +23,7 @@ async function renderTopWorkspace(bar) {
     const org = (active && active.velo_org) || 'root';
     bar.innerHTML =
         `<span style="font-size:12px;color:#8b949e">Case:</span>
-         <a href="#cases" id="ws-link" style="color:#58a6ff;font-weight:600">${active && active.restricted ? '<span title="Restricted: only the users on its list and the Super-admin can see this case">🔒 </span>' : ''}${escWs(name)}</a>
+         <a href="#cases" id="ws-link" style="color:#58a6ff;font-weight:600">${active && active.restricted ? '<span title="Restricted: only the users on its list and the Super-admin can see this case"><svg role="img" aria-label="Restricted" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline;vertical-align:-2px;margin-right:4px"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg></span>' : ''}${escWs(name)}</a>
          <span style="font-size:12px;color:#8b949e;margin-left:8px">Org:</span>
          <a href="#cases" id="ws-org-link" style="color:#58a6ff;font-weight:600" title="All work of this case in Velociraptor runs in this org. To change it, edit the case.">${escWs(org)}</a>`;
     if (window.VeloOrg) window.VeloOrg.nameOf(org).then(n => {

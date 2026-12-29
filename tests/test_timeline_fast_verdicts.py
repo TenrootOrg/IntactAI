@@ -85,7 +85,7 @@ class HeldVerdicts(unittest.TestCase):
 
     def test_a_failed_batch_is_said_and_refetched(self):
         _, got = self.run_page(fail=True, clicks=[["f3", "known", 0]])
-        self.assertTrue(any(t.startswith("Not saved: not saved: OSError") for t in got["toasts"]), got["toasts"])
+        self.assertTrue(any(t.startswith("Intact could not save the verdicts: not saved: OSError") for t in got["toasts"]), got["toasts"])
         self.assertEqual(1, got["refetches"], "the refetch puts back what is saved")
 
 

@@ -31,7 +31,7 @@ class Paging(unittest.TestCase):
         js = ("const els={}; let BODY=0;"
               "const $=sel=>els[sel]||(els[sel]={set innerHTML(v){BODY=0}, insertAdjacentHTML(w,v){BODY+=(v.match(/<row>/g)||[]).length}, textContent:''});"
               "const _tlRow=r=>'<row>'; const _tlGroupHead=()=>''; let pending=[];"
-              "const setTimeout=f=>pending.push(f);\n" + "\n".join(fns) + """
+              "const setTimeout=f=>pending.push(f), _routeWrite=()=>{};\n" + "\n".join(fns) + """
 const rows=[]; for(let i=0;i<700;i++) rows.push({finding_id:'f'+i, ts:'2026-01-01T00:00:'+i});
 window={_tlData:rows, _tlf:{}}; const tlVisible=()=>rows.slice(0, window._tlf.q?50:700);
 const out=[];

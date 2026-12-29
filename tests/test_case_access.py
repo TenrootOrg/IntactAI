@@ -407,7 +407,7 @@ class AccessForm(unittest.TestCase):
         import subprocess
         html = open(os.path.join(ROOT, "modules/nginx/html/cases.html"), encoding="utf-8").read()
         fn = re.search(r"function caseAccessHtml\(a\)\{.*?\n\}", html, re.S).group(0)
-        helpers = "".join(re.search(rf"function {n}\(s\)\{{.*?;\}}\n", html, re.S).group(0) for n in ("esc", "jsa"))
+        helpers = "".join(re.search(rf"function {n}\(s\)\{{.*?;\}}\n", html, re.S).group(0) for n in ("esc", "jsa")) + "const ICON={lock:''};"
         a = {"case_id": "case_1", "restricted": True, "allowed_users": ["rita"], "created_by": "olga",
              "velo_org": "root", "may_change": True,
              "users": [{"username": u, "role": r, "role_label": r} for u, r in

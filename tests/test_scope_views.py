@@ -218,7 +218,7 @@ class ScopesAreLensesNotCopies(unittest.TestCase):
         _r = page.index("function render(info,md,g){")
         body = page[_r:page.index("\n}", _r)]               # the whole of render(), not its first 600 chars
         self.assertIn("window._md=md||'';", body)
-        self.assertIn("if(asList(info&&info.scopes).length>1) return '';", page)
+        self.assertNotIn("case-since", page)                                          # no line of dates under the case name
 
     def test_the_same_window_twice_is_one_scope(self):
         a = store.create_scope(CASE, "Phase 2", PHASE_WIN)
