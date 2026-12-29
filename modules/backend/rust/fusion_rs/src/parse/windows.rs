@@ -457,7 +457,7 @@ fn one(r: &Row, names: &mut Names) -> Row {
     said(more)
 }
 
-const PLAIN: [&str; 6] = ["servicename", "taskname", "group", "groupname", "targetgroup", "scriptblock"];
+const PLAIN: [&str; 7] = ["servicename", "taskname", "group", "groupname", "targetgroup", "scriptblock", "scriptblocktext"];
 lazy_re!(MADE, r"creat|install|regist|\bnew\b|\badd");
 lazy_re!(ADMINS, r"(?i)(?:.*\\)?(domain admins|enterprise admins|schema admins|(?:enterprise )?key admins|dnsadmins|account operators|backup operators|server operators|esx admins)");
 
@@ -469,7 +469,7 @@ fn numbered(id: &str, get: &dyn Fn(&[&str]) -> Option<String>) -> Option<Vec<(&'
         "4728" | "4732" | "4756" if get(&["targetusername"]).is_none() => ("Security", "Microsoft-Windows-Security-Auditing", vec![
             ("TargetUserName", get(&["group", "groupname", "targetgroup"])?), ("MemberName", get(&["memberadded", "member", "membername", "addeduser", "targetuser"])?),
             ("SubjectUserName", get(&["user", "username", "actor", "subjectusername"]).unwrap_or_default())]),
-        "4104" if get(&["scriptblocktext"]).is_none() => ("Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-PowerShell", vec![("ScriptBlockText", get(&["scriptblock"])?)]),
+        "4104" if get(&["channel", "logname", "source", "sourcename", "providername", "message"]).is_none() => ("Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-PowerShell", vec![("ScriptBlockText", get(&["scriptblock", "scriptblocktext"])?)]),
         _ => return None,
     };
     Some([("Channel", channel.to_string()), ("Provider_Name", by.into()), ("EventID", id.into())].into_iter().chain(more).collect())
@@ -479,7 +479,9 @@ fn numbered(id: &str, get: &dyn Fn(&[&str]) -> Option<String>) -> Option<Vec<(&'
 /// Windows writes for it. The public rules ask for these events, so such a table met none of them.
 fn plain(r: &[(String, String)]) -> Option<Vec<(&'static str, String)>> {
     let get = |l: &[&str]| l.iter().find_map(|n| r.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()));
-    if let Some(id) = get(&["eventid", "eventcode", "winlogeventid"]) {
+    // ("event_id": "ps-001" beside "EventID": 4104 is the table's own number.)
+    let number = r.iter().find(|(k, v)| matches!(&**k, "eventid" | "eventcode" | "winlogeventid") && strip(v).bytes().all(|c| c.is_ascii_digit())).map(|(_, v)| v.clone());
+    if let Some(id) = number.or_else(|| get(&["eventid", "eventcode", "winlogeventid"])) {
         return numbered(strip(&id), &get);
     }
     let act = lower(&get(&["action", "event", "eventtype", "eventname", "eventaction", "activity", "operation"])?).replace('_', " ");
@@ -510,6 +512,38 @@ fn plain(r: &[(String, String)]) -> Option<Vec<(&'static str, String)>> {
     Some(e)
 }
 
+/// The log and the provider of a row that has Windows' number and field names, and no column for the one or for both:
+/// the rules for a new service ask for its provider, those for LSASS for Sysmon's log.
+fn log_of(r: &Row) -> Option<(&'static str, &'static str)> {
+    let id: i64 = strip(&text(r.get("EventID").or_else(|| r.get("EventCode")))).parse().ok()?;
+    let has = |l: &[&str]| l.iter().any(|k| r.get(k).is_some_and(Val::truthy));
+    if has(&["Provider_Name", "ProviderName", "SourceName", "Provider", "Source", "provider_name", "source_name", "Provider.#attributes.Name", "EventSourceName"]) {
+        return None;
+    }
+    let sysmon = match id {
+        3 => has(&["DestinationIp", "DestinationHostname"]) && has(&["Image"]),
+        6 | 7 => has(&["ImageLoaded"]),
+        8 => has(&["TargetImage"]) && has(&["StartAddress", "StartModule", "StartFunction"]),
+        10 => has(&["TargetImage"]) && has(&["GrantedAccess"]),
+        11 | 15 | 23 | 26 => has(&["TargetFilename"]),
+        12..=14 => has(&["TargetObject"]),
+        17 | 18 => has(&["PipeName"]),
+        22 => has(&["QueryName"]),
+        _ => false,
+    };
+    let (channel, by) = match id {
+        _ if sysmon => ("Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-Sysmon"),
+        7045 if has(&["ImagePath", "ServiceFileName"]) => ("System", "Service Control Manager"),
+        7036 | 7040 if has(&["param1"]) => ("System", "Service Control Manager"),
+        1102 if has(&["Channel", "LogName", "SubjectUserName"]) => ("Security", "Microsoft-Windows-Eventlog"),
+        4608..=5999 if has(&["TargetUserName", "SubjectUserName", "LogonType", "NewProcessName", "ObjectName", "ShareName", "AttributeLDAPDisplayName", "ServiceName", "TaskName", "WorkstationName"]) =>
+            ("Security", "Microsoft-Windows-Security-Auditing"),
+        _ => return None,
+    };
+    let said = lower(&text(["Channel", "LogName", "log_name", "winlog.channel"].iter().find_map(|k| r.get(k).filter(|v| v.truthy()))));
+    (said.is_empty() || said == lower(channel)).then_some((channel, by))
+}
+
 /// What `one` reads, and Wazuh
 const ASKED: [&str; 14] = ["_extra1", "event_id", "StringInserts", "EventRecordID", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID",
     "action_evtlog_event_id", "winEventId"];
@@ -534,6 +568,14 @@ pub fn fields(rows: &mut [Row]) {
         rows.par_iter_mut().with_min_len(64).for_each(|r| {
             let more = plain(&r.iter().map(|(k, v)| (word(k), text(Some(v)).into_owned())).filter(|(_, v)| !v.is_empty()).collect::<Vec<_>>());
             more.into_iter().flatten().for_each(|(k, v)| r.set_default(k, v.into()));
+        });
+    }
+    if rows.iter().take(50).any(|r| log_of(r).is_some()) {
+        rows.par_iter_mut().with_min_len(64).for_each(|r| {
+            if let Some((channel, by)) = log_of(r) {
+                r.set_default("Channel", channel.into());
+                r.set_default("Provider_Name", by.into());
+            }
         });
     }
     if !named(rows, &ASKED) {

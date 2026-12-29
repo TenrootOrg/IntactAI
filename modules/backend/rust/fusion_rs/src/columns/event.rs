@@ -672,7 +672,10 @@ pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
     let mut n = 0;
     for r in top {
         let ev = sigma_event(&r.raw)?;
-        n += usize::from(["intact.cloud", "intact.saas", "intact.db", "intact.device"].iter().any(|k| ev.has(k)) || !unnamed && ev.has("_text") && !r.raw.has("_line"));
+        // (Sysmon's "a program opened LSASS" names no user: as text, no rule finds it.)
+        let full = |l: &[&str]| l.iter().any(|k| ev.get(k).is_some_and(Val::truthy));
+        n += usize::from(["intact.cloud", "intact.saas", "intact.db", "intact.device", "intact.web"].iter().any(|k| ev.has(k)) || !unnamed && ev.has("_text") && !r.raw.has("_line")
+            || full(&["EventID"]) && full(&["Channel", "Provider_Name"]) || full(&["Image", "TargetFilename", "TargetObject"]));
     }
     Ok(half(n, top.len()))
 }

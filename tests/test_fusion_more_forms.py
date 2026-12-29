@@ -43,6 +43,12 @@ def m365(user, second, ok=False, ip="2001:db8:820:8::1a:9c", minute=0):
 SPRAY = [m365(f"u{i}", i) for i in range(7)] + [m365("ann", 8, ok=True)]
 
 
+def levels(text):
+    """The severities in the rows of one file"""
+    rows, _ = X._read_piece("c", "r", text, lambda *a, **k: None, use_model=False)
+    return {r["n"]["severity"] for r in rows if r["n"].get("severity")}
+
+
 class Spray(unittest.TestCase):
     def test_an_ipv6_address_is_a_source(self):
         for given in ("2001:db8::9", "[2001:DB8::9]:443", "2001:db8::9%eth0"):
@@ -271,6 +277,51 @@ class LinesAsFlowsAndRequests(unittest.TestCase):
                 '2026-12-20T10:00:00.121000Z "forward" "-" "-" "10.0.0.5:80" "200" "-" "-"')
         n = read("\n".join([line] * 3))[0]["n"]
         self.assertEqual((n["src_ip"], n["url"], str(n["http_status"])), ("203.0.113.50", "/a?id=1", "200"))
+
+
+class OwnAccountOrAnother(unittest.TestCase):
+    def test_a_new_key_or_password_of_the_own_account_is_no_backdoor(self):
+        """Two SigmaHQ rules compare the ARN of the actor with the name of the account that is changed: never equal, so each
+        person who renewed the own key gave an alert (130 of them in 11,500 ordinary calls, 2026-12-29)."""
+        def call(name, of):
+            return {"eventVersion": "1.08", "eventTime": "2026-12-20T10:00:00Z", "eventSource": "iam.amazonaws.com", "eventName": name, "awsRegion": "us-east-1", "sourceIPAddress": "203.0.113.9",
+                    "userAgent": "aws-cli/2", "eventID": "1", "recipientAccountId": "123456789012", "requestParameters": {"userName": of}, "responseElements": {"accessKey": {"userName": of, "status": "Active"}},
+                    "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::123456789012:user/team/bob", "accountId": "123456789012", "userName": "bob"}}
+        for name, rule in (("CreateAccessKey", "AWS IAM Backdoor Users Keys"), ("UpdateLoginProfile", "AWS User Login Profile Was Modified")):
+            for of, want in (("carl", True), ("bob", False)):
+                self.assertEqual(rule in str(rules(read(json.dumps({"Records": [call(name, of)]})))), want, (rule, of))
+
+
+class WindowsRowsWithoutALogName(unittest.TestCase):
+    """An export with Windows' numbers and field names, and no column for the log, the provider or a user."""
+    LSASS = {"EventID": 10, "SourceImage": "C:\\Users\\Public\\mimikatz.exe", "TargetImage": "C:\\Windows\\System32\\lsass.exe", "GrantedAccess": "0x1010"}
+
+    def test_a_program_opened_lsass(self):
+        self.assertIn("high", levels(json.dumps(self.LSASS)))
+
+    def test_new_service_and_cleared_log(self):
+        self.assertIn("medium", levels(json.dumps({"EventID": 7045, "ServiceName": "Upd", "ImagePath": "C:\\Users\\Public\\svc.exe", "AccountName": "LocalSystem"})))
+        self.assertIn("high", levels(json.dumps({"EventID": 1102, "Computer": "WS01", "User": "LAB\\bob", "Channel": "Security"})))
+        self.assertEqual(levels(json.dumps({"EventID": 7045, "ServiceName": "Print Helper", "ImagePath": "C:\\Program Files\\Printer\\svc.exe", "AccountName": "LocalSystem"})) & {"medium", "high", "critical"}, set())
+
+    def test_a_sign_in_without_an_address_is_not_from_the_internet(self):
+        row = {"EventID": 4624, "Computer": "WS01", "TargetUserName": "alice", "LogonType": 3, "Channel": "Security"}
+        self.assertEqual(levels(json.dumps(row)) & {"medium", "high", "critical"}, set())
+        self.assertIn("high", levels(json.dumps({**row, "IpAddress": "203.0.113.9"})))
+
+    def test_another_product_with_such_a_number_is_no_windows_event(self):
+        self.assertEqual(levels(json.dumps({"EventID": 10, "Device": "door-3", "User": "alice", "State": "opened"})), set())
+
+
+class RequestsWithoutAnAnswerCode(unittest.TestCase):
+    def test_a_line_without_a_date_and_with_spaces(self):
+        line = '203.0.113.9 - - "GET /item?id=1 UNION SELECT name,pass FROM users%s HTTP/1.1" 200 2098 "-" "Mozilla/5.0"'
+        self.assertIn("high", levels((line % "") + "\n" + (line % ' WHERE a=\\"b\\"')))
+
+    def test_the_address_is_read(self):
+        table = "TimeGenerated,c_ip_s,cs_method_s,c_uri_s,cs_uri_query_s\n2026-12-20T10:00:00Z,203.0.113.9,GET,/geoserver/wfs,%s\n"
+        self.assertIn("high", levels(table % "service=x/WFS&request=GetFeature"))
+        self.assertEqual(levels(table % "service=WFS&request=GetFeature"), set())
 
 
 if __name__ == "__main__":

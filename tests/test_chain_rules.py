@@ -171,6 +171,15 @@ RULES = {
         [aws("GetUserPolicy", req={"userName": "ann", "policyName": "p"}), aws("GetSecretValue", "10:05", req={"secretId": "s"})],
         [[aws("GetSecretValue", "09:55", req={"secretId": "s"}), aws("GetUserPolicy", req={"userName": "ann", "policyName": "p"})],
          [aws("GetUserPolicy", req={"userName": "ann", "policyName": "p"}), aws("GetSecretValue", "10:05", req={"secretId": "s"}, errorCode="AccessDenied")]]),
+    "AWS Key Asked Who It Is, Then Found and Read a Secret": (
+        [aws("GetCallerIdentity"), aws("ListSecrets", "10:02"), aws("GetSecretValue", "10:03", req={"secretId": "s"})],
+        [[aws("GetCallerIdentity"), aws("GetSecretValue", "10:03", req={"secretId": "s"})],                                      # a program that knows its secret
+         [aws("GetCallerIdentity"), aws("ListSecrets", "10:02"), aws("GetSecretValue", "10:30", req={"secretId": "s"})],
+         [aws("GetCallerIdentity"), aws("ListSecrets", "10:02"), aws("GetSecretValue", "10:03", req={"secretId": "s"}, errorCode="AccessDenied")]]),
+    "AWS Session on an Instance Opened, Other Ways to It Refused": (
+        [aws("StartSession", req={"target": "i-1"}), aws("SendCommand", "10:01", errorCode="AccessDenied")],
+        [[aws("StartSession", req={"target": "i-1"}), aws("SendCommand", "10:01")],
+         [aws("StartSession", req={"target": "i-1"}), aws("SendCommand", "12:01", errorCode="AccessDenied")]]),
     "AWS Key of Another User Made and Used From One Address": (
         [TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW")],
         [[TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW", ip=OFFICE)],                     # the program that got the key

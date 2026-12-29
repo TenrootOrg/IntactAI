@@ -303,7 +303,19 @@ fn refused_request(r: &mut Row) {
     r.set_default("sc-status", status.into());
 }
 
+/// A mail of an own mailbox whose answers go to another organisation: after a mailbox is taken over, the fraud about the bank
+/// account is led from outside, and the owner never sees the answers. Rules cannot compare two domains.
+fn reply_elsewhere(r: &mut Row) {
+    let of = |k: &str| r.get(k).and_then(|v| v.to_text().trim_end_matches('>').rsplit_once('@').map(|(_, d)| d.to_lowercase()));
+    let (Some(to), Some(from)) = (of("ReplyToAddress").or_else(|| of("ReplyTo")), of("SenderFromAddress").or_else(|| of("SenderAddress"))) else { return };
+    let inside = |a: &str, b: &str| a == b || a.strip_suffix(b).is_some_and(|x| x.ends_with('.'));
+    if !inside(&to, &from) && !inside(&from, &to) {
+        r.set("intact.reply_elsewhere", "true".into());
+    }
+}
+
 pub fn web_row(r: &mut Row) {
+    reply_elsewhere(r);
     refused_request(r);
     if let Some(ip) = true_client(r) {
         r.set_default("true_client_ip", ip.into());

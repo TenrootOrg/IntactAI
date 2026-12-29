@@ -3132,3 +3132,155 @@ detection:
 falsepositives:
 - An administrator who puts a large archive on a medium with a size limit
 level: medium
+---
+title: Account Database of a vCenter Server Read
+id: 47c840fc-1528-5fa1-8e3b-19f3781847a6
+status: experimental
+description: A command used the file with all accounts of the vCenter server. Only its directory service opens this file. Whoever copies it can sign in as an administrator of all virtual machines.
+references:
+- https://github.com/PARTSI14/armory-castle-vcenter-detections
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|contains: vmware-vmdir/data.mdb
+  own:
+    Image|endswith: /vmdird
+  condition: selection and not own
+falsepositives:
+- A backup that VMware support asked for
+level: high
+---
+title: File Sent to a Public Message or Test Service
+id: 20e7c954-3e95-5005-8422-281d6f04dcd1
+status: experimental
+description: A command sent a file to a public service for messages or for tests of web requests. Such services need no account, so thieves use them to take data out.
+references:
+- https://github.com/PARTSI14/cyberstrikeai-isp-intrusion-detections
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  tool:
+    Image|endswith:
+    - /curl
+    - /wget
+  where:
+    CommandLine|re: (?i)\b(?:ntfy\.sh|webhook\.site|pipedream\.net|requestbin\.\w+|requestcatcher\.com|beeceptor\.com|hookbin\.com|oast\.(?:fun|live|site|online|pro|me)|interact\.sh|termbin\.com|bashupload\.com|temp\.sh|x0\.at|0x0\.st)\b
+  file:
+    CommandLine|re: (?i)--data-binary|--upload-file|--post-file|\s-T\s|\s-F\s|\s(?:-d|--data)\s*['\"]?@|--form\b|--body-file
+  condition: tool and where and file
+falsepositives:
+- A message with a file from an own script
+level: high
+---
+title: Upload Program Started by an Application Server
+id: 2d61ba17-53ad-5688-a467-cc4bc3b5d29b
+status: experimental
+description: 'The account or the program of a web or Java application started a program that copies files to another computer. An application does not do this itself: look for a web shell.'
+references:
+- https://github.com/PARTSI14/greek-gsis-taxisnet-cyberattack-2026
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1048
+- attack.t1567
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  copy:
+    Image|endswith:
+    - /rclone
+    - /scp
+    - /sftp
+  send:
+    Image|endswith:
+    - /curl
+    - /wget
+    CommandLine|re: \s-T\s|--upload-file|\s-F\s|--form\b|--data-binary\s+['\"]?@|--post-file
+  parent:
+    ParentImage|endswith:
+    - /java
+    - /php-fpm
+    - /php
+    - /httpd
+    - /apache2
+    - /nginx
+    - /tomcat
+  user:
+    User:
+    - oracle
+    - weblogic
+    - tomcat
+    - jboss
+    - wildfly
+    - keycloak
+    - www-data
+    - apache
+    - nginx
+  condition: (copy or send) and (parent or user)
+falsepositives:
+- A job of the application that sends its files
+level: high
+---
+title: Archive Made by an Application Server
+id: 0fad5623-8ac2-5d13-b643-251ae8154b55
+status: experimental
+description: The account or the program of a web or Java application packed files. Attackers do this before they take data out. Some applications pack files for their users.
+references:
+- https://github.com/PARTSI14/greek-gsis-taxisnet-cyberattack-2026
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1560.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  tool:
+    Image|endswith:
+    - /tar
+    - /zip
+    - /7z
+    - /7za
+    - /rar
+    - /gzip
+  make:
+    CommandLine|re: \btar\s+(?:-\S*c|c)|--create|\bzip\s+-?\w|\b7za?\s+a\b|\brar\s+a\b|\bgzip\b.*\.(?:sql|dump|csv|bak)
+  parent:
+    ParentImage|endswith:
+    - /java
+    - /php-fpm
+    - /php
+    - /httpd
+    - /apache2
+    - /nginx
+  user:
+    User:
+    - oracle
+    - weblogic
+    - tomcat
+    - jboss
+    - wildfly
+    - keycloak
+    - www-data
+    - apache
+    - nginx
+  condition: tool and make and (parent or user)
+falsepositives:
+- An application that packs files for its users
+level: medium

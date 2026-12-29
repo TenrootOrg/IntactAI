@@ -1,5 +1,6 @@
 //! A rule's YAML -> a rule that can be asked: `compile_rule`, `compile_correlation`, and what a rule
 //! cannot match without (its clause).
+use crate::sigma_name as n;
 use super::event::{name, Event, Name};
 use super::text::{has_wild, longest_piece, unescape, variants, AnyOf, Fast, Glob, Net, One, Op, Piece, Raised, Rx, Txt};
 use super::yaml::Y;
@@ -32,6 +33,7 @@ pub struct Rule {
     pub names: Option<FxHashSet<String>>,
     pub clause: Option<Vec<Need>>,
     pub burst: bool,
+    address: bool,
     searches: Vec<Search>,
     trees: Vec<Node>,
 }
@@ -124,7 +126,9 @@ fn field_cond(spec: &Y, values: &Y) -> R<Cond> {
     }
     let has = |m: &str| mods.iter().any(|x| x == m);
     let vals = list(values);
-    let test = if has("fieldref") {
+    // SigmaHQ's rule for a key of another user names a field without the modifier: "contains: responseElements.accessKey.userName"
+    let other = |v: &Y| { let t = v.text(); t.starts_with("requestParameters.") || t.starts_with("responseElements.") };
+    let test = if has("fieldref") || !vals.is_empty() && field.starts_with("userIdentity.") && vals.iter().all(other) {
         Test::SameAs(vals.iter().map(|v| name(&v.text())).collect())
     } else if let Some((f, cased)) = fast_list(&mods, vals) {
         Test::Fast(f, cased)
@@ -520,6 +524,8 @@ pub fn compile_rule(doc: &Y) -> R<Rule> {
         service: source("service")?,
         mitre: mitre(&tags),
         names: required_names(det, conds),
+        // "not from a private network" says nothing about a sign-in without an address
+        address: det.get("selection").is_none_or(|s| s.get("IpAddress|cidr").is_none()) && named.iter().any(|(_, v)| v.get("IpAddress|cidr").is_some()),
         clause: either(asked),
         burst: !matches!(doc.get("x-intact-burst"), Some(Y::Bool(false))),
         searches,
@@ -530,6 +536,9 @@ pub fn compile_rule(doc: &Y) -> R<Rule> {
 impl Rule {
     /// Is one of the conditions true for the row? A search runs only when a condition asks for it.
     pub fn matches(&self, ev: &Event) -> Result<bool, Raised> {
+        if self.address && ev.get(n!("IpAddress")).is_none_or(|v| v.blank()) {
+            return Ok(false);
+        }
         let mut known = Known { rule: self, ev, got: vec![None; self.searches.len()] };
         for t in &self.trees {
             if known.node(t)? {
@@ -626,7 +635,8 @@ impl Cond {
             Test::SameAs(l) => Ok(v.is_some_and(|v| {
                 let a = v.to_text();
                 l.iter().any(|r| match &ev.field(r).v {
-                    Some(b) => b.to_text() == a,
+                    // "arn:aws:iam::1:user/ann" against "ann": the same account, so an own new key is no key of another user
+                    Some(b) => { let b = b.to_text(); b == a || a.contains(":user/") && a.strip_suffix(&*b).is_some_and(|x| x.ends_with('/')) }
                     None => a == "None",
                 })
             })),

@@ -30,23 +30,23 @@ const WRITER: &[&str] = &["resource.labels.containername", "kubernetes.container
 const FORWARDED: &[&str] = &["cfconnectingip", "trueclientip", "xforwardedfor", "xforwardedfors", "httpxforwardedfor", "csxforwardedfor", "requestxforwardedfor", "xrealip",
     "forwardedfor", "xff", "clientrealip", "network.forwardedip"];
 
-const STATUS: &[&str] = &["scstatus", "scstatusd", "httpstatus", "httpstatusd", "httprequest.status", "http.response.statuscode", "responsecode", "downstreamstatus",
+const STATUS: &[&str] = &["scstatus", "scstatuss", "scstatusd", "httpstatus", "httpstatusd", "httprequest.status", "http.response.statuscode", "responsecode", "downstreamstatus",
     "statuscode", "elbstatuscode", "edgeresponsestatus", "status"];
-const PATH: &[&str] = &["csuristem", "uristem", "urlstem", "uripath", "url.path", "httprequest.requesturl", "requesturi", "requesturis", "requestpath", "url.original",
+const PATH: &[&str] = &["csuristem", "csuristems", "curi", "curis", "uristem", "urlstem", "uripath", "url.path", "httprequest.requesturl", "requesturi", "requesturis", "requestpath", "url.original",
     "request.uri", "clientrequesturi", "http.url", "uri", "path", "url", "request"];
-const QUERY: &[&str] = &["csuriquery", "uriquery", "urlquery", "url.query", "requestquery", "requestquerys", "querystring", "args", "query"];
-const METHOD: &[&str] = &["csmethod", "httpmethod", "httpmethods", "requestmethod", "http.request.method", "httprequest.requestmethod", "clientrequestmethod", "method"];
-const AGENT: &[&str] = &["csuseragent", "useragent", "useragents", "useragent.original", "httpuseragent", "requestuseragent", "clientrequestuseragent", "http.useragent"];
-const CLIENT: &[&str] = &["cip", "clientip", "clientips", "clientipaddress", "remoteaddr", "remoteip", "httprequest.remoteip", "source.ip", "source.address",
+const QUERY: &[&str] = &["csuriquery", "csuriquerys", "uriquery", "urlquery", "url.query", "requestquery", "requestquerys", "querystring", "args", "query"];
+const METHOD: &[&str] = &["csmethod", "csmethods", "httpmethod", "httpmethods", "requestmethod", "http.request.method", "httprequest.requestmethod", "clientrequestmethod", "method"];
+const AGENT: &[&str] = &["csuseragent", "csuseragents", "useragent", "useragents", "useragent.original", "httpuseragent", "requestuseragent", "clientrequestuseragent", "http.useragent"];
+const CLIENT: &[&str] = &["cip", "cips", "clientip", "clientips", "clientipaddress", "remoteaddr", "remoteip", "httprequest.remoteip", "source.ip", "source.address",
     "clienthost", "srcip"];
 const REFERER: &[&str] = &["csreferer", "referer", "referrer", "httpreferer", "http.request.referrer", "requestreferer"];
 // What the visitor sent with a POST, where the log keeps it
-const BODY: &[&str] = &["requestbody", "postbody", "csbody", "postdata", "http.request.body.content", "http.httprequestbodyprintable", "httprequestbody", "formdata", "body"];
+const BODY: &[&str] = &["requestbody", "postbody", "csbody", "csbodys", "postdata", "http.request.body.content", "http.httprequestbodyprintable", "httprequestbody", "formdata", "body"];
 const SQL_COLUMN: &[&str] = &["sqltext", "statement", "statements", "sqlstatement", "querytext", "commandtext", "generaldata.query", "auditrecord.sqltext", "argument",
     "textdata", "batchtext", "sqlbind", "query"];
 
 lazy_re!(REQUEST, r"([A-Z]{3,10}) (\S+)(?: HTTP/\d(?:\.\d)?)?");
-lazy_re!(NCSA, concat!(r#"(?:^|\s)(\S+) \S+ (\S+) \[\d\d/[A-Z][a-z]{2}/\d{4}[: ][^\]]+\] (?:[\w.:-]+ )?"([A-Z]{3,10}) ([^"\s]+)[^"]*" (\d{3})"#,
+lazy_re!(NCSA, concat!(r#"(?:^|\s)(\S+) \S+ (\S+) (?:\[\d\d/[A-Z][a-z]{2}/\d{4}[: ][^\]]+\] )?(?:[\w.:-]+ )?"([A-Z]{3,10}) ((?:[^"\s\\]|\\.)(?:[^"\\]|\\.)*?)(?: HTTP/\d(?:\.\d)?)?" (\d{3})"#,
     r#"(?: (?:\d+|-)(?: "([^"]*)" "([^"]*)"(?: "([\da-fA-F.:, ]+)")?)?)?"#));
 lazy_re!(ENVOY, r#"\[\d{4}-\d\d-\d\dT[^\]]+\] "([A-Z]{3,10}) ([^"\s]+)[^"]*" (\d{3}) .*? \d+ \d+ (?:\d+|-) (?:\d+|-) "([^"]*)" "([^"]*)" ""#);
 lazy_re!(HAPROXY, r#"(\S+):\d+ \[\d\d/[A-Z][a-z]{2}/\d{4}:[^\]]+\] \S+ \S+/\S+ [\d/+-]+ (\d{3}) \+?\d+ .*"([A-Z]{3,10}) ([^"\s]+)"#);
@@ -239,7 +239,9 @@ fn keycloak(s: &str) -> Option<Row> {
 fn web_of_columns(r: &Fields, own: Own, has: Has) -> Option<Row> {
     let status = or_empty(look(r, STATUS)).split('.').next().unwrap_or("").to_string();
     let b = status.as_bytes();
-    if b.len() != 3 || !(b'1'..=b'5').contains(&b[0]) || !b.iter().all(u8::is_ascii_digit) {
+    // A table without the server's answer is one of requests when the method's column has a web server's name
+    let unanswered = status.is_empty() && look(r, &METHOD[..5]).is_some_and(|m| matches!(&*m.to_text(), "GET" | "POST" | "PUT" | "HEAD" | "DELETE" | "PATCH" | "OPTIONS"));
+    if !unanswered && (b.len() != 3 || !(b'1'..=b'5').contains(&b[0]) || !b.iter().all(u8::is_ascii_digit)) {
         return None;
     }
     let mut target = look(r, PATH)?.as_str()?;

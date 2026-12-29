@@ -2439,3 +2439,99 @@ correlation:
 falsepositives:
 - A person who cleans the mailbox
 level: medium
+---
+title: M365 New Bank Details in a Mail Whose Answers Go Outside
+id: 86b4b58a-f63e-59d1-84a7-0bf1d8ebc1e3
+status: experimental
+description: 'A mailbox of the organisation sent a mail about new bank details, and the answers go to an address of another organisation. This is how invoice fraud works after a mailbox is taken over: the
+  owner never sees the answers. Stop the payment and call the partner on a known number.'
+references:
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-emailevents-table
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.collection
+- attack.t1657
+- attack.t1534
+logsource:
+  product: m365
+  service: defender_mail
+detection:
+  own:
+    EmailDirection:
+    - Intra-org
+    - Outbound
+    intact.reply_elsewhere: 'true'
+  bank:
+    Subject|re: (?i)\b((new|updated?|change[ds]?|revised|different)\b.{0,30}\b(bank|account|iban|remittance|payment) ?(details?|information|instructions?|account|number)?|(bank|remittance|payment|iban|account)
+      (details?|information|instructions?|account)\b.{0,30}\b(change[ds]?|updated?|new|revised))\b
+  condition: own and bank
+falsepositives:
+- An accounting program that sends in the name of a person
+level: high
+---
+title: M365 Payment Mail Whose Answers Go Outside
+id: 57dd53ab-a6c3-5fb8-9b93-bbf725e3d4a2
+status: experimental
+description: A mailbox of the organisation sent a mail about an invoice or a payment, and the answers go to an address of another organisation. Ask the owner of the mailbox by telephone whether the mail
+  is their own.
+references:
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-emailevents-table
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.collection
+- attack.t1657
+- attack.t1534
+logsource:
+  product: m365
+  service: defender_mail
+detection:
+  own:
+    EmailDirection:
+    - Intra-org
+    - Outbound
+    intact.reply_elsewhere: 'true'
+  pay:
+    Subject|re: (?i)\b(invoices?|payments?|remittance|wire transfer|overdue|payroll|direct deposit|purchase order)\b
+  bank:
+    Subject|re: (?i)\b((new|updated?|change[ds]?|revised|different)\b.{0,30}\b(bank|account|iban|remittance|payment) ?(details?|information|instructions?|account|number)?|(bank|remittance|payment|iban|account)
+      (details?|information|instructions?|account)\b.{0,30}\b(change[ds]?|updated?|new|revised))\b
+  condition: own and pay and not bank
+falsepositives:
+- An accounting or support program that sends in the name of a person
+level: medium
+---
+title: M365 Sign-in by a Script or a Browser Without a Screen
+id: 30f5d4b8-3f97-56f9-a89d-e38208d745dd
+status: experimental
+description: A person signed in with success, and the software was a script, or a browser that a program controls and that shows no window. A tool that steals sign-ins, or that tries stolen passwords, does
+  this.
+references:
+- https://attack.mitre.org/techniques/T1557/
+- https://attack.mitre.org/techniques/T1078/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1557
+- attack.t1078.004
+logsource:
+  product: m365
+  service: audit
+detection:
+  act:
+    Operation: UserLoggedIn
+    UserId|contains: '@'
+  own:
+    ExtendedProperties.UserAgent|re: (?i)^(python|aiohttp|go-http-client|axios|node-fetch|node$|undici|okhttp|curl/|wget|fasthttp|ruby|java/|libwww|got |colly)|HeadlessChrome|PhantomJS|puppeteer|playwright|HeadlessEdg
+  in_list:
+    ExtendedProperties|re: (?i)"UserAgent",\s*"Value":\s*"(?:[^"]*(?:HeadlessChrome|PhantomJS|puppeteer|playwright|HeadlessEdg)|(python|aiohttp|go-http-client|axios|node-fetch|node$|undici|okhttp|curl/|wget|fasthttp|ruby|java/|libwww|got
+      |colly))
+  condition: act and (own or in_list)
+falsepositives:
+- A script of the organisation that uses the account of a person
+level: medium

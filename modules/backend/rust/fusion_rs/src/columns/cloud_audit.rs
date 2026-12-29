@@ -26,6 +26,9 @@ const TOP_NAMES: [&str; 5] = ["global administrator", "privileged role administr
 const TOP_PERMS: [&str; 7] = ["rolemanagement.readwrite.directory", "approleassignment.readwrite.all", "application.readwrite.all",
     "full_access_as_app", "privilegedaccess.readwrite.azureadgroup", "roleassignmentschedule.readwrite.directory",
     "roleeligibilityschedule.readwrite.directory"];
+lazy_re!(EXCHANGE_ACT, concat!(r"^(?:(?:New|Set|Add|Remove|Enable|Disable|Update|Start|Stop)-(?:InboxRule|Mailbox\w*|TransportRule|JournalRule|\w*Permission|\w*Connector|\w*Policy|\w*Rule|MalwareFilter\w*|DistributionGroup\w*)|",
+    r"MailItemsAccessed|MailboxLogin|Send|SendAs|SendOnBehalf|HardDelete|SoftDelete|MoveToDeletedItems|UpdateInboxRules|(?:Add|Modify|Remove|Update)FolderPermissions)$"));
+lazy_re!(SHAREPOINT_ACT, r"^(?:(?:File|Folder)(?:Accessed|Downloaded|Uploaded|Deleted|Modified|Previewed|Renamed|Copied|Moved|Recycled|Restored|Sync\w+|MalwareDetected)\w*|(?:Sharing|AnonymousLink|SecureLink|CompanyLink|AccessRequest)[A-Z]\w+|SearchQueryPerformed)$");
 lazy_re!(DATA_PERM, concat!(r"(?i)(?<![\w.])(mail\.(read|readwrite|send)(\.shared)?|mailboxsettings\.readwrite|files\.(read|readwrite)",
     r"(\.all|\.selected)?|sites\.(read|readwrite|fullcontrol|manage)\.all|directory\.readwrite\.all|",
     r"ews\.accessasuser\.all|exchange\.manageasapp)(?![\w.])"));
@@ -378,6 +381,15 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
     if op.is_none() && r.has(&["operation"]) && (r.has(&["workload", "officeworkload"]) || elastic365 || r.has(&["userid"]) && r.has(&["recordtype", "organizationid"])) {
         (op, m365) = (truthy(r.get(&["operation"])), true);
     }
+    // A table of a query, cut down to the time, the person and the act: the act says which service wrote it
+    let mut service = "";
+    if op.is_none() && r.has(&["operation"]) && r.text(&["userid"]).contains('@') {
+        let act = r.text(&["operation"]);
+        service = if EXCHANGE_ACT.is_match(&act) { "Exchange" } else if SHAREPOINT_ACT.is_match(&act) { "SharePoint" } else { "" };
+        if !service.is_empty() {
+            (op, m365) = (truthy(r.get(&["operation"])), true);
+        }
+    }
     if op.is_none() && elastic365 {
         (op, m365) = (truthy(r.get(&["event.action"])), true);
     }
@@ -423,6 +435,9 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
     }
     // Sentinel's OfficeActivity: the rules ask for the log's own names, Workload and ObjectId.
     let mut named = Row::new();
+    if !service.is_empty() {
+        named.set("Workload", service.into());
+    }
     if m365 && r.has(&["officeworkload"]) {
         for (k, own, theirs) in [("Workload", "workload", "officeworkload"), ("ObjectId", "objectid", "officeobjectid")] {
             if !r.has(&[own]) {
@@ -434,7 +449,7 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
         named.0.iter().for_each(|(k, v)| out.set(k.clone(), v.clone()));
         out
     };
-    if m365 && !matches!(lower(&r.text(&["workload", "officeworkload", "event.provider"])).as_str(), "azureactivedirectory" | "") {
+    if !service.is_empty() || m365 && !matches!(lower(&r.text(&["workload", "officeworkload", "event.provider"])).as_str(), "azureactivedirectory" | "") {
         return with_named(office(&r, op));
     }
     if m365 || r.has(&["targetresources", "initiatedby", "loggedbyservice", "targetresources.0.id", "initiatedby.user.userprincipalname",

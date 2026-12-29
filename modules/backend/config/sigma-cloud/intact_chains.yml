@@ -1818,3 +1818,180 @@ correlation:
 falsepositives:
 - An employee on a journey with a new computer and a new telephone
 level: high
+---
+title: AWS Key Asked Who It Is
+name: chain_aws_who_am_i
+id: 8c247e5f-9247-5cef-9d45-f9f4d299e916
+status: experimental
+description: 'Joined by: AWS Key Asked Who It Is, Then Found and Read a Secret'
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.discovery
+- attack.t1087.004
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - GetCallerIdentity
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not console and not failed
+level: informational
+---
+title: AWS List of Secrets Read
+name: chain_aws_secret_list
+id: 4cd924ca-7ca1-5351-86f3-a24d94778ce4
+status: experimental
+description: 'Joined by: AWS Key Asked Who It Is, Then Found and Read a Secret'
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.discovery
+- attack.t1526
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - ListSecrets
+    - DescribeParameters
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not console and not failed
+level: informational
+---
+title: AWS Value of a Secret Read
+name: chain_aws_secret_value
+id: 709f9aef-381e-5d14-aa46-24f2c39dbd05
+status: experimental
+description: 'Joined by: AWS Key Asked Who It Is, Then Found and Read a Secret'
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.credential-access
+- attack.t1555.006
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - GetSecretValue
+    - BatchGetSecretValue
+    - GetParameter
+    - GetParameters
+    - GetParametersByPath
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not console and not failed
+level: informational
+---
+title: AWS Key Asked Who It Is, Then Found and Read a Secret
+id: 4bf084b2-2595-5940-81cf-9bde700b2dc7
+status: experimental
+description: One account asked which account it is, asked for the list of the secrets, and read a secret, all within ten minutes and outside the console. A program knows its secret by name and asks for nothing. A person with a stolen key has to look around first.
+references:
+- https://attack.mitre.org/techniques/T1555/006/
+- https://attack.mitre.org/techniques/T1087/004/
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1555.006
+- attack.t1087.004
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_aws_who_am_i
+  - chain_aws_secret_list
+  - chain_aws_secret_value
+  group-by:
+  - userIdentity.arn
+  timespan: 10m
+falsepositives:
+- A developer who looks for a secret by hand
+level: medium
+---
+title: AWS Session on an Instance Opened
+name: chain_aws_session
+id: a714272c-78ef-5195-9332-d5e6ccdff174
+status: experimental
+description: 'Joined by: AWS Session on an Instance Opened, Other Ways to It Refused'
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.lateral-movement
+- attack.t1021.007
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - StartSession
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+level: informational
+---
+title: AWS Command to an Instance Refused
+name: chain_aws_command_refused
+id: d3e1f11b-7742-5817-94fe-6c98740b1653
+status: experimental
+description: 'Joined by: AWS Session on an Instance Opened, Other Ways to It Refused'
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.execution
+- attack.t1651
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - SendCommand
+    - SendSSHPublicKey
+    - SendSerialConsoleSSHPublicKey
+    - GetPasswordData
+  failed:
+    errorCode|exists: true
+  condition: selection and failed
+level: informational
+---
+title: AWS Session on an Instance Opened, Other Ways to It Refused
+id: 75096761-7da9-531f-ab21-7d68737e7f5c
+status: experimental
+description: One account opened a session on an instance, and AWS refused its try to get in or to run a command in another way, within an hour. The person tests which way is open, as somebody does who does not know the rights of the account.
+references:
+- https://attack.mitre.org/techniques/T1021/007/
+- https://attack.mitre.org/techniques/T1651/
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.lateral-movement
+- attack.execution
+- attack.t1021.007
+- attack.t1651
+correlation:
+  type: temporal
+  rules:
+  - chain_aws_session
+  - chain_aws_command_refused
+  group-by:
+  - userIdentity.arn
+  timespan: 1h
+falsepositives:
+- An administrator with few rights who works on this instance
+level: medium

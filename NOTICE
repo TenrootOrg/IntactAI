@@ -97,6 +97,12 @@ OWASP CRS (six web rules adapted to Sigma in modules/backend/config/sigma-linux/
   License: Apache-2.0
   Source:  https://github.com/coreruleset/coreruleset
 
+Detection packs for vCenter, application servers and Cisco firewalls (conditions rewritten)
+  Copyright (c) PARTSI14 and pjcampbe11
+  License: MIT
+  Source:  https://github.com/PARTSI14/armory-castle-vcenter-detections  (and cyberstrikeai-isp-intrusion-detections,
+           greek-gsis-taxisnet-cyberattack-2026), https://github.com/pjcampbe11/asaftd-vpn-detection
+
 IIS2Bleed / NemesIIS detection kit (three web rules adapted to Sigma in modules/backend/config/sigma-linux/intact_web.yml)
   Copyright (c) nemesiis-detection-kit contributors
   License: Apache-2.0

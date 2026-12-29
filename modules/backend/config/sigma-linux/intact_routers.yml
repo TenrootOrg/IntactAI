@@ -190,3 +190,25 @@ detection:
 falsepositives:
 - A backup by an administrator
 level: medium
+---
+title: Configuration or Capture Copied Off a Cisco Firewall
+id: 89348cbb-f122-5b27-87c6-d7e33e3bbdf6
+status: experimental
+description: Somebody copied a file of the firewall to another computer. The configuration holds the keys of the VPN, and a capture holds the traffic of the users. A backup does the same.
+references:
+- https://github.com/pjcampbe11/asaftd-vpn-detection
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1602.002
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.says|re: '(?i)%(?:ASA|FTD)-\d-1110(?:08|10):.*\bcopy (?:/\w+ )*(?:capture:|running-config|startup-config|system:|disk\d:|flash:)\S* (?:tftp|ftp|scp|https?|smb):'
+  condition: selection
+falsepositives:
+- A backup of the configuration
+level: medium

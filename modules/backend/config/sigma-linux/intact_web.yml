@@ -1728,3 +1728,248 @@ detection:
 falsepositives:
 - A file with public data and such a name
 level: medium
+---
+title: Code Put Into a Module of a Vite Development Server
+id: 880f8a1b-6e66-5f9f-ab18-b0eb7fe0319c
+status: experimental
+description: The address of a module holds the end of a text and program code. A Vite development server of an old version (CVE-2026-140097) builds this into the page and runs it.
+references:
+- https://github.com/foxcornlab/vite-scanner
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: (?:__vite-browser-external|__vite-optional-peer-dep):.{0,400}(?:[`'\"]|\$\{|getbuiltinmodule|child_process|import\s)
+  condition: selection
+falsepositives:
+- None known
+level: high
+---
+title: Secret File Read Through a Vite Development Server
+id: 0dce87df-7259-5326-abc2-2d7298bb96d9
+status: experimental
+description: The development server sent a file of the computer that holds keys, passwords or accounts. A development server that the internet can open gives such files to each visitor.
+references:
+- https://github.com/foxcornlab/vite-scanner
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1190
+- attack.t1552.001
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: /@fs/.*(?:/\.env|/etc/(?:passwd|shadow|hosts)\b|/\.ssh/|id_rsa|id_ed25519|/\.aws/|/\.git-credentials|/\.npmrc|/proc/self/|/\.kube/|win\.ini|\.pem\b|\.key\b)
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A security test
+level: high
+---
+title: WordPress Cache Plug-in Asked to Fetch a File From Elsewhere
+id: ca11f278-9266-5a97-8611-bca7a0c1f0c9
+status: experimental
+description: A request to the plug-in WP Rocket holds the address of another server or a path out of its folder. Old versions (CVE-2026-125812) store what they fetch as a page that runs. Look for new PHP
+  files.
+references:
+- https://github.com/foxcornlab/wp-rocket-scanner
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: action=rocket_beacon.*(?:\.\./|nip\.io|sslip\.io|trycloudflare\.com|\.php\b|https?://\d{1,3}\.\d{1,3}\.)
+  condition: selection
+falsepositives:
+- A security test
+level: high
+---
+title: Map Server Got a Service Name With a Slash
+id: efe3e9de-7699-5b46-a797-42e166c906e7
+status: experimental
+description: The name of the service in a request to a GeoServer holds a slash. Old versions (CVE-2026-129243) then forget to ask for the rights of the visitor.
+references:
+- https://attack.mitre.org/techniques/T1190/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  path:
+    cs-uri-stem|re: (?i)/(?:geoserver/)?(?:[\w-]+/)?(?:wfs|ows|wms|wcs|wps)$
+  address:
+    intact.web|re: '[?&]service=[^&]*/'
+  body:
+    intact.web_body|re: (?i)<[^>]{0,200}\bservice\s*=\s*[\"'][^\"']*/
+  condition: path and (address or body)
+falsepositives:
+- None known
+level: high
+---
+title: Map Server Told to Keep a Search or to Include a File
+id: 192d7a7e-569e-59fb-8fc3-2d41f80cec05
+status: experimental
+description: A visitor stored a search on a map server, or sent a search that includes a file of the computer or a page of another server. Attackers of GeoServer (CVE-2026-120705) read files in this way.
+references:
+- https://attack.mitre.org/techniques/T1190/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  path:
+    cs-uri-stem|re: (?i)/(?:wfs|ows)$
+  store:
+    intact.web|re: request=(?:create|drop)storedquery
+  in_address:
+    intact.web|re: 'xi:include|xinclude|href=[\"'']?(?:file|https?|jar|ftp):'
+  in_body:
+    intact.web_body|re: (?i)<(?:\w+:)?(?:create|drop)storedquery|xi:include|2001/XInclude
+  condition: path and (store or in_address or in_body)
+falsepositives:
+- An administrator who makes a stored search
+level: high
+---
+title: IIS Path With a Session Part and a Step Up
+id: 39f1768e-f7c4-5709-bc5f-d18e29908ed9
+status: experimental
+description: The path has a session part, such as /(S(x))/, and then steps up one folder. An IIS of an old version (CVE-2026-105519) looks at the wrong path when it asks for the rights, and sends pages
+  that need a sign-in.
+references:
+- https://github.com/litobro/CVE-2026-105519_check
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.defense-evasion
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: '[/\\]\([a-z]\([^/\\?]*\)\)[^?]*[/\\]\.\.(?:[/\\?]|$)'
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A security test
+level: high
+---
+title: PHP Session Field for Uploads With a File Name That Is Program Code
+id: 054144e4-718d-5d8b-b98a-98de5cde8dc1
+status: experimental
+description: A form has the field that PHP uses for the progress of an upload, together with program code or a stored object. Attackers of PHP (PHP2Shell, 2026) write a session file in this way and then
+  run it.
+references:
+- https://github.com/CypherSecurity/php2shell-detection
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  field:
+    intact.web_body|re: (?i)PHP_SESSION_UPLOAD_PROGRESS
+  code:
+    intact.web_body|re: (?i)<\?(?:php|=)|\|?[OC]:\d{1,3}:\"|\|a:\d+:\{|system\s*\(|eval\s*\(
+  condition: field and code
+falsepositives:
+- A security test
+level: high
+---
+title: Session File of PHP Opened Through a Page
+id: 9dc6a46f-0d9b-5f50-a2cf-2d89afa3696a
+status: experimental
+description: A parameter names the folder in which PHP keeps its sessions, and the server answered with success. An attacker puts code into the own session and then lets a weak page run it.
+references:
+- https://github.com/CypherSecurity/php2shell-detection
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: '[?&=].*(?:/var/lib/php\d?(?:/sessions?)?|/tmp|/run/php/sessions|/var/tmp)/sess_'
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A security test
+level: high
+---
+title: PHP Ran Out of Memory Before a Page Started
+id: ad9b6995-c021-5b5d-b2d9-a306d5292343
+status: experimental
+description: 'PHP stopped because of too little memory, and names no page and no line. An ordinary fault names the page. Attackers of PHP (PHP2Shell, 2026) cause this on purpose. One line can be an accident:
+  look for many of them, and for requests with an upload at the same time.'
+references:
+- https://github.com/CypherSecurity/php2shell-detection
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: 'PHP Fatal error: +Allowed memory size of \d+ bytes exhausted[^\n]{0,120} in Unknown on line 0'
+  condition: selection
+falsepositives:
+- A server with too little memory
+level: medium
+---
+title: SSH of a vCenter Server Switched On Through Its API
+id: 3c59fcde-3766-5684-8cc1-e9698ce877b3
+status: experimental
+description: A program or a person switched on SSH on the management server of the virtual machines. Attackers do this first, to get a command line there. Ask the administrator.
+references:
+- https://github.com/PARTSI14/armory-castle-vcenter-detections
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.lateral-movement
+- attack.t1021.004
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    cs-method: PUT
+    cs-uri-stem|re: /(?:rest|api)/appliance/access/(?:ssh|shell|consolecli)$
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- An administrator who repairs the server
+level: medium

@@ -723,3 +723,53 @@ correlation:
 falsepositives:
 - A mail filter that asks for the names in spam
 level: medium
+---
+title: Program Reads the Messages of a Chat Service
+id: f3478f3e-da92-5937-9380-02ffe6e64ea2
+status: experimental
+description: A script or a program without a browser reads the messages of a chat channel. Malware gets its commands in this way, because the traffic goes to a known service. A bot of the organisation does
+  the same.
+references:
+- https://github.com/PARTSI14/armory-castle-vcenter-detections
+- https://attack.mitre.org/techniques/T1102/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1102.002
+logsource:
+  category: proxy
+detection:
+  what:
+    c-uri|re: (?i)slack\.com/api/conversations\.history|discord(?:app)?\.com/api/v\d+/channels/\d+/messages|api\.telegram\.org/bot[^/]+/getUpdates|graph\.microsoft\.com/\S*/chats/[^/]+/messages
+  who:
+    c-useragent|re: (?i)^(?:-?$|python|curl|wget|go-http|java|okhttp|axios|node|powershell|mozilla/5\.0 \(windows nt; windows nt [\d.]+; \S+\) windowspowershell|winhttp|libwww|ruby|perl)
+  condition: what and who
+falsepositives:
+- A bot of the organisation
+level: medium
+---
+title: Name of a Site That Looks Like a Sign-in Help Desk
+id: 5e9d38e0-08aa-5de2-b347-9941579f8015
+status: experimental
+description: A computer looked up a site whose name joins words such as passkey, SSO or MFA with help desk, enroll or reset. Groups that call workers on the telephone make such sites, and use them within
+  minutes.
+references:
+- https://attack.mitre.org/techniques/T1566/004/
+- https://attack.mitre.org/techniques/T1583/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1566.004
+- attack.t1583.001
+logsource:
+  category: dns
+detection:
+  selection:
+    query|re: (?i)(?:^|\.)(?:my|the|go)?-?(?:passkeys?|mfa|2fa|sso|okta|duo|entra|enroll?)-?(?:helpdesk|help-desk|servicedesk|service-desk|support|enroll?(?:ment)?|setup|reset|register|verify|update|ms|mms|portal|internal)\.(?:com|net|org|io|app|co|us|info|help|support|live|online|site|cloud)\.?$
+  condition: selection
+falsepositives:
+- A real help page of a service
+level: medium

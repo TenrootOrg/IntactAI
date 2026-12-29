@@ -1733,3 +1733,76 @@ detection:
 falsepositives:
 - A developer who lacks the right on the application
 level: medium
+---
+title: Entra Sign-in by a Browser Without a Screen
+id: ff139f01-f190-517c-8f6f-f68631585918
+status: experimental
+description: An account signed in with success, and the browser was one that a program controls and that shows no window. Tools that steal a session, and tools that take over many accounts, use such a browser.
+  A person does not.
+references:
+- https://attack.mitre.org/techniques/T1557/
+- https://attack.mitre.org/techniques/T1078/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1557
+- attack.t1078.004
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    UserAgent|re: (?i)HeadlessChrome|PhantomJS|SlimerJS|puppeteer|playwright|HeadlessEdg|jsdom/
+    ResultType:
+    - '0'
+    - 0
+  condition: selection
+falsepositives:
+- A test program of the organisation with an account of its own
+level: medium
+---
+title: Entra Sign-in by a Script With the Name of an Office Program
+id: 7fb7932f-40e0-52d3-9f99-fbfa4876c802
+status: experimental
+description: A person signed in with success to a program such as Outlook or the Office page, but the software behind it was a script. Office programs and browsers never have such a name. A tool that steals
+  sign-ins, or that tries stolen passwords, does.
+references:
+- https://attack.mitre.org/techniques/T1557/
+- https://attack.mitre.org/techniques/T1078/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1557
+- attack.t1078.004
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    UserAgent|re: (?i)^(python|aiohttp|go-http-client|axios|node-fetch|node$|undici|okhttp|curl/|wget|fasthttp|ruby|java/|libwww|got |colly)
+    ResultType:
+    - '0'
+    - 0
+    AppDisplayName:
+    - Microsoft Office
+    - Microsoft Authentication Broker
+    - OfficeHome
+    - Office 365 Exchange Online
+    - Office365 Shell WCSS-Client
+    - Outlook Mobile
+    - Microsoft Teams
+    - Office 365 SharePoint Online
+    - One Outlook Web
+    - OneDrive SyncEngine
+    - My Signins
+    - My Profile
+    - Azure Portal
+    UserPrincipalName|contains: '@'
+  condition: selection
+falsepositives:
+- An old script of the organisation that signs in with the identity of an Office program
+level: medium
