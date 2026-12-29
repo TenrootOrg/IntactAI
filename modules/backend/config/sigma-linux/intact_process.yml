@@ -6436,3 +6436,165 @@ detection:
 falsepositives:
 - An administrator who sets up a server with a script
 level: medium
+---
+title: Memory of an ESXi Server Prepared for Fast Writing
+id: 0401bbce-b6c7-5296-8ba6-3dfb10a27d04
+status: experimental
+description: A command changed the memory that an ESXi server uses to write files. A program that encrypts virtual machines does this to work faster. Stop the program, and disconnect the server from the
+  network.
+references:
+- https://research.checkpoint.com/2026/dfir-report-the-gentlemen/
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: (?i)(?:esxcfg-advcfg\s+(?:-\w\s+)*(?:-s|--set)\s+\S+\s+/BufferCache/|system\s+settings\s+advanced\s+set\b.*/BufferCache/)
+  condition: s
+falsepositives:
+- A person who tests the speed of a server
+level: medium
+---
+title: Hidden File Put Into a Folder for Programs by Command
+id: b443d477-7ea0-5836-be06-ea8409b7694d
+status: experimental
+description: A command put a file with a hidden name into a folder for programs of the system, for example /bin/.name. Linux and ESXi have no such files. Save the file, and look for the line that starts
+  it again after a restart.
+references:
+- https://research.checkpoint.com/2026/dfir-report-the-gentlemen/
+- https://attack.mitre.org/techniques/T1564/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1564.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: ^(?:/\S+/)?(?:cp|mv|install|wget|curl|scp|ln|chmod)\s.*\s(?:/usr)?(?:/local)?/s?bin/\.[\w-]+
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Hidden File Written Into a Folder for Programs
+id: 1a9aa8bd-f2af-5b52-9b03-0fa9ba07770e
+status: experimental
+description: A program wrote a file with a hidden name into a folder for programs of the system, for example /bin/.name. Linux and ESXi have no such files. Save the file, and look for the line that starts
+  it again after a restart.
+references:
+- https://research.checkpoint.com/2026/dfir-report-the-gentlemen/
+- https://attack.mitre.org/techniques/T1564/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1564.001
+logsource:
+  category: file_event
+  product: linux
+detection:
+  s:
+    TargetFilename|re: ^(?:/usr)?(?:/local)?/s?bin/\.[\w-]+$
+  own:
+    Image|re: /(?:dpkg[\w-]*|rpm|dnf[\w-]*|yum|apt[\w-]*|sed|rsync|install|tar)$
+  condition: s and not own
+falsepositives:
+- None is known
+level: high
+---
+title: Server for Program Code Started a Shell
+id: 3552552a-c06c-5bdf-9277-2b802fa20530
+status: experimental
+description: The server that keeps the program code of the company (Git) started a shell or a tool for downloads itself. In daily work it only starts git and its own scripts (hooks). An attacker who found
+  an error in the server does this. Look at the newest accounts and projects on the server, and replace all passwords and keys that it knows.
+references:
+- https://www.wiz.io/blog/wiz-research-gogs-cve-2025-8110-rce-exploit
+- https://www.helpnetsecurity.com/2026/08/26/gitea-cve-2026-60004-exploited-in-the-wild/
+- https://attack.mitre.org/techniques/T1190/
+- https://attack.mitre.org/techniques/T1059/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    ParentImage|re: /(?:gitea|gogs|forgejo)(?:-[\w.-]+)?$
+    Image|re: /(?:(?:ba|da|z|k|a)?sh|curl|wget|nc|ncat|socat|perl|php|ruby|busybox|base64|crontab|chmod)$
+  own:
+    CommandLine|re: (?i)/hooks/|\bhook\b|git-(?:upload|receive)-|sendmail|/usr/bin/(?:env\s+)?git\b
+  condition: s and not own
+falsepositives:
+- An own script of the company that the server starts
+level: high
+---
+title: Server for Artificial Intelligence or Work Steps Started a Shell
+id: db4c2e01-ee54-5a5b-9983-a41f64d2014d
+status: experimental
+description: An application for artificial intelligence or for automatic work steps started a shell or a tool for downloads. Some of its own functions do this. An attacker who can use the application without
+  a sign-in does it to take over the server. Read the command, and look at who can open the application from the internet.
+references:
+- https://www.cisa.gov/known-exploited-vulnerabilities-catalog
+- https://attack.mitre.org/techniques/T1190/
+- https://attack.mitre.org/techniques/T1059/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    ParentCommandLine|re: (?i)(?:^|[/\s])(?:langflow|flowise|gradio|streamlit|mlflow|open-webui|litellm|comfyui|ollama|dify|airflow|n8n|marimo|ray::\w+)(?:\s|$|/main\.py|:)
+    Image|re: /(?:(?:ba|da|z|k|a)?sh|curl|wget|nc|ncat|socat|perl|php|ruby|busybox|base64|crontab|chmod)$
+  own:
+    CommandLine|re: (?i)\b(?:ldconfig|uname|nvidia-smi|lsb_release|git\s+(?:--version|rev-parse))\b
+  condition: s and not own
+falsepositives:
+- A step that a user of the application wrote with a command
+level: medium
+---
+title: Settings or Keys of a Server Application Read by a Command
+id: 5e900e76-7ef8-5667-89b7-ff5cb3aae2f5
+status: experimental
+description: 'A command read or copied the file where a server keeps its main keys and passwords: the settings of a Git server, or the store of an application for automatic work steps. With this file, an
+  attacker can open all services that are connected to it. Replace these keys if you do not know the command.'
+references:
+- https://www.wiz.io/blog/wiz-research-gogs-cve-2025-8110-rce-exploit
+- https://attack.mitre.org/techniques/T1552/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|re: /(?:cat|cp|head|tail|less|more|strings|base64|xxd|grep|sqlite3|curl|scp)$
+    CommandLine|re: (?:/\.n8n/(?:config|database\.sqlite)|/(?:gitea|gogs|forgejo)/(?:\S*/)?(?:app\.ini|gitea\.db|gogs\.db|forgejo\.db)|/\.jupyter/jupyter_\w+_config\.(?:py|json)|/langflow/\S*secret_key|/credentials\.xml|/secrets/(?:master\.key|hudson\.util\.Secret)|/gitlab-secrets\.json)
+  condition: s
+falsepositives:
+- An administrator who looks at the settings or makes a copy
+level: medium

@@ -169,8 +169,10 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
     let typed = || {
         const HISTORY: &str = "ConsoleHost_history.txt";                                // what a person typed or pasted
         let is = |s: &str| s.len().checked_sub(HISTORY.len()).and_then(|at| s.get(at..)).is_some_and(|end| end.eq_ignore_ascii_case(HISTORY));
-        let file = raw.iter().any(|(_, v)| v.as_str().is_some_and(is));
-        file.then(|| raw.iter().find(|(k, _)| matches!(&*lower(k), "command" | "line" | "commandline" | "text" | "content")).map(|(_, v)| v)).flatten()
+        let said = |k: &str| matches!(&*lower(k), "command" | "line" | "commandline" | "text" | "content");
+        // A command that names the file at its end deletes or reads it: the row is that process, not a line of the file.
+        let file = raw.iter().any(|(k, v)| !said(k) && v.as_str().is_some_and(is));
+        file.then(|| raw.iter().find(|(k, _)| said(k)).map(|(_, v)| v)).flatten()
     };
     if let Some(c) = raw.get("powershell_command").or_else(typed).filter(|v| v.truthy()) {
         more.set("EventID", 4104.into());

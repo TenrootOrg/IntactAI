@@ -2807,3 +2807,31 @@ correlation:
 falsepositives:
 - A person who tidies up the mailbox after a new telephone
 level: medium
+---
+title: M365 Program or Archive Sent From Outside in a Teams Chat
+id: 3e3f3e05-6a98-53d3-a853-ee348829ea33
+status: experimental
+description: A person from another organisation sent a link to a program or an archive in a Teams chat. Partners do this sometimes. False help desk callers do it also. Ask the person who got the message
+  if they know the sender, and look if the file was opened.
+references:
+- https://www.ontinue.com/resource/blog-signed-sideloaded-compromised/
+- https://activesoc.blackhillsinfosec.com/blog/teams-vishing-to-quick-assist-the-implant-you-cannot-hash-hunt/
+- https://attack.mitre.org/techniques/T1566/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.003
+logsource:
+  product: m365
+  service: audit
+detection:
+  s:
+    Operation: MessageSent
+    ParticipantInfo.HasForeignTenantUsers: 'true'
+  u:
+    MessageURLs|re: (?i)\.(?:zip|7z|rar|iso|img|msi|msix|exe|scr|bat|cmd|ps1|vbs|js|hta|lnk|appinstaller)(?:[?#\"'\]\s,]|$)
+  condition: s and u
+falsepositives:
+- A partner who sends an archive
+level: medium

@@ -8170,3 +8170,806 @@ detection:
 falsepositives:
 - A script of the support team that collects data
 level: medium
+---
+title: Rules of a Certificate Template Changed
+id: 06f93e3e-f052-5e92-822a-8d78d4815339
+status: experimental
+description: Somebody changed who can use a certificate template, or what its certificates are for. With a weak template, each user can get a certificate in the name of an administrator. Compare the template
+  with the rules of the company, and look at the certificates that came after the change.
+references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5136
+- https://attack.mitre.org/techniques/T1649/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.credential-access
+- attack.t1649
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 5136
+    ObjectClass: pKICertificateTemplate
+    AttributeLDAPDisplayName:
+    - msPKI-Certificate-Name-Flag
+    - msPKI-Enrollment-Flag
+    - msPKI-RA-Signature
+    - msPKI-Certificate-Application-Policy
+    - pKIExtendedKeyUsage
+    - nTSecurityDescriptor
+  condition: s
+falsepositives:
+- The administrator of the certificates changes a template
+level: medium
+---
+title: Rights on the Certificate Server Changed
+id: e7e47190-e028-5d2f-b05c-641246accfd6
+status: experimental
+description: Somebody changed who can manage the certificate server or give out certificates. A person with this right can get a certificate in the name of each user. Ask the administrator of the certificates.
+references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4882
+- https://attack.mitre.org/techniques/T1649/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1649
+- attack.t1098
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID:
+    - 4882
+    - 4890
+  condition: s
+falsepositives:
+- A new administrator of the certificates
+level: medium
+---
+title: Certificate Server Lets Each Request Name Another Person
+id: c40a1b93-5988-5c75-a0f6-b03621afd6a3
+status: experimental
+description: A setting of the certificate server now permits that each request names another person (EDITF_ATTRIBUTESUBJECTALTNAME2). Each user can then get a certificate in the name of an administrator.
+  Remove the setting, and look at the certificates that the server gave out after it.
+references:
+- https://learn.microsoft.com/en-us/defender-for-identity/security-assessment-edit-vulnerable-ca-setting
+- https://attack.mitre.org/techniques/T1649/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.defense-evasion
+- attack.t1649
+- attack.t1553
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4891
+    Entry|endswith: EditFlags
+    Value|re: (?i)^(?:0x)?[0-9a-f]*[4-7c-f][0-9a-f]{4}$
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Built-in Administrator Signed In With a Certificate
+id: a1656431-db9e-5ac3-922e-04dbd01fdfe7
+status: experimental
+description: The built-in administrator of the domain got a Kerberos ticket with a certificate. Almost no company gives a certificate to this account. After an attack on the certificate server, an attacker
+  signs in like this. Look for the certificate with this number on the server, and at who asked for it.
+references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4768
+- https://attack.mitre.org/techniques/T1649/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1649
+- attack.t1550
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4768
+    PreAuthType:
+    - '15'
+    - '16'
+    - '17'
+    Status: '0x0'
+  n:
+    TargetUserName|re: (?i)^administrator$
+  i:
+    TargetSid|endswith: '-500'
+  condition: s and (n or i)
+falsepositives:
+- A company where the administrator has a smart card
+level: medium
+---
+title: New Domain Controller Registered in the Directory
+id: 1697f6e1-4f1f-5b99-91ac-b10a2e7c1da4
+status: experimental
+description: The directory has the record of a new domain controller. This is normal when the company adds a server. An attacker registers a false domain controller for some seconds, to change accounts
+  without the usual log. Make sure that the server exists, and look if the record was deleted soon after.
+references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-5137
+- https://attack.mitre.org/techniques/T1207/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.credential-access
+- attack.t1207
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 5137
+    ObjectClass: nTDSDSA
+  condition: s
+falsepositives:
+- The company adds a domain controller
+level: medium
+---
+title: Rights on All Administrator Accounts Changed
+id: cc0d2686-3b48-5798-a198-9df039270d60
+status: experimental
+description: Somebody changed the rights on the object AdminSDHolder. Windows copies these rights to all administrator accounts and groups each hour. An attacker adds an own account here to come back after
+  a clean-up. Read the list of rights, and remove accounts that you do not know.
+references:
+- https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/security-best-practices/appendix-c--protected-accounts-and-groups-in-active-directory
+- https://attack.mitre.org/techniques/T1098/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+- attack.t1484
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 5136
+    ObjectDN|re: (?i)^CN=AdminSDHolder,CN=System,
+    AttributeLDAPDisplayName|re: (?i)^nTSecurityDescriptor$
+  condition: s
+falsepositives:
+- The installation of a mail server, which writes own rights
+level: high
+---
+title: Trust to Another Domain Changed by a Person
+id: 58d1187f-8a13-5025-b665-1e86117c6261
+status: experimental
+description: A person changed the trust between this domain and another domain. A trust with less protection lets administrators of the other domain work in this one. Compare the settings of the trust with
+  the rules of the company.
+references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4716
+- https://attack.mitre.org/techniques/T1484/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1484.002
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4716
+  own:
+    SubjectUserSid|re: ^S-1-5-(?:7|18|19|20)$
+  pc:
+    SubjectUserName|endswith: $
+  condition: s and not own and not pc
+falsepositives:
+- A planned change of a trust
+level: medium
+---
+title: User of Another Domain Asked for the Rights of an Administrator Group
+id: 2ce8e3b6-d03a-5445-8b6a-c18c746bf9dc
+status: experimental
+description: 'A sign-in from another domain named the number of an administrator group of this domain, and Windows removed it. A changed ticket or a changed account looks like this. Look at the domain that
+  the user comes from: an attacker can control it.'
+references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4675
+- https://attack.mitre.org/techniques/T1134/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.defense-evasion
+- attack.t1134.005
+- attack.t1558.001
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4675
+    SidList|re: S-1-5-21-[\d-]+-(?:500|502|512|516|518|519|520)\b
+  condition: s
+falsepositives:
+- An account that a migration moved from another domain
+level: high
+---
+title: Password of a Service Account Read From the Directory by a Person
+id: 30815e84-bd1d-563a-9783-f7efb3b53efe
+status: experimental
+description: A person read the password that Windows makes for a managed service account. Only the computers that run the service need it. With it, an attacker acts as the service. Look at which computers
+  and users can read this password.
+references:
+- https://learn.microsoft.com/en-us/windows/win32/adschema/a-msds-managedpassword
+- https://attack.mitre.org/techniques/T1555/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+- attack.t1003
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4662
+    Properties|contains: e362ed86-b728-0842-b27d-2dea7a9df218
+  pc:
+    SubjectUserName|endswith: $
+  condition: s and not pc
+falsepositives:
+- An administrator who tests the account
+level: medium
+---
+title: Computer Account Made With the Right That Each User Has
+id: d07dc86d-85b3-5d0d-92c1-210f0e0a3173
+status: experimental
+description: A user made a new computer account with the general right that each user of the domain has. Attackers make a computer account in this way, because they then know its password and can use it
+  for other attacks. Ask the user if they added a computer. The company can set this right to zero.
+references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4741
+- https://attack.mitre.org/techniques/T1136/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1136.002
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4741
+    PrivilegeList|contains: SeMachineAccountPrivilege
+  condition: s
+falsepositives:
+- A user who adds an own computer to the domain
+level: medium
+---
+title: Library Added to the DNS Server by a Setting
+id: eac5bff9-7dc8-5103-86a3-864b95bd0265
+status: experimental
+description: A setting of the DNS server names a library that the server loads at its next start. A member of the group DnsAdmins gets all rights on the domain controller in this way. Remove the setting
+  before the service starts again, and save the library.
+references:
+- https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dnsp/c9d38538-8827-44e6-aa5e-022a016ed723
+- https://attack.mitre.org/techniques/T1574/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1574
+- attack.t1543.003
+logsource:
+  product: windows
+  service: dns-server-audit
+detection:
+  s:
+    EventID: 541
+    Setting: ServerLevelPluginDll
+  empty:
+    NewValue|re: ^\s*-?\s*$
+  condition: s and not empty
+falsepositives:
+- None is known
+level: high
+---
+title: Records of Windows Deleted as Files
+id: f3f4fd26-f376-516d-874b-81618e20edd6
+status: experimental
+description: 'A command deleted files that show what happened on the computer: the event logs, the list of PowerShell commands of a user, or the records of the virus protection. Nobody deletes these files
+  in daily work. Look at what the same user did in the hour before, and take the records from the central log.'
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/05/28/the-gentlemen-ransomware-dissecting-a-self-propagating-go-encryptor/
+- https://attack.mitre.org/techniques/T1070/001/
+- https://attack.mitre.org/techniques/T1070/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.001
+- attack.t1070.003
+- attack.t1070.004
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: (?i)(?:\b(?:del|erase|rd|rmdir)\b|remove-item|\brm\b|\bri\b|clear-content).*(?:\\winevt\\logs|consolehost_history|\\psreadline\b|\\windows defender\\(?:support|scans\\history))
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: List of Started Programs Deleted
+id: d6e1a676-cc62-52a4-ab84-b68f63e50191
+status: experimental
+description: A command deleted the files in the folder Prefetch. Windows writes there which programs ran. Some tools that clean a computer do this. Malware does it to hide which programs it started.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/05/28/the-gentlemen-ransomware-dissecting-a-self-propagating-go-encryptor/
+- https://attack.mitre.org/techniques/T1070/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.004
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: (?i)(?:\b(?:del|erase|rd|rmdir)\b|remove-item|\brm\b|\bri\b|clear-content).*\\prefetch\b
+  condition: s
+falsepositives:
+- A tool that cleans the computer
+level: medium
+---
+title: Program Deleted After a Short Wait
+id: e8758dcd-b145-574f-a2ce-f5bce96a2d75
+status: experimental
+description: A command waited for some seconds with ping or timeout and then deleted a program. A program that removes itself does this, because it cannot delete its own file while it runs. Some installers
+  do it also. Look at which program started the command.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/05/28/the-gentlemen-ransomware-dissecting-a-self-propagating-go-encryptor/
+- https://attack.mitre.org/techniques/T1070/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.004
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: (?i)\b(?:ping(?:\.exe)?\s[^&|]*(?:127\.0\.0\.1|localhost|1\.1\.1\.1|::1)|timeout(?:\.exe)?\s+[/-]t|choice(?:\.exe)?\s[^&|]*/t)[^&]*&+\s*(?:del|erase)\s[^&]*\.(?:exe|dll|bat|ps1|scr)\b
+  tmp:
+    ParentImage|re: (?i)\\(?:is-\w+\.tmp|unins\d+\.exe|setup\w*\.exe|msiexec\.exe|_?un?\.exe|update\.exe)
+  condition: s and not tmp
+falsepositives:
+- An installer that removes itself
+level: medium
+---
+title: Program Started With the Switches of an Encryptor
+id: 39d9db9b-c646-5eb5-9ca5-5e0c5eaa29e9
+status: experimental
+description: A program started with a password and with a switch that spreads it to other computers or makes the encryption faster. Programs that encrypt all files for ransom have these switches. Disconnect
+  the computer from the network now, and look for the same program on other computers.
+references:
+- https://research.checkpoint.com/2026/dfir-report-the-gentlemen/
+- https://www.microsoft.com/en-us/security/blog/2026/05/28/the-gentlemen-ransomware-dissecting-a-self-propagating-go-encryptor/
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.lateral-movement
+- attack.t1486
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  k:
+    CommandLine|re: (?i)\s--?(?:password|pass|access-token|token|key)[\s=]\S+
+  w:
+    CommandLine|re: (?i)\s--?(?:spread|gpo|superfast|ultrafast|wipe|shares|no-?vm-?kill|kill-?vms?|stop-?vms?|no-?note|no-?extension|propagate(?:d|-\w+)?|encrypt-?(?:all|shares|local))(?:\s|=|$)
+  condition: k and w
+falsepositives:
+- A program of the company with the same switches
+level: high
+---
+title: Programs for Data, Mail and Backup Stopped One After the Other (counted event)
+name: intact_programs_for_data_mail_and_backup_stopped_one_after_the_other
+id: 08452634-228c-55e9-9376-d741a21f4dc2
+status: experimental
+description: 'Counted by: Programs for Data, Mail and Backup Stopped One After the Other'
+references:
+- https://research.checkpoint.com/2026/dfir-report-the-gentlemen/
+- https://attack.mitre.org/techniques/T1489/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1486
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: (?i)taskkill(?:\.exe)?\"?\s.*?/im\s+\"?(?:sql\w*|mysqld?\w*|postgres|oracle|ocssd|dbsnmp|mongod|veeam\w*|backup\w*|bengine|beserver|outlook|thebat\w*|thunderbird|winword|excel|powerpnt|msaccess|onenote|vmwp|vmms|vmcompute|vmware\w*|exchange\w*|msexchange\w*|qb\w*|sap\w*|tomcat\w*|w3wp)[\w.*-]*
+  condition: s
+level: informational
+---
+title: Programs for Data, Mail and Backup Stopped One After the Other
+id: 5b79e913-0850-5d4b-928f-7aae422d5e6e
+status: experimental
+description: Four or more programs for databases, mail, office files, virtual machines or backup were stopped by force within ten minutes. A program that encrypts files does this first, because open files
+  cannot be changed. Disconnect the computer from the network now.
+references:
+- https://research.checkpoint.com/2026/dfir-report-the-gentlemen/
+- https://attack.mitre.org/techniques/T1489/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1486
+correlation:
+  type: value_count
+  rules:
+  - intact_programs_for_data_mail_and_backup_stopped_one_after_the_other
+  group-by:
+  - Computer
+  timespan: 10m
+  condition:
+    gte: 4
+    field: CommandLine
+falsepositives:
+- A script that stops all programs before an update
+level: high
+---
+title: Shared Folders Opened Without a Sign-in
+id: 4bb15a59-a527-5a31-bd67-c1b826b719f3
+status: experimental
+description: A command changed a setting so that a person without a user name can open shared folders of this computer. A program that spreads through the network does this, so that all other computers
+  can take its file. Set it back, and look at the list of shared folders.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/05/28/the-gentlemen-ransomware-dissecting-a-self-propagating-go-encryptor/
+- https://attack.mitre.org/techniques/T1112/
+- https://attack.mitre.org/techniques/T1021/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.lateral-movement
+- attack.t1112
+- attack.t1021.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  a:
+    CommandLine|re: (?i)(?:everyoneincludesanonymous.*(?:/d\s+\"?(?:0x)?1\b|-value\s+1\b)|(?:restrictnullsessaccess|restrictanonymous(?:sam)?)\b.*(?:/d\s+\"?(?:0x)?0\b|-value\s+0\b))
+  b:
+    CommandLine|re: (?i)\badd\b.*nullsessionshares\b.*/d\s+\"?[^\s\"/]
+  condition: a or b
+falsepositives:
+- An old scanner or printer that cannot sign in
+level: medium
+---
+title: Group Policy Sent to All Computers at Once by Command
+id: 1fa08461-0621-50d0-8032-34268d75a3f9
+status: experimental
+description: A command made a new group policy and linked it, or told all computers of the domain to take their policies now. An administrator does this for an urgent change. An attacker does it to start
+  a program on all computers at the same time. Look at the newest group policies now, and at the timed tasks in them.
+references:
+- https://research.checkpoint.com/2026/dfir-report-the-gentlemen/
+- https://attack.mitre.org/techniques/T1484/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.execution
+- attack.t1484.001
+- attack.t1072
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  n:
+    CommandLine|re: (?i)new-gpo\b.*new-gplink\b
+  u:
+    CommandLine|re: (?i)get-adcomputer\b.*invoke-gpupdate\b
+  condition: n or u
+falsepositives:
+- An administrator who sends an urgent change
+level: medium
+---
+title: Script From the Domain Controller Started by Hand
+id: c4c3094d-e4b3-56e4-a02e-5b13a9c43e9d
+status: experimental
+description: A script was started from the folder NETLOGON or SYSVOL of a domain controller, and it was not started by Windows at a sign-in. Attackers put a script there because each computer can read this
+  folder. Read the script, and look at when it was changed.
+references:
+- https://www.sophos.com/en-us/blog/ungentlemanly-behavior-insights-into-a-ransomware-operation
+- https://attack.mitre.org/techniques/T1570/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1570
+- attack.t1059.003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: (?i)\\\\[\w.-]+\\(?:netlogon|sysvol)\\[^\"]*\.(?:bat|cmd|ps1|vbs|js|exe|dll)\b
+    Image|re: (?i)\\(?:cmd|powershell|pwsh|wscript|cscript|rundll32|psexesvc)\.exe$
+  win:
+    ParentImage|re: (?i)\\(?:gpscript|userinit|explorer|winlogon|taskhostw?|svchost)\.exe$
+  chain:
+    ParentCommandLine|re: (?i)\\(?:netlogon|sysvol)\\
+  copy:
+    CommandLine|re: (?i)\b(?:x?copy|robocopy|type|dir|findstr)\b
+  condition: s and not win and not chain and not copy
+falsepositives:
+- An administrator who tests a sign-in script
+level: medium
+---
+title: Program Written Into the Windows Folder Through the Network
+id: a97c3f69-ace0-50b0-a0ad-9d43e34b730d
+status: experimental
+description: Another computer wrote a program directly into C:\Windows of this computer through the hidden administrator share. Tools for remote control do this before they start a service. Some tools of
+  administrators do it also. Look at which computer signed in at this moment.
+references:
+- https://research.checkpoint.com/2026/dfir-report-the-gentlemen/
+- https://attack.mitre.org/techniques/T1021/002/
+- https://attack.mitre.org/techniques/T1569/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.execution
+- attack.t1021.002
+- attack.t1569.002
+logsource:
+  product: windows
+  category: file_event
+detection:
+  s:
+    Image|re: (?i)^(?:System|C:\\Windows\\system32\\ntoskrnl\.exe)$
+    TargetFilename|re: (?i)^C:\\Windows\\[^\\]+\.exe$
+  own:
+    TargetFilename|re: (?i)\\(?:psexesvc|paexec\S*|ccmsetup|pdq\S*|tacticalrmm|remcomsvc|winexesvc)\.exe$
+  condition: s and not own
+falsepositives:
+- A tool that installs programs through the network
+level: medium
+---
+title: Command Window Started by the Program for Remote Help
+id: 4f60dbbf-eb33-5445-a899-499d13cc983c
+status: experimental
+description: Quick Assist started a command window or PowerShell itself. A real helper uses the windows of the computer and does not need this. False help desk callers do it to put a program on the computer.
+  Ask the person who called them, end the session, and disconnect the computer from the network.
+references:
+- https://www.blumira.com/blog/microsoft-teams-helpdesk-impersonation
+- https://www.microsoft.com/en-us/security/blog/2026/09/02/impersonating-it-support-threat-actors-turn-remote-session-into-enterprise-wide-access/
+- https://attack.mitre.org/techniques/T1219/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.execution
+- attack.t1219
+- attack.t1059
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  s:
+    ParentImage|endswith:
+    - \quickassist.exe
+    - \msra.exe
+    Image|re: (?i)\\(?:cmd|powershell|pwsh|wt|windowsterminal|wscript|cscript|mshta|rundll32|msiexec|curl)\.exe$
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Archive Downloaded, Opened, Installed and Deleted in One Command
+id: f83606ed-f447-5df3-b3ac-50577fc16fa2
+status: experimental
+description: One PowerShell command downloaded an archive, opened it, installed the program in it and deleted the files. Only the installed program stays, and nobody sees where it came from. Read the address
+  in the command, and look at the programs that were installed at this moment.
+references:
+- https://activesoc.blackhillsinfosec.com/blog/teams-vishing-to-quick-assist-the-implant-you-cannot-hash-hunt/
+- https://attack.mitre.org/techniques/T1105/
+- https://attack.mitre.org/techniques/T1070/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.001
+- attack.t1105
+- attack.t1070.004
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  d:
+    CommandLine|re: (?i)\b(?:invoke-webrequest|iwr|curl|wget|downloadfile|start-bitstransfer|invoke-restmethod|irm)\b
+  x:
+    CommandLine|contains:
+    - Expand-Archive
+    - ExtractToDirectory
+  i:
+    CommandLine|contains: msiexec
+  r:
+    CommandLine|re: (?i)\b(?:remove-item|del|erase|rm|ri)\b
+  condition: d and x and i and r
+falsepositives:
+- A script of the company that installs a program
+level: high
+---
+title: Node.js Under Another Name in a Folder of a User
+id: 3396e087-f127-5ef7-80ef-5133d4df525c
+status: experimental
+description: The program Node.js ran under another name from a folder that each user can write to. Node.js runs JavaScript programs. An attacker changes its name so that nobody finds it by its name. Read
+  the file that it runs, and look for the entry that starts it at each sign-in.
+references:
+- https://www.ontinue.com/resource/blog-signed-sideloaded-compromised/
+- https://www.microsoft.com/en-us/security/blog/2026/09/02/impersonating-it-support-threat-actors-turn-remote-session-into-enterprise-wide-access/
+- https://attack.mitre.org/techniques/T1036/003/
+- https://attack.mitre.org/techniques/T1059/007/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.execution
+- attack.t1036.003
+- attack.t1059.007
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  a:
+    OriginalFileName: node.exe
+  b:
+    Description|re: '(?i)^node\.js(?: javascript runtime)?'
+  w:
+    Image|re: (?i)\\(?:appdata|programdata|temp|users\\public|perflogs|downloads)\\
+  n:
+    Image|re: (?i)\\node\.exe$
+  condition: (a or b) and w and not n
+falsepositives:
+- A program that brings Node.js under its own name
+level: high
+---
+title: Picture of the Screen Made and Turned Into Text
+id: d7fa2ac8-425b-526d-bf74-69e622f0dca5
+status: experimental
+description: A command made a picture of the screen and turned it into text. Text can be sent through the network without a file on the disk. Remote control programs of attackers do this. Look at the program
+  that started the command.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/02/impersonating-it-support-threat-actors-turn-remote-session-into-enterprise-wide-access/
+- https://attack.mitre.org/techniques/T1113/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1113
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  a:
+    CommandLine|contains: CopyFromScreen
+  b:
+    CommandLine|contains: ToBase64String
+  condition: a and b
+falsepositives:
+- None is known
+level: high
+---
+title: Ping Started by a Script Without an Address
+id: 230179ea-f5da-5d23-badd-d7041c7325a3
+status: experimental
+description: A script started the program ping without the address that it needs. Ping can do nothing without an address. Some malware starts it only to hide its own code inside. Look at the program that
+  ping starts next, and at its network connections.
+references:
+- https://www.ontinue.com/resource/blog-signed-sideloaded-compromised/
+- https://attack.mitre.org/techniques/T1055/012/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.privilege-escalation
+- attack.t1055.012
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  s:
+    Image|endswith: \ping.exe
+    CommandLine|re: (?i)^\s*\"?(?:[a-z]:\\[^\"]*\\)?ping(?:\.exe)?\"?\s*$
+    ParentImage|re: (?i)\\(?:powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|node)\.exe$|\\(?:appdata|programdata|temp)\\
+  condition: s
+falsepositives:
+- A person who types ping to see its help
+level: medium
+---
+title: Remote Control of Windows Used by an Unusual Program
+id: f453bb4b-aaa4-519d-916b-e9be8857a3b6
+status: experimental
+description: A program that is no tool for administrators opened a connection for the remote control of another Windows computer (WinRM). Code that an attacker put into this program does this to go to the
+  next computer. Look at the program and at the computer on the other side.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/02/impersonating-it-support-threat-actors-turn-remote-session-into-enterprise-wide-access/
+- https://attack.mitre.org/techniques/T1021/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1021.006
+logsource:
+  product: windows
+  category: network_connection
+detection:
+  s:
+    DestinationPort:
+    - 5985
+    - 5986
+    Initiated: 'true'
+  p:
+    Image|re: (?i)\\(?:rundll32|regsvr32|mshta|wscript|cscript|node|msbuild|installutil|regasm|regsvcs|dllhost|werfault|notepad|msiexec|certutil)\.exe$|\\(?:appdata\\(?:local\\temp|roaming)|users\\public|perflogs)\\
+  dev:
+    Image|re: (?i)\\(?:\.vscode|ansible|jenkins)
+  condition: s and p and not dev
+falsepositives:
+- A script of the company that controls other computers
+level: high
+---
+title: Timed Task That Everybody Can Change
+id: 666dd6c9-04a7-5336-9b9f-1b899f59b79f
+status: experimental
+description: A new timed task gives all users full rights on it. Each program can then change what the task starts. Attack tools make tasks with this mistake; Windows and usual programs do not. Look at
+  the program that the task starts.
+references:
+- https://activesoc.blackhillsinfosec.com/blog/teams-vishing-to-quick-assist-the-implant-you-cannot-hash-hunt/
+- https://attack.mitre.org/techniques/T1053/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1053.005
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID:
+    - 4698
+    - 4702
+    TaskContent|re: (?i)\((?:A);[^;)]*;(?:FA|GA|0x1f01ff);;;(?:WD|S-1-1-0)\)
+  condition: s
+falsepositives:
+- None is known
+level: high

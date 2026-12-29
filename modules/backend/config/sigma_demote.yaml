@@ -17,6 +17,8 @@ c977cb50-3dff-4a9f-b873-9290f56132f1: "AppX Located in Uncommon Directory Added 
 d29ada0f-af45-4f27-8f32-f7b77c3dbc4e: "HackTool - SysmonEnte Execution -- 13 benign hits (AD Web Services reads the Sysmon process on a healthy DC, 2026-12-24)"
 # Entra ID rules that are true for ordinary work whatever the row says (2026-12-27). What matters in it
 # is judged by config/sigma-azure, which reads WHICH permission was given and to whom:
+d2d901db-7a75-45a1-bc39-0cbf00812192: "Number Of Resource Creation Or Deployment Activities -- every single machine or template; the many in one hour have an own rule"
+c1182e02-49a3-481c-b3de-0fadc4091488: "Rare Subscription-level Operations In Azure -- every single key, snapshot or network rule; the original counts them against the usual ones"
 5a2ec401-60bb-474e-b936-1e66e7aa4060: "Azure AD Service Principal Authentication -- every sign-in of every application"
 c1d147ae-a951-48e5-8b41-dcd0170c7213: "App Granted Microsoft Permissions -- every permission given to any application"
 5aecf3d5-f8a0-48e7-99be-3a759df7358f: "App Granted Privileged Delegated Or App Permissions -- every permission given to any application"
@@ -276,3 +278,7 @@ fdd1bfb5-f60b-4a35-910e-f36ed3d0b32f:
 c70834fa-fb9d-4aa0-9e7d-45ceed36f3f7:
   why: "Linux Suspicious Child Process from Node.js - React2Shell -- a build or a process manager asks git, npm or the system for one fact"
   when: {CommandLine|re: '^(/bin/)?(sh|bash|dash) -c "?(git (rev-parse|log|describe|status|branch|config --get|ls-files|remote)|npm|npx|yarn|pnpm|next|tsc|node|uname|which|command -v|lsb_release|getconf|lscpu|ps -[a-z]*o)\b[^;|&$`<>()]*$'}
+f598ea0c-c25a-4f72-a219-50c44411c791:
+  why: "Possible Shadow Credentials Added -- Windows Hello: the computer writes its own key, the synchronisation with Entra ID writes the keys of users"
+  when: {SubjectUserName|re: '(?i)^(MSOL_\w+|AAD_\w+|ADSyncMSA\w*\$|[^$]+\$)$'}
+  unless: {ObjectDN|re: '(?i)OU=Domain Controllers,'}

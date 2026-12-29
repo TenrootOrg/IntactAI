@@ -1996,3 +1996,343 @@ correlation:
 falsepositives:
 - A program that copies the files of one person to another place
 level: medium
+---
+title: Azure Many Machines or Containers Made Within an Hour (counted event)
+name: intact_azure_many_machines_or_containers_made_within_an_hour
+id: 95da05c5-91a3-528b-91fd-f905bea0f112
+status: experimental
+description: 'Counted by: Azure Many Machines or Containers Made Within an Hour'
+references:
+- https://techcommunity.microsoft.com/blog/microsoftsecurityexperts/-/4463551
+- https://attack.mitre.org/techniques/T1496/001/
+- https://attack.mitre.org/techniques/T1578/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496.001
+- attack.t1578.002
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|re: (?i)/(?:virtualMachines|virtualMachineScaleSets|containerGroups|batchAccounts|workspaces/computes)/write$
+  condition: s
+level: informational
+---
+title: Azure Many Machines or Containers Made Within an Hour
+id: b1bdab9c-1575-5ea7-b9af-6cfb4d81937a
+status: experimental
+description: One identity made, or tried to make, 20 or more different machines, containers or groups of machines within one hour. An attacker with a stolen account does this to calculate digital coins,
+  and the company pays for it. Ask the owner of the account. If they did not do it, delete the machines and lock the account.
+references:
+- https://techcommunity.microsoft.com/blog/microsoftsecurityexperts/-/4463551
+- https://attack.mitre.org/techniques/T1496/001/
+- https://attack.mitre.org/techniques/T1578/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496.001
+- attack.t1578.002
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_many_machines_or_containers_made_within_an_hour
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 20
+    field: intact.object
+falsepositives:
+- A large test environment that a script makes
+level: medium
+---
+title: Azure Higher Limit for Machines Requested
+id: 6e5db697-7698-55e8-93b9-455df7c0c694
+status: experimental
+description: A person asked for a higher number of processors in the cloud. This is normal before a large project. An attacker with a stolen account does it before the machines for digital coins start.
+references:
+- https://techcommunity.microsoft.com/blog/microsoftsecurityexperts/-/4463551
+- https://attack.mitre.org/techniques/T1578/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496.001
+- attack.t1578.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|re: (?i)(?:microsoft\.quota/quotas/write|/locations/usages/write|microsoft\.support/supporttickets/write)$
+  condition: s
+falsepositives:
+- A project that needs more machines
+level: low
+---
+title: Azure Higher Limits for Machines Requested in Many Places (counted event)
+name: intact_azure_higher_limits_for_machines_requested_in_many_places
+id: 4abecc49-595f-53bd-bb3f-56b186b803e6
+status: experimental
+description: 'Counted by: Azure Higher Limits for Machines Requested in Many Places'
+references:
+- https://techcommunity.microsoft.com/blog/microsoftsecurityexperts/-/4463551
+- https://attack.mitre.org/techniques/T1496/001/
+- https://attack.mitre.org/techniques/T1578/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496.001
+- attack.t1578.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|re: (?i)(?:microsoft\.quota/quotas/write|/locations/usages/write|microsoft\.support/supporttickets/write)$
+  condition: s
+level: informational
+---
+title: Azure Higher Limits for Machines Requested in Many Places
+id: 753c13ed-26a8-51a1-af8e-fe36a66d7da0
+status: experimental
+description: One identity asked for a higher number of processors for three or more places or kinds of machines within one hour. An attacker with a stolen account does this before the machines for digital
+  coins start. Ask the owner of the account.
+references:
+- https://techcommunity.microsoft.com/blog/microsoftsecurityexperts/-/4463551
+- https://attack.mitre.org/techniques/T1496/001/
+- https://attack.mitre.org/techniques/T1578/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496.001
+- attack.t1578.005
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_higher_limits_for_machines_requested_in_many_places
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 3
+    field: intact.object
+falsepositives:
+- A large project in several places
+level: medium
+---
+title: Azure Workspace or Machine for Artificial Intelligence Made
+id: 078584ef-817f-575d-afb8-6207547919d6
+status: experimental
+description: A person made a workspace or a machine for artificial intelligence. Teams for data do this each day. An attacker with a stolen account uses these expensive machines also.
+references:
+- https://techcommunity.microsoft.com/blog/microsoftsecurityexperts/-/4463551
+- https://attack.mitre.org/techniques/T1496/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|re: (?i)microsoft\.(?:machinelearningservices/workspaces(?:/computes)?|cognitiveservices/accounts|batch/batchaccounts)/write$
+  condition: s
+falsepositives:
+- A team that works with data
+level: low
+---
+title: Azure Filter of an Artificial Intelligence Changed
+id: fe4bb0c5-14e2-5983-98f9-0c2c64423616
+status: experimental
+description: A person changed the filter that stops dangerous questions and answers of an artificial intelligence. A thief who sells the access removes this filter first. Look at who did it and at the amount
+  of use after it.
+references:
+- https://learn.microsoft.com/en-us/azure/ai-services/openai/how-to/content-filters
+- https://attack.mitre.org/techniques/T1496/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1496.004
+- attack.t1562
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|re: (?i)/raiPolicies/(?:write|delete)$
+  condition: s
+falsepositives:
+- A team that adjusts its own service
+level: low
+---
+title: Azure Keys of Many Services for Artificial Intelligence Read (counted event)
+name: intact_azure_keys_of_many_services_for_artificial_intelligence_read
+id: 3ceb9436-05ab-54c8-82b8-4acda962e3f0
+status: experimental
+description: 'Counted by: Azure Keys of Many Services for Artificial Intelligence Read'
+references:
+- https://attack.mitre.org/techniques/T1552/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552
+- attack.t1528
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|re: (?i)microsoft\.cognitiveservices/accounts/listkeys/action$
+    intact.ok: 'true'
+  condition: s
+level: informational
+---
+title: Azure Keys of Many Services for Artificial Intelligence Read
+id: a1495ba7-689b-536b-8264-820bd0289510
+status: experimental
+description: One identity read the keys of five or more different services for artificial intelligence within one hour. With a key, each person can use the service, and the company pays. Make new keys,
+  and look at the amount of use.
+references:
+- https://attack.mitre.org/techniques/T1552/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552
+- attack.t1528
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_keys_of_many_services_for_artificial_intelligence_read
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- A script that makes a list of all services
+level: medium
+---
+title: Azure New Subscription Made
+id: 17eab0cb-bf7c-5e65-9608-61bca2f0ee06
+status: experimental
+description: A person made a new subscription. A subscription has its own bill and its own rules. An attacker makes one so that the machines are not seen in the usual list. Ask the person who pays the bills.
+references:
+- https://techcommunity.microsoft.com/blog/microsoftsecurityexperts/-/4463551
+- https://attack.mitre.org/techniques/T1578/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1578
+- attack.t1496.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|re: (?i)microsoft\.subscription/(?:aliases/write|createsubscription/action)$
+    intact.ok: 'true'
+  condition: s
+falsepositives:
+- A new project with its own bill
+level: medium
+---
+title: Azure Many Attempts to Delete Were Stopped (counted event)
+name: intact_azure_many_attempts_to_delete_were_stopped
+id: 7b7029d0-1ac0-5e20-86d4-f2185fc5c28c
+status: experimental
+description: 'Counted by: Azure Many Attempts to Delete Were Stopped'
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/25/storm-3168-agentic-driven-cloud-attacks-using-compromised-service-principals
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|endswith: /delete
+    intact.ok: 'false'
+  condition: s
+level: informational
+---
+title: Azure Many Attempts to Delete Were Stopped
+id: 301eb31c-0712-5823-a75c-75623b2f1889
+status: experimental
+description: One identity tried to delete ten or more different resources within 15 minutes, and a lock or a missing right stopped it. This is what an attack that destroys data looks like when the protection
+  works. Lock the account, and look for resources that it did delete.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/25/storm-3168-agentic-driven-cloud-attacks-using-compromised-service-principals
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_many_attempts_to_delete_were_stopped
+  group-by:
+  - intact.actor
+  timespan: 15m
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A clean-up script with too few rights
+level: high
+---
+title: Azure Removal of a Lock Stopped
+id: e6322530-273a-51ee-8355-13b5985b196d
+status: experimental
+description: A person tried to remove a lock that protects resources from deletion, and it did not work. Somebody who destroys data tries this first. Ask the person why.
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/09/25/storm-3168-agentic-driven-cloud-attacks-using-compromised-service-principals
+- https://attack.mitre.org/techniques/T1490/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562
+- attack.t1490
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|re: (?i)/locks/delete$
+    intact.ok: 'false'
+  condition: s
+falsepositives:
+- An administrator with too few rights
+level: medium

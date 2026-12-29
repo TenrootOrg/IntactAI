@@ -584,6 +584,13 @@ class TypedCommands(unittest.TestCase):
         self.assertIn(levels("Remove-Item (Get-PSReadlineOption).HistorySavePath -Force")[0], ("medium", "high"))
         self.assertIn(levels("Get-Service spooler")[0], (None, "low"))
 
+    def test_a_process_that_deletes_the_history_file_stays_a_process(self):
+        file = "C:\\Users\\ann\\AppData\\Roaming\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt"
+        row = {"EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Computer": "ws1", "Image": "C:\\Windows\\System32\\cmd.exe",
+               "CommandLine": "cmd.exe /c del /f /q " + file, "User": "SHOP\\ann"}
+        rows, _ = X._read_piece("c", "r", json.dumps(row), lambda *a, **k: None, use_model=False)
+        self.assertEqual("high", rows[0]["n"].get("severity"))
+
 
 class SignInFromGraph(unittest.TestCase):
     """Graph keeps the result of a sign-in in status.errorCode; the public rules ask for ResultType."""

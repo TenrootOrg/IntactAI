@@ -2376,3 +2376,29 @@ detection:
 falsepositives:
 - A developer who sends a model
 level: high
+---
+title: Patch Sent to a Git Server Through Its Interface
+id: 3b60a18d-ae0e-5a0d-b9d6-c0398e7debff
+status: experimental
+description: A request sent a patch to a Git server through the interface for programs, and the server took it. Few programs use this function. An error in this function lets an attacker run commands on
+  the server. Look at the account and at the project in the address, and at the programs that the server started at this moment.
+references:
+- https://www.helpnetsecurity.com/2026/08/26/gitea-cve-2026-60004-exploited-in-the-wild/
+- https://attack.mitre.org/techniques/T1190/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  s:
+    intact.web|re: (?i)/api/v1/repos/[^/\s]+/[^/\s]+/diffpatch\b
+    cs-method: POST
+    intact.web_ok: 'true'
+  condition: s
+falsepositives:
+- A program of the company that changes files with patches
+level: medium

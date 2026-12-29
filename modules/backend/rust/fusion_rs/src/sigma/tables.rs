@@ -91,6 +91,7 @@ pub const CHANNELS: &[(&str, &str)] = &[
     ("microsoft-windows-printservice/admin", "printservice-admin"),
     ("microsoft-windows-dns-server/analytical", "dns-server-analytic"),
     ("microsoft-windows-dnsserver/analytical", "dns-server-analytic"),
+    ("microsoft-windows-dnsserver/audit", "dns-server-audit"),
     ("microsoft-windows-certificateservicesclient-lifecycle-system/operational", "certificateservicesclient-lifecycle-system"),
     ("microsoft-windows-smbclient/connectivity", "smbclient-connectivity"),
     ("microsoft-windows-powershell/operational", "powershell"),
