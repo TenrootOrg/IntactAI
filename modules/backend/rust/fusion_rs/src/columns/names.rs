@@ -34,7 +34,7 @@ pub const FIELDS: [(&str, &str); 18] = [
         agentlastloggedinusername administrator requester susr who"),
     ("host", "endpointhostname computername hostname host computerdnsname devicename dvchostname agentcomputername agentname \
         agenthostname devicehostname computerhostname threattargethostname impactedhost machinename \
-        endpointname agentdetectioninfoname metahostname computer endpoint workstation dvchost sourcehost srchostname clienthostname \
+        endpointname agentdetectioninfoname metahostname dstendpointhostname srcendpointhostname computer endpoint workstation dvchost sourcehost srchostname clienthostname \
         hostidentifier compromisedentity location source \
         logsourcename endpointdevicename sourcehostname shost targethostname srcname pfhost systemtargetname sourcedevicehost"),
     ("domain", "domain dnsquestionname query queryname urldomain clientrequesthost requesthost destinationhostname \

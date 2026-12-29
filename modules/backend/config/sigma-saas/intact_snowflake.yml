@@ -79,6 +79,53 @@ falsepositives:
 - 'An export job: give it a named stage'
 level: medium
 ---
+title: Snowflake Stage Created With a Key in the Command
+id: cdf17bf9-3379-596f-8d7a-f096c6c9b006
+status: experimental
+description: A place for files outside of Snowflake was made, and the key of the storage is in the command itself. An organisation uses a storage integration for this. Attackers with a stolen token send the tables to their own storage in this way. Find out who owns the storage.
+references:
+- https://www.mitiga.io/blog/shinyhunters-snowflake-and-rockstar-another-saas-leads-to-compromise
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.exfiltration
+- attack.t1537
+- attack.t1567.002
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*(?:create|alter)\s+(?:or\s+replace\s+)?(?:temp(?:orary)?\s+)?stage\b.*\burl\s*=\s*'(?:s3|s3gov|s3china|s3compat|azure|gcs)://.*\bcredentials\s*=
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A test of a developer with an own key
+level: medium
+---
+title: Snowflake Protection of a Column or Table Removed
+id: 95616de3-be37-5fd2-8cb2-a567222fceb0
+status: experimental
+description: A command removed the rule that hides values of a column or rows of a table. After it, a user with access to the table can read all values. Look at what this user read next.
+references:
+- https://www.mitiga.io/blog/shinyhunters-snowflake-and-rockstar-another-saas-leads-to-compromise
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.defense-impairment
+- attack.t1562
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*(?:alter\s+(?:table|view)\b.*\b(?:unset\s+masking\s+policy|drop\s+(?:all\s+)?row\s+access\s+polic(?:y|ies))|drop\s+(?:masking|row\s+access)\s+policy)\b
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- An administrator who replaces the rule with a new one
+level: medium
+---
 title: Snowflake Many Tables Written to a Stage (counted event)
 id: 9b4b2990-cb82-5d2a-b718-5c64e8edc4b9
 name: intact_snowflake_many_tables_written_to_a_stage

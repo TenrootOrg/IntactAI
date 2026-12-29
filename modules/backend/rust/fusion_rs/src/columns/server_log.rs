@@ -71,6 +71,9 @@ lazy_re!(SQL, concat!(r"\s*(?:select|insert|update|delete|create|alter|drop|gran
     r"declare|with|use|begin|do|merge|attach|flush|reconfigure|install|rename|change)\b"), I);
 lazy_re!(SQL_LINE, concat!(r#"(?:\b(?:LOG|STATEMENT): +(?:(?:statement|execute [^:]*): +)?|\bAUDIT: (?:SESSION|OBJECT),\d+,\d+,\w+,[^,]*,[^,]*,[^,]*,"?"#,
     r"|\b\d+ (?:Query|Execute|Prepare)\s+|,(?:QUERY|QUERY_DDL|QUERY_DML|QUERY_DCL),[^,]*,')(.+)$"), S);
+lazy_re!(FIREWALL, r"\bSRC=([\da-fA-F:.]+) DST=([\da-fA-F:.]+) (?:.*? DPT=(\d+))?");
+lazy_re!(ASKED_BY, r"\bsudo(?:\[\d+\])?: +([^\s:]+) : |\b(?:FAILED|Successful|BAD) su for \S+ by (\S+)|\(to [^)\s]+\) (\S+) on |'su [^']*' (?:failed )?for (\S+)|\bsession opened for user \S+ by ([^\s(]+)\(uid=|\bauthentication failure;(?:.*?\bruser=(\S+)|.*\buser=(\S+))");
+lazy_re!(ACCOUNT_OF, r"\bnew user: name=([^,\s]+)|\b(?:add|change|lock|unlock) (?:user )?'([^']+)'|\bdelete user '([^']+)'|\buser \S+ (?:added|removed) by (\S+) (?:to|from) group|\bpassword changed for (\S+)|\bpassword for '?([^\s']+)'? changed");
 lazy_re!(SYSLOG_PROGRAM, r"(?:<\d+>)?(?:\d+ )?(?:[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\S+) \S+ ([\w./-]{2,40})(?:\[\d+\])?: ");
 lazy_re!(PROGRAM_NAME, r"[\w./-]{2,40}");
 
@@ -309,7 +312,7 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
         out.set("intact.program", m.get(1).unwrap_or("").into());
     }
     let said = TEXT_SSHD.search(s);                        // the name before the address is the visitor's own text
-    if let Some(ip) = said.as_ref().map_or_else(|| find_ipv4(s), |m| m.get(2).and_then(find_ipv4)) {
+    if let Some(ip) = said.as_ref().map_or_else(|| find_ipv4(s), |m| m.get(2).map(String::from).and_then(address)) {
         out.set("intact.client", ip.into());
         if let Some(m) = USER.search(s) {
             out.set("intact.user", lower(m.get(1).or(m.get(2)).unwrap_or("")).into());
@@ -444,6 +447,7 @@ pub fn joins(n: &mut Row, ev: &Row) {
         Some("falco") => got.extend([("rule", text("intact.alert")), ("severity", text("intact.level"))]),
         Some("ids") => got.extend([("rule", text("intact.alert")), ("severity", text("intact.level")), ("src_ip", text("intact.client")), ("dst_ip", text("intact.server")),
                                    ("dst_port", text("intact.port"))]),
+        Some("text") if kernel_or_account(ev, &mut got) => {}
         Some("text") if ev.has("intact.client") => {
             let Some(s) = text("_text") else { return };
             let own = |v: Option<&str>| v.map(String::from);
@@ -469,6 +473,28 @@ pub fn joins(n: &mut Row, ev: &Row) {
     }
 }
 
+/// Lines of the machine itself, without a visitor: who used sudo or su, whose account was changed, and what the firewall of the kernel saw.
+/// The person who asked is the user of the row, not the account that they asked for.
+fn kernel_or_account(ev: &Row, got: &mut Vec<(&str, Option<String>)>) -> bool {
+    let program = ev.text("intact.program");
+    let line = match &*program {
+        "sudo" | "su" | "useradd" | "usermod" | "userdel" | "gpasswd" | "chpasswd" | "passwd" | "kernel" => ev.text("_text"),
+        _ => return false,
+    };
+    if program == "kernel" {
+        let Some(m) = FIREWALL.search(&line) else { return false };
+        got.extend([("src_ip", m.get(1).map(String::from).and_then(address)), ("dst_ip", m.get(2).map(String::from).and_then(address)), ("dst_port", m.get(3).map(String::from))]);
+        return true;
+    }
+    let by = match &*program {
+        "sudo" | "su" => &*ASKED_BY,
+        _ => &*ACCOUNT_OF,
+    };
+    let Some(m) = by.search(&line) else { return false };
+    got.push(("user", (1..8).find_map(|i| m.get(i).filter(|u| !u.is_empty())).map(String::from)));
+    true
+}
+
 /// `_ip`; ::ffff:1.2.3.4 is 1.2.3.4
 fn address(v: String) -> Option<String> {
     v.parse::<std::net::IpAddr>().ok().map(|ip| ip.to_canonical().to_string())
@@ -486,6 +512,17 @@ fn facts<'a>(r: &Fields<'a>, own: Own<'_, 'a>) -> Result<Row, Raised> {
     }
     if or_empty(own("syslog_header")).contains("org.keycloak.events") {   // a file of its lines alone: columns already
         return Ok(Row(vec![("intact.line".into(), "keycloak".into())]));
+    }
+    if let Some(m) = SYSLOG_PROGRAM.begin(or_empty(own("syslog_header")).as_ref()).filter(|m| matches!(m.get(1), Some("sudo" | "su"))) {
+        // A file of such lines alone was read as key=value: USER is then the account that the person asked for
+        let mut line = or_empty(own("syslog_header")).into_owned();
+        for (k, v) in r.keys.iter().filter(|(k, v)| !k.contains('_') && !k.contains('.') && v.truthy()) {
+            let k = if m.get(1) == Some("sudo") && !line.contains("pam_") { k.to_uppercase() } else { k.to_string() };
+            line.push_str(&format!(" {k}={}", v.to_text()));
+        }
+        let mut out = of_line(&line, has)?;
+        out.set("_text", line.into());
+        return Ok(out);
     }
     if let Some(m) = FALCO.search(or_empty(own("syslog_header")).as_ref()) {   // its text form: the facts in brackets became the columns
         return Ok(falco(m.get(1).unwrap_or(""), m.get(2).unwrap_or("")));

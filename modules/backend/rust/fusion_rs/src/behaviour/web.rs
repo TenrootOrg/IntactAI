@@ -26,6 +26,7 @@ lazy_re!(CODE, r"\{\{\d+\*\d+\}\}|freemarker|<\?php|php://(?:input|filter)|allow
 lazy_re!(SECRETS, r"/\.(?:env|git|svn|aws|ssh)\b");
 lazy_re!(SECRET, concat!(r"/(?:\.env(?:\.[\w-]+)?|\.git/(?:config|HEAD|index|logs/HEAD)|\.svn/(?:entries|wc\.db)|\.aws/credentials|\.ssh/[\w.]+|",
     r"\.htpasswd|\.npmrc|\.docker/config\.json|id_rsa|terraform\.tfstate|(?:actuator|manage)/(?:env|heapdump|configprops)|",
+    r"docker-compose(?:[.-]\w+)?\.ya?ml|appsettings(?:\.\w+)?\.json|\.git-credentials|\.vscode/sftp\.json|\.pgpass|\.my\.cnf|\.netrc|\.s3cfg|\.boto|service-?account(?:-?key)?\.json|[\w-]*credentials?\.json|secrets?\.(?:json|ya?ml|toml)|application(?:-\w+)?\.(?:properties|ya?ml)|parameters\.ya?ml|(?:local_)?settings\.py|\.?(?:cursor/|claude/)?mcp\.json|\.claude/settings(?:\.local)?\.json|\.kube/config|",
     r"wp-config\.php[.~]\w*|(?:config|configuration|settings|database|db|backup|dump|site|www|web|",
     r"public_html)\.(?:php\.(?:bak|old|save|swp|txt)|sql|sql\.gz|zip|tar\.gz|tgz|rar|7z|bak))$"), I);
 lazy_re!(MAP, concat!(r"/(?:openapi\.(?:json|ya?ml)|swagger(?:\.json|\.ya?ml|-ui(?:\.html|/)|/)|v[23]/api-docs|api-docs|server-status|",

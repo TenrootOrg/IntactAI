@@ -1497,6 +1497,16 @@ native:
       fires: [{description: "Creating local person user 'tmpadm' with details", type: "com.vmware.sso.PrincipalManagement"}]
       quiet: [{description: "User Administrator@VSPHERE.LOCAL logged in", type: "com.vmware.sso.LoginSuccess"}]
 
+  - id: token-without-signature
+    title: "Sign-in token without a signature"
+    reason: "the token of a request says that nobody signed it (alg: none). A server that accepts it lets each person in under any name. Look at the answer of the server, and at what this address did"
+    fields: [authorization, Authorization, token, access_token, id_token, jwt, cookie, url, uri, request, message, msg, line]
+    match: '(?s).*\beyJ(hbGciOiJub25l|hbGciOiJOb25l|hbGciOiJOT05F|0eXAiOiJKV1QiLCJhbGciOiJ(ub25l|Ob25l|OT05F)).*'
+    severity: medium
+    examples:
+      fires: [{authorization: "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0."}]
+      quiet: [{authorization: "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln"}]
+
   - id: nested-severity
     reason: "a severity written inside a nested result (Chronicle security_result, alert evidence lists)"
     fields: [severity]

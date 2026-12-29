@@ -393,6 +393,13 @@ pub fn auditd_events(rows: &mut [Row]) {
             }
             r.set("intact.repeats", "command".into());
         }
+        if r.text("msg").starts_with("audit(") {
+            for (k, from) in [("host", "node"), ("user", "UID")] {
+                if r.text(from) != "" {
+                    r.set_default(k, r.text(from).into());
+                }
+            }
+        }
         let (path, command) = (is(r, "PATH"), is(r, "EXECVE"));
         if !path && !command {
             return;

@@ -2299,3 +2299,133 @@ correlation:
 falsepositives:
 - A server that manages the account
 level: medium
+---
+title: AWS Function Made a User or a Key
+id: 11781490-69ba-52de-a10a-298e4ffe2676
+status: experimental
+description: A Lambda function made a user, a key or a password, or gave rights to a user. Attackers change the code of a function that has the rights of an administrator, or build one that gives them a
+  new user at each call. Look at who changed the function last, and at what the new user or key did.
+references:
+- https://www.sysdig.com/blog/ai-assisted-cloud-intrusion-achieves-admin-access-in-8-minutes
+- https://securitylabs.datadoghq.com/articles/tales-from-the-cloud-trenches-the-attacker-doth-persist-too-much/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1136.003
+- attack.t1098.001
+- attack.t1648
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  act:
+    eventSource: iam.amazonaws.com
+    eventName:
+    - CreateUser
+    - CreateAccessKey
+    - CreateLoginProfile
+    - AttachUserPolicy
+    - PutUserPolicy
+    - AddUserToGroup
+  by:
+    userAgent|contains: exec-env/AWS_Lambda
+  infra:
+    userIdentity.arn|re: (?i)assumed-role/[^/]*(?:cdk|custom.?resource|cloudformation|rotat|provision|onboard|joiner|identity|iam|sso|account-?(?:factory|vending)|control-?tower)[^/]*/
+  failed:
+    errorCode|exists: true
+  condition: act and by and not infra and not failed
+falsepositives:
+- A function of the company that makes users or changes their keys
+level: high
+---
+title: AWS Rules for the Second Factor of the Central Sign-in Changed
+id: 76798ed5-e08d-511b-980d-cd19ff719a30
+status: experimental
+description: Somebody changed how the central sign-in (IAM Identity Center) asks for a second factor. An attacker with rights of an administrator turns it off, so that a new user signs in with a password
+  only. Look at the setting now, and at users made around this time.
+references:
+- https://securitylabs.datadoghq.com/articles/tales-from-the-cloud-trenches-the-attacker-doth-persist-too-much/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-impairment
+- attack.t1556.006
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  act:
+    eventSource|startswith: sso
+    eventName:
+    - UpdateSsoConfiguration
+    - UpdateMfaDeviceManagementForDirectory
+  kind:
+    requestParameters.configurationType: APP_AUTHENTICATION_CONFIGURATION
+  failed:
+    errorCode|exists: true
+  condition: act and kind and not failed
+falsepositives:
+- An administrator who sets the sign-in up
+level: medium
+---
+title: AWS Administrator Role of an Organization Tried in Vain
+id: 5da48e91-329b-5a7d-912e-78dc0bc293f8
+status: experimental
+description: Somebody asked for the role that an organization makes in each of its accounts, and AWS refused. This role has all rights. A person who is allowed to use it knows the right account. Look at
+  the other calls of this user.
+references:
+- https://www.sysdig.com/blog/ai-assisted-cloud-intrusion-achieves-admin-access-in-8-minutes
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.lateral-movement
+- attack.t1078.004
+- attack.t1548.005
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  act:
+    eventSource: sts.amazonaws.com
+    eventName: AssumeRole
+    requestParameters.roleArn|re: :role/(?:OrganizationAccountAccessRole|AWSControlTowerExecution)$
+    errorCode|re: (?i)denied|unauthorized
+  condition: act
+falsepositives:
+- An administrator with a wrong account number
+level: medium
+---
+title: AWS Session With a Name That Speaks of an Attack
+id: 3f022636-2493-5529-b418-f2fdf8ee6236
+status: experimental
+description: The person who took over the role gave the session a name such as "pwned" or "exploit". Attack tools and people who show off use such names. If nobody ordered a test, look at all calls of this
+  session.
+references:
+- https://www.sysdig.com/blog/ai-assisted-cloud-intrusion-achieves-admin-access-in-8-minutes
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1078.004
+- attack.t1550.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  act:
+    eventSource: sts.amazonaws.com
+    eventName:
+    - AssumeRole
+    - AssumeRoleWithWebIdentity
+    - AssumeRoleWithSAML
+    - GetFederationToken
+  name:
+    requestParameters.roleSessionName|re: (?i)(?:^|[^a-z])(?:pwn(?:ed)?|hack(?:ed|er)?|exploit(?:ed)?|backdoor(?:ed)?|priv-?esc|attack(?:er)?|malicious|evil|escalation|pacu|stratus-red-team)(?:$|[^a-z])
+  condition: act and name
+falsepositives:
+- A test that the company ordered
+level: high

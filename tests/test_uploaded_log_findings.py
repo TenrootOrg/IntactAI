@@ -180,6 +180,9 @@ class Context(unittest.TestCase):
         self.assertEqual(level(("/.env", "200"), ("/.git/config", "404"), ("/.aws/credentials", "404")), ["medium"])
         self.assertEqual(level(("/.env", "200"), ("/.git/config", "200"), ("/.aws/credentials", "200"), ("/.env.local", "404"), ("/.git/HEAD", "404")), ["low"])
         self.assertEqual(level(("/.env", "200")), ["low"])
+        for p in ("/docker-compose.yml", "/appsettings.Production.json", "/.git-credentials", "/app/config/secrets.yml", "/gcp-credentials.json"):
+            self.assertEqual(level((p, "200"), ("/.git/config", "404"), ("/.aws/credentials", "404")), ["medium"], p)
+        self.assertEqual(level(("/config.json", "200"), ("/.git/config", "404"), ("/.aws/credentials", "404")), [])   # each web application has one
 
 
 if __name__ == "__main__":

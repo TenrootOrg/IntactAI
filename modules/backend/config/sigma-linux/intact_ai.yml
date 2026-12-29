@@ -212,6 +212,9 @@ detection:
     Image|re: /\[?(kworker|kthreadd|ksoftirqd|kswapd|migration|rcu_sched|kdevtmpfs)[^/]*$
   line:
     CommandLine|re: ^\[?(kworker/|kthreadd\b|ksoftirqd/|kswapd\d|rcu_sched\b|kdevtmpfs\b)
+  bracket:
+    CommandLine|re: ^\[(?:watchdogd|scsi_(?:tmf|eh)_\d+|charger_manager|kauditd|khugepaged|kcompactd\d|kblockd|kintegrityd|khungtaskd|oom_reaper|cpuhp/\d+|ata_sff|jbd2/\S+|kaluad?_sync|kstrp|md|edac-poller)\]
+    Image|startswith: /
   condition: 1 of them
 falsepositives:
 - None known

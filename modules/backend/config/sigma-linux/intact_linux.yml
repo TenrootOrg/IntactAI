@@ -905,3 +905,50 @@ detection:
 falsepositives:
 - A computer that starts many short processes at the time of the test
 level: medium
+---
+title: Service That Proves a Hole in a Server Log
+id: f5636177-3476-5bf4-ab72-0b9f111ac237
+status: experimental
+description: 'A program asked for an address of a service that only shows who called it. Attackers put this address in a request to a server: a call from the server proves that the hole works. Find the
+  request that contained it, and look at what came after it.'
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+- attack.t1595.002
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: (?i)(?:query\[\w+\]|\bquery:|client .*query|connect(?:ed|ing)? to)\s.{0,80}?\b(?:[\w-]+\.)+(?:oast\.(?:pro|live|site|online|fun|me)|oastify\.com|burpcollaborator\.net|interact\.sh|interactsh\.com|dnslog\.(?:cn|pw|link|store|run)|ceye\.io|eyes\.sh|bxss\.me|r87\.me|requestbin\.net|xss\.(?:ht|report)|dnslogs\.cc|callback\.red)\b
+  condition: selection
+falsepositives:
+- A mail or log server that looks up each name it reads
+level: medium
+---
+title: User Without the Right Asked for Root
+id: 4a56f998-ee0d-5296-9ef0-049d40cf8b2a
+status: experimental
+description: A user asked for the rights of root, and the computer refused, because the user is not on the list of permitted users or commands. An attacker with a stolen account tries this first. It is
+  also a frequent mistake of a new colleague.
+references:
+- https://www.sudo.ws/docs/man/sudoers.man/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.003
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '\bsudo(?:\[\d+\])?: +\S+ : (?:user NOT in sudoers|command not allowed|user NOT authorized on host)'
+  condition: selection
+falsepositives:
+- A new colleague who does not have the rights yet
+level: low

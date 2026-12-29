@@ -4247,7 +4247,7 @@ logsource:
 detection:
   selection:
     TargetFilename|re: (?i)\\[^\\]*(?:how[ _-]?to[ _-]?(?:decrypt|restore|recover|back)|(?:restore|recover|decrypt|unlock)[ _-]?(?:my|your|all)?[ _-]?files|decryption[ _-]?(?:info|instructions?|note)|files?[
-      _-]?(?:are[ _-]?)?encrypted|your[ _-]?data[ _-]?(?:is|was)[ _-]?(?:stolen|encrypted))[^\\]*\.(?:txt|html?|hta|rtf)$
+      _-]?(?:are[ _-]?)?encrypted|your[ _-]?data[ _-]?(?:is|was)[ _-]?(?:stolen|encrypted)|read[ _-]?me[^\\]*do[ _-]?not[ _-]?delete|!{2,}[ _-]?read[ _-]?me|_[a-z]{4,}_read_?me)[^\\]*\.(?:txt|html?|hta|rtf)$
   own:
     TargetFilename|re: (?i)\\(?:docs?|help|node_modules|site-packages|Program Files[^\\]*)\\
   condition: selection and not own
@@ -4992,9 +4992,9 @@ detection:
     EventID: 7045
     ServiceType|re: (?i)kernel|^0x1$
   where:
-    ImagePath|re: (?i)(?:\\Users\\|\\Windows\\Temp\\|\\ProgramData\\[^\\]+$|\\PerfLogs\\|\\Temp\\\d+\\|\\\$Recycle\.Bin\\)[^\"]*\.sys
+    ImagePath|re: (?i)(?:\\Users\\|\\Windows\\Temp\\|\\ProgramData\\|\\PerfLogs\\|\\Temp\\\d+\\|\\\$Recycle\.Bin\\)[^\"]*\.sys
   own:
-    ImagePath|re: (?i)\\(?:cpuz\d*|HWiNFO\w*|WinRing0\w*|ALSysIO\w*|procexp\d*|PROCMON\d*|gdrv\w*)\.sys
+    ImagePath|re: (?i)\\(?:cpuz\d*|HWiNFO\w*|WinRing0\w*|ALSysIO\w*|procexp\d*|PROCMON\d*)\.sys|\\ProgramData\\(?:Microsoft|Kaspersky Lab|Symantec|McAfee|Sophos|ESET|Bitdefender|Malwarebytes|Avast Software|AVG|Trend Micro|CrowdStrike|SentinelOne|Panda Security)\\
   condition: what and where and not own
 falsepositives:
 - A program that shows the temperature of the processor
@@ -5694,3 +5694,241 @@ correlation:
 falsepositives:
 - A program of the company that encrypts files before it sends them
 level: high
+---
+title: File With Setup Passwords Read by Command
+id: 09029ed3-2992-5946-8c05-dfc6e785e05f
+status: experimental
+description: A command opened the answer file of a Windows installation. It can hold the password of the local administrator, and this password is often the same on many computers. Look at who did this,
+  and change the password.
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)\b(?:type|more|findstr|find|get-content|gc|cat|copy|xcopy|select-string|sls|notepad(?:\.exe)?)\b.*\b(?:auto)?unattend(?:ed)?\.(?:xml|txt|inf)\b|\b(?:type|more|findstr|get-content|gc|cat)\b.*\\sysprep\\\S*\.(?:xml|inf)\b
+  condition: selection
+falsepositives:
+- A person who prepares computers
+level: medium
+---
+title: Program in an Open Folder Runs a Command With the Rights of the System
+id: fb408114-ba2b-594e-805c-6624cafbbc5c
+status: experimental
+description: A program in a temporary or public folder got a whole command as its option. Tools that turn the rights of a service into the rights of the system are used like this. Look at the file, and
+  at what the command did.
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1134.001
+- attack.t1068
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|re: (?i)\\(?:Temp|Tmp|Public|ProgramData|PerfLogs|Downloads|Tasks|debug)\\(?:[^\\]+\\)?[^\\]+\.exe$
+    CommandLine|re: (?i)\.exe\"?\s+(?:-i\s+)?[-/](?:cmd|c|p|a)\s+\"?(?:cmd(?:\.exe)?\s+/c|powershell|whoami)\b
+  condition: selection
+falsepositives:
+- An installer with a command of its own
+level: high
+---
+title: Program With a Misspelled Name of a Windows Program
+id: 91afb508-a2b3-59da-9249-34b3278f6460
+status: experimental
+description: The name of the program differs from a Windows program by one or two letters, for example scvhost.exe. Attackers hope that nobody sees the difference. Look at the file and at what started it.
+references:
+- https://www.huntress.com/blog/aurora-ransomware
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.stealth
+- attack.t1036.005
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|re: (?i)\\(?:scvhost|svch0st|svchosts|svchosl|svhost|svchst|svcchost|svchots|svvhost|expl0rer|explorar|exploror|iexplorer|lsas|lsasss|1sass|isass|lssas|csrsss|crss|cssrs|winlog0n|winlogin|winlogons|wininlt|spoo1sv|spoolsvc|taskhosts|taskh0st|rundl132|rund1132|dllh0st|dlllhost|conhosts|c0nhost|runtimebrokers|smsss)\.exe$
+  condition: selection
+falsepositives:
+- A program of a small maker with an unlucky name
+level: high
+---
+title: Files Copied to Cloud Storage of Another Provider
+id: 19fe97a5-f8d9-5649-af9c-3f0fe4305438
+status: experimental
+description: A command copied files to storage in the cloud and named the address of the storage itself. Attackers use this to send stolen files to storage that they rent. Find out who owns the address,
+  and how much was sent.
+references:
+- https://www.huntress.com/blog/aurora-ransomware
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  tool:
+    CommandLine|re: (?i)(?:--endpoint-url[ =]|\bs5cmd\b.*--endpoint)
+  copy:
+    CommandLine|re: (?i)\s(?:cp|mv|sync|pipe)\s.*\s[\"']?s3://
+  own:
+    CommandLine|re: (?i)--endpoint(?:-url)?[ =][\"']?(?:https?://)?(?:[\w.-]+\.amazonaws\.com|localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)
+  condition: tool and copy and not own
+falsepositives:
+- A backup to storage that is not from Amazon
+level: medium
+---
+title: Disk Tool Runs a Script From a User Folder
+id: c13ab413-bfdc-5cc1-8c1c-0d924ed61a8f
+status: experimental
+description: The disk tool of Windows got its orders from a file in a temporary or user folder. Ransomware deletes the recovery partition in this way. Look at the program that started it and at the other
+  commands of this minute.
+references:
+- https://www.huntress.com/blog/new-settra-ransomware-variant
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+- attack.t1561
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)\bdiskpart(?:\.exe)?\"?\s+[/-]s\s+\"?(?:[a-z]:\\(?:Users|ProgramData|PerfLogs|Temp|Windows\\Temp)\\|%(?:temp|tmp|appdata|public)%)
+  condition: selection
+falsepositives:
+- A tool that writes a start disk
+level: medium
+---
+title: Ransomware Told to Leave the Virtual Machines Alone or to Stop Them
+id: 261a93fc-aeb7-5b78-a7e0-d0f29b8239f4
+status: experimental
+description: The option of this command tells a program what to do with virtual machines or with copies of files before it changes files. Known ransomware has such options. If this is not a backup tool,
+  disconnect the computer from the network now.
+references:
+- https://www.huntress.com/blog/aurora-ransomware
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  option:
+    CommandLine|re: (?i)\s--?(?:no-?hyperv|no-?vm-?(?:kill|stop|snapshot)s?|kill-?vms?|stop-?vms?|no-?wall(?:paper)?|no-?note|encrypt(?:ion)?[_-](?:percent|path|mode)|safeboot-instance|no-?vm-?ss)\b
+  own:
+    Image|re: '(?i)\\(?:Program Files(?: \(x86\))?|Windows)\\'
+  condition: option and not own
+falsepositives:
+- A backup tool with an option of the same name
+level: high
+---
+title: Driver With a Withdrawn Signature Loaded
+id: 385de8e8-8e61-5a7a-8088-5634cfe66712
+status: experimental
+description: Windows loaded a driver although the maker's certificate was withdrawn. Attackers use such drivers to stop the protection from inside of Windows. Look at the file and at the service that loaded
+  it.
+references:
+- https://www.huntress.com/blog/encase-byovd-edr-killer
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.stealth
+- attack.t1068
+- attack.t1553.002
+logsource:
+  product: windows
+  category: driver_load
+detection:
+  selection:
+    SignatureStatus:
+    - Revoked
+    - revoked
+    - certificate revoked
+  condition: selection
+falsepositives:
+- An old device with an old driver
+level: high
+---
+title: Remote Access Through the Browser Company Installed
+id: bf5c8b36-b61f-511d-afbf-401763720da8
+status: experimental
+description: The service of Chrome Remote Desktop was installed. It lets a person with a Google account use this computer from everywhere. If nobody of the company did this, an attacker keeps the way open
+  with it.
+references:
+- https://www.huntress.com/blog/nightspire-ransomware
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.command-and-control
+- attack.t1219.002
+logsource:
+  product: windows
+  service: system
+detection:
+  selection:
+    Provider_Name: Service Control Manager
+    EventID: 7045
+    ImagePath|re: (?i)\\Chrome Remote Desktop\\.*\\remoting_host\.exe
+  condition: selection
+falsepositives:
+- A person who works from home with it
+level: medium
+---
+title: Sign-in From a Computer With a Name That Nobody Changed
+id: 9c85276f-1dfe-543c-a873-1a2b8ffe5350
+status: experimental
+description: The computer that signed in has the name that Windows or a hosting company gives to a new server. A company gives names of its own, so this can be the rented server of an attacker. Look at
+  where the address is and what the account did.
+references:
+- https://www.huntress.com/blog/aurora-ransomware
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1078
+- attack.t1021.001
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4624
+    LogonType:
+    - 3
+    - 10
+    WorkstationName|re: (?i)^(?:WIN-[A-Z0-9]{11}|VPS-[0-9A-F]{8}|(?:VPS|VM|SERVER)-?\d{5,})$
+  same:
+    Computer|re: (?i)^(?:WIN-[A-Z0-9]{11}|VPS|VM-?\d)
+  machine:
+    TargetUserName|re: (?:\$|^ANONYMOUS LOGON)$
+  local:
+    IpAddress:
+    - '-'
+    - 127.0.0.1
+    - ::1
+  condition: selection and not (same or machine or local)
+falsepositives:
+- A new server that nobody named yet
+level: medium

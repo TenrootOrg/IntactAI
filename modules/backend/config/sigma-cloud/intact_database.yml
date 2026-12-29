@@ -1172,6 +1172,31 @@ falsepositives:
 - An administrator who copies the accounts to a new server
 level: medium
 ---
+title: SQL Server Password Hashes Read
+id: f26d0c54-885c-58fd-b266-202edd776cdb
+status: experimental
+description: A statement reads the password hashes of the accounts of the database server. An attacker breaks the simple ones on another computer in minutes. If no administrator moved the accounts to a new server, change these passwords.
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.credential-access
+- attack.t1003
+- attack.t1555
+logsource:
+  product: database
+  service: sqlserver
+detection:
+  sel_table:
+    intact.sql_code|re: \bselect\b.*\bpassword_hash\b.*\bfrom\b.*\bsql_logins\b
+  sel_function:
+    intact.sql|re: \bloginproperty ?\([^)]*passwordhash
+  condition: 1 of sel*
+falsepositives:
+- An administrator who copies the accounts to a new server
+level: medium
+---
 title: SQL Server Ran a Command of the Operating System
 id: 80b66ea7-9b65-5ced-8371-64b4e4749595
 status: experimental

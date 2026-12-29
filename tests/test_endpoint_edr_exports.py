@@ -160,6 +160,12 @@ class WhatTheDirectorySaw(unittest.TestCase):
 
 
 class Ocsf(unittest.TestCase):
+    def test_ocsf_the_machine_is_not_where_the_connection_goes(self):
+        ev = {"class_uid": 4001, "activity_id": 1, "time": 1797760000000, "action": "Denied", "device": {"hostname": "sbx-1"}, "actor": {"process": {"name": "curl", "file": {"path": "/usr/bin/curl"}}},
+              "dst_endpoint": {"hostname": "files.example.com", "port": 443, "ip": "203.0.113.5"}}
+        rows = X._read_piece("c", "r", "\n".join([json.dumps(ev)] * 3), lambda *a, **k: None, use_model=False)[0]
+        self.assertEqual((rows[0]["n"].get("host"), rows[0]["n"].get("dst_ip")), ("sbx-1", "203.0.113.5"))
+
     def test_the_row_shows_the_program_that_was_started(self):
         ev = {**OC, "class_uid": 1007, "activity_id": 1, "process": {"name": "powershell.exe", "cmd_line": CMD, "file": {"path": PS}, "user": {"name": "SYSTEM"}}}
         n = X._read_piece("c", "r", "\n".join([json.dumps(ev)] * 2), lambda *a, **k: None, use_model=False)[0][0]["n"]

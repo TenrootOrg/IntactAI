@@ -380,6 +380,37 @@ class LinesWithTheirTimeAndMachine(unittest.TestCase):
     def one(self, text):
         return read(text)[0]["n"]
 
+    def test_who_asked_on_the_machine_itself(self):
+        lines = {
+            "sudo:    ann : user NOT in sudoers ; TTY=pts/1 ; PWD=/home/ann ; USER=root ; COMMAND=/bin/bash": "ann",
+            "sudo[71]: pam_unix(sudo:auth): authentication failure; logname=ann uid=1000 euid=0 tty=/dev/pts/0 ruser=ann rhost=  user=ann": "ann",
+            "su[72]: FAILED su for root by bob": "bob",
+            "su[73]: Successful su for root by bob": "bob",
+            "su: pam_unix(su:session): session opened for user root(uid=0) by bob(uid=1001)": "bob",
+            "useradd[74]: new user: name=svc9, UID=1003, GID=1003, home=/home/svc9, shell=/bin/bash, from=none": "svc9",
+            "usermod[75]: add 'svc9' to group 'sudo'": "svc9",
+            "gpasswd[76]: user svc9 removed by root from group sudo": "root",
+            "chpasswd[77]: pam_unix(chpasswd:chauthtok): password changed for svc9": "svc9",
+            "sshd[78]: Failed password for root from 2001:db8::5 port 41000 ssh2": "root",
+        }
+        out = read("\n".join(f"Dec 20 10:00:{i:02d} web1 {l}" for i, l in enumerate(lines)))
+        self.assertEqual([r["n"].get("user") for r in out], list(lines.values()))
+        self.assertEqual(out[-1]["n"].get("src_ip"), "2001:db8::5")
+        n = read("Dec 20 10:00:00 web1 sshd[1]: Server listening on port 22.\nDec 20 10:00:01 web1 kernel: [12.5] [UFW BLOCK] IN=eth0 OUT= MAC=52:54 SRC=203.0.113.9 DST=10.0.0.4 LEN=60 TTL=50 PROTO=TCP SPT=4000 DPT=22 SYN\n")[1]["n"]
+        self.assertEqual((n.get("src_ip"), n.get("dst_ip"), str(n.get("dst_port"))), ("203.0.113.9", "10.0.0.4", "22"))
+
+    def test_a_file_of_sudo_lines_alone(self):
+        line = "Dec 20 10:00:0%d web1 sudo:    ann : user NOT in sudoers ; TTY=pts/1 ; PWD=/home/ann ; USER=root ; COMMAND=/bin/bash"
+        n = read("\n".join(line % i for i in range(5)))[0]["n"]
+        self.assertEqual((n.get("user"), n.get("host"), n.get("rule")), ("ann", "web1", "User Without the Right Asked for Root"))
+        line = "Dec 20 10:00:0%d web1 su[7]: pam_unix(su:auth): authentication failure; logname=ann uid=1001 euid=0 tty=/dev/pts/0 ruser=bob rhost=  user=root"
+        self.assertEqual(read("\n".join(line % i for i in range(5)))[0]["n"].get("user"), "bob")
+
+    def test_an_audit_line_names_its_machine_and_account(self):
+        line = 'node=web1 type=SYSCALL msg=audit(1797400749.333:18%d): arch=c000003e syscall=257 success=yes exit=3 a0=ffffff9c a1=5 a2=441 a3=1b6 ppid=3 pid=4 auid=1000 uid=0 comm="bash" exe="/bin/bash" key="w" AUID="ann" UID="root"'
+        n = read("\n".join(line % i for i in range(3)))[0]["n"]
+        self.assertEqual((n.get("host"), n.get("user")), ("web1", "root"))
+
     def test_the_time_forms_of_databases_and_servers(self):
         for line, want in {
             "2026-04-15 12:02:55.244 CEST [23922] LOG:  database system was shut down": "2026-04-15T10:02:55",

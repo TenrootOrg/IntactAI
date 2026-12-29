@@ -4360,3 +4360,328 @@ detection:
 falsepositives:
 - A network administrator who prepares a computer for tests
 level: medium
+---
+title: Tool Against a Windows Domain Started on Linux
+id: 4240ec33-2b99-516f-84ca-322d74ed50bc
+status: experimental
+description: 'A tool that attacks a Windows domain ran on this Linux computer: it asks for tickets and certificates, passes on sign-ins of other computers, or runs commands on them. If nobody ordered a
+  test, isolate the computer and look at which accounts it used.'
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1558
+- attack.t1557.001
+- attack.t1649
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  tool:
+    CommandLine|re: (?i)(?:^|[\s/'\"=])(?:(?:GetNPUsers|mssqlclient|ntlmrelayx|smbrelayx|smbexec|atexec|dcomexec|ticketer|getTGT|getST|addcomputer|rbcd|dacledit|owneredit|lookupsid|samrdump|raiseChild|goldenPac|findDelegation|GetADUsers|GetLAPSPassword|gettgtpkinit|getnthash|gets4uticket|petitpotam|dfscoerce|shadowcoerce|printerbug|krbrelayx|dnstool|zerologon\w*|noPac|sam_the_admin|targetedKerberoast)\.py|pywhisker(?:\.py)?|bloodyAD(?:\.py)?|bloody-ad|mitm6|adidnsdump|ldapdomaindump|windapsearch(?:\.py)?|coercer(?:\.py)?\s+(?:scan|coerce|fuzz)|certipy(?:-ad)?(?:\.py)?\s+(?:find|req|auth|relay|shadow|account|ca|template|forge|cert))(?:\s|$|['\"])
+  manage:
+    CommandLine|re: (?i)\b(?:apt|apt-get|dpkg|yum|dnf|man|which|whereis|locate|grep|egrep|rg|git|vim?|nano|less|cat|pip3?|pipx)\s
+  condition: tool and not manage
+falsepositives:
+- A test of the own network that somebody ordered
+level: high
+---
+title: Program in a Temporary Folder Detached From the Session
+id: 7ee61740-7353-56da-80ba-668ed81f28c5
+status: experimental
+description: A command started a program from a temporary folder in such a way that it goes on after the user or the way in is closed. Attackers keep a tunnel or a miner alive in this way. Look at the file
+  and at what it connects to.
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1059.004
+- attack.t1546
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \b(?:setsid|nohup)(?:\s+(?:-\w+|nohup|setsid|exec|(?:/bin/|/usr/bin/)?(?:ba|da)?sh|python3?|perl|env|\w+=\S+))*\s+(?:/tmp|/var/tmp|/dev/shm)/[^\s]+
+  condition: selection
+falsepositives:
+- A build or an installer that unpacks itself
+level: medium
+---
+title: Environment of a Program Read and Encoded
+id: 20e6217d-fcc6-59b1-b4e0-50998b98df67
+status: experimental
+description: A command read the environment of a program and changed it to Base64. In a container, the environment holds passwords and keys. Attackers encode it so that it comes back in one piece through
+  the hole that they used. Change the passwords that this program knows.
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.007
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:\b(?:env|printenv|export|set)\b|/proc/(?:self|\d+)/environ)[^|]{0,200}\|\s*(?:gzip\s*\|\s*)?(?:base64|openssl\s+(?:enc\s+-)?base64|xxd)\b
+  condition: selection
+falsepositives:
+- A build that moves its settings to another step
+level: medium
+---
+title: Server Program Asked Who and Where It Is
+id: 27732606-e15d-5012-90f6-135c155861dc
+status: experimental
+description: The program of a web site or of a service started a shell with two or more short questions, for example the name of the user and of the computer. An attacker who found a hole asks this first.
+  Look at the requests of this minute, and at what the program did next.
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.discovery
+- attack.t1190
+- attack.t1059.004
+- attack.t1033
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    ParentImage|re: /(?:node|next-server|bun|deno|php-fpm[\d.]*|php[\d.]*|php-cgi|java|gunicorn|uwsgi|uvicorn|nginx|apache2|httpd|caddy|puma|dotnet|wkhtmltopdf)$
+    CommandLine|re: '^\S*sh\s+-\w*c\s+[''\"]?\s*(?:id|whoami|hostname|uname(?: -\w+)?|(?:/bin/)?cat /etc/(?:passwd|os-release|shadow|hosts)|env|printenv|ifconfig|ip a(?:ddr)?|pwd|ls(?: -\w+)?(?: /\S*)?|ps(?:
+      -?\w+)?|netstat -\w+)\s*(?:;|&&|\|\|?|&)\s*(?:echo \S+\s*(?:;|&&)\s*)?(?:id|whoami|hostname|uname(?: -\w+)?|(?:/bin/)?cat /etc/(?:passwd|os-release|shadow|hosts)|env|printenv|ifconfig|ip a(?:ddr)?|pwd|ls(?:
+      -\w+)?(?: /\S*)?|ps(?: -?\w+)?|netstat -\w+)\b'
+  condition: selection
+falsepositives:
+- A page of an administrator that shows the state of the server
+level: high
+---
+title: Script Listens on a Port of Windows File Sharing or Sign-in
+id: df867b9c-ad2e-5a08-80b6-402cfc437813
+status: experimental
+description: A script on a Linux computer waits on a port that belongs to Windows (file sharing, directory or Kerberos). Attackers make other computers sign in to it and pass the sign-in on. Find the script
+  and the computers that connected.
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1557.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)(?:perl\b.*LocalPort\s*(?:=>|,)\s*['\"]?|socat\b.*(?:TCP[46]?|UDP[46]?)-LISTEN:|python[\d.]*\b.*\.bind\(\(?\s*['\"][^'\"]*['\"]\s*,\s*)(?:88|137|138|139|389|445|636)\b
+  condition: selection
+falsepositives:
+- A gateway that an administrator built
+level: medium
+---
+title: Hidden PowerShell Command on Linux
+id: 5f5061eb-cc04-53bb-8612-bd45191a5ada
+status: experimental
+description: PowerShell on a Linux computer got a command in Base64. PowerShell is rare on Linux, and in a container almost nobody hides a command. Decode the text and look at what it did.
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1059.001
+- attack.t1027.010
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)(?:^|/|\s)pwsh\s(?:.*\s)?-e(?:c|nc\w*)?\s+['\"]?[A-Za-z0-9+/]{24,}
+  condition: selection
+falsepositives:
+- A tool for remote work that sends its commands this way
+level: medium
+---
+title: Command Sent Through the Cloud Into a Machine or Cluster
+id: 58787850-b6c1-5e88-a04e-d6e54d22c789
+status: experimental
+description: 'A command told Azure to run a program in a machine or in a Kubernetes cluster. The computer sees no sign-in: the order comes through the cloud. Look at who has these rights and at what was
+  started.'
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1651
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)\baz\s+(?:aks\s+command\s+invoke|vm(?:ss)?\s+run-command\s+(?:invoke|create))\b
+  condition: selection
+falsepositives:
+- An administrator who repairs a machine
+level: medium
+---
+title: Command Calls a Service That Proves a Hole
+id: 94ddee95-f698-5c0e-aa6f-298bb91123db
+status: experimental
+description: 'A command asked for an address of a service that only shows who called it. Attackers put this address in a request to a server: a call from the server proves that the hole works. Find the
+  request that contained it, and look at what came after it.'
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+- attack.t1595.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)\b(?:[\w-]+\.)+(?:oast\.(?:pro|live|site|online|fun|me)|oastify\.com|burpcollaborator\.net|interact\.sh|interactsh\.com|dnslog\.(?:cn|pw|link|store|run)|ceye\.io|eyes\.sh|bxss\.me|r87\.me|requestbin\.net|xss\.(?:ht|report)|dnslogs\.cc|callback\.red)\b
+  condition: selection
+falsepositives:
+- A test of the own network that somebody ordered
+level: high
+---
+title: Command on Windows Calls a Service That Proves a Hole
+id: 6e72ae70-da59-5239-a0f2-9b7ca9dbf602
+status: experimental
+description: 'A command asked for an address of a service that only shows who called it. Attackers put this address in a request to a server: a call from the server proves that the hole works. Find the
+  request that contained it, and look at what came after it.'
+references:
+- https://www.group-ib.com/blog/cybersuperman/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+- attack.t1595.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)\b(?:[\w-]+\.)+(?:oast\.(?:pro|live|site|online|fun|me)|oastify\.com|burpcollaborator\.net|interact\.sh|interactsh\.com|dnslog\.(?:cn|pw|link|store|run)|ceye\.io|eyes\.sh|bxss\.me|r87\.me|requestbin\.net|xss\.(?:ht|report)|dnslogs\.cc|callback\.red)\b
+  condition: selection
+falsepositives:
+- A test of the own network that somebody ordered
+level: high
+---
+title: Command History Turned Off by a Command
+id: 7feb6f8b-7135-5401-846c-28c626c7ce04
+status: experimental
+description: A command told the shell to keep no history. Administrators seldom do this. Attackers do it first, so that nobody can read their commands later. Look at the other commands of this session.
+references:
+- https://rapid7.com/blog/post/tr-smtp-is-the-key-bpfdoor-averat-hitting-the-network-edge
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.stealth
+- attack.t1070.003
+- attack.t1562.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \bHISTFILE=(?:/dev/null|[\"']{2}|\s|;|$)|\bunset\s+(?:\w+\s+)*HIST(?:FILE|SIZE)\b|\bHIST(?:FILE)?SIZE=0\b|\bset\s+\+o\s+history\b|\bviminfo=[\"']?\s*$|\bln\s+-\w*s\w*\s+/dev/null\s+\S*\.\w*_history\b
+  condition: selection
+falsepositives:
+- A script that types passwords and keeps them out of the history
+level: medium
+---
+title: Traffic of One Address Sent to Another Port
+id: 8f62fce2-5e0a-5d7e-ac62-d2b00b045dfa
+status: experimental
+description: 'A command sends the traffic of one single address to another port of this computer. A back door that hides behind an open port does this: only the attacker gets the shell, all others see the
+  ordinary service. Look at the program that ran the command.'
+references:
+- https://rapid7.com/blog/post/tr-smtp-is-the-key-bpfdoor-averat-hitting-the-network-edge
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.stealth
+- attack.t1205.002
+- attack.t1090
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: \biptables\b.*\bPREROUTING\b.*\s(?:-s|--source)\s+\d+\.\d+\.\d+\.\d+(?:/32)?\s.*-j\s+REDIRECT\b
+  condition: selection
+falsepositives:
+- An administrator who tests a new service with one computer
+level: high
+---
+title: Program of the System Started and Deleted at Once
+id: b662e9c3-1539-5b7a-85c9-c62e37bc118b
+status: experimental
+description: One command copied a program to a folder of the system or made it runnable, started it, and deleted the file after some seconds. The program goes on in the memory and no scan of the disk finds
+  it. Look for programs whose file is deleted.
+references:
+- https://rapid7.com/blog/post/tr-smtp-is-the-key-bpfdoor-averat-hitting-the-network-edge
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.stealth
+- attack.t1070.004
+- attack.t1036.005
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:\bcp|\bchmod|\bmv|\bcurl|\bwget)\b.*\s(/(?:usr/)?(?:s?bin|lib)/|/dev/shm/|/var/run/|/tmp/)\S+\s*&\s*;?\s*(?:sleep\s+\d+\s*(?:;|&&)\s*)?rm\s+-\w+\s+(?:/(?:usr/)?(?:s?bin|lib)/|/dev/shm/|/var/run/|/tmp/)\S+
+  condition: selection
+falsepositives:
+- An installer that tidies up after itself
+level: high
+---
+title: Download Program Asked the Cloud for the Identity of the Machine
+id: 5f938321-ecb5-5b79-b6ee-940de71395a0
+status: experimental
+description: A program for downloads (curl, wget) connected to the address where the cloud gives a machine its keys. Software asks there with a library of its own. A person or a script that does this by
+  hand can take the keys away. Look at the command, and at calls from other addresses with these keys.
+references:
+- https://www.elastic.co/security-labs/threat-command/nvidia-openshell-ai-agent-abuse
+- https://attack.mitre.org/techniques/T1552/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.005
+logsource:
+  product: linux
+  category: network_connection
+detection:
+  selection:
+    Image|re: /(?:curl|wget|nc|ncat|netcat|socat|busybox)$
+    DestinationIp:
+    - 169.254.169.254
+    - fd00:ec2::254
+    - 168.63.129.16
+    - 169.254.170.2
+  condition: selection
+falsepositives:
+- A start script of the machine that reads its own name
+level: medium

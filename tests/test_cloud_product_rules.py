@@ -190,6 +190,8 @@ RULES = {
     "MySQL Audit Turned Off": ([my("SET GLOBAL server_audit_logging = OFF"), my("uninstall plugin server_audit")], [my("set global server_audit_logging=ON"), my("set sql_log_bin=0")]),
     "MySQL All Rights Given": ([my("GRANT ALL PRIVILEGES ON *.* TO 'eve'@'%'"), my("grant file on *.* to eve")], [my("GRANT ALL PRIVILEGES ON `shop`.* TO 'app'@'%'"), my("grant select on *.* to 'reader'@'%'")]),
     "MySQL Password Hashes Read": ([my("select user, authentication_string from mysql.user")], [my("select user, host from mysql.user")]),
+    "SQL Server Password Hashes Read": ([ms("SELECT name, password_hash FROM sys.sql_logins"), ms("select LOGINPROPERTY(name, 'PasswordHash') from sys.server_principals")],
+                                        [ms("SELECT name, is_disabled FROM sys.sql_logins"), ms("select LOGINPROPERTY(name, 'DaysUntilExpiration') from sys.sql_logins")]),
     "SQL Server Ran a Command of the Operating System": ([ms("EXEC master..xp_cmdshell 'whoami'"), ms("exec [master].[dbo].[xp_cmdshell] N'dir'"), ms_log("Using 'xplog70.dll' version '2019.150.2000' to execute extended stored procedure 'xp_cmdshell'. This is an informational message only")],
                                                          [ms("select * from audit where text like '%xp_cmdshell %'"), ms_log("Using 'xpstar.dll' version '2019.150.2000' to execute extended stored procedure 'xp_readerrorlog'.")]),
     "SQL Server Option That Runs Commands Turned On": ([ms_log("Configuration option 'xp_cmdshell' changed from 0 to 1. Run the RECONFIGURE statement to install."), ms("EXEC sp_configure 'Ole Automation Procedures', 1")],

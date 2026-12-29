@@ -46,7 +46,7 @@ logsource:
   service: web
 detection:
   selection:
-    intact.web|re: ^[^?]*/(?:\.env(?:\.\w+)?|\.git/(?:config|head|index)|\.aws/credentials|\.ssh/\w+|id_rsa|\.htpasswd|\.npmrc|\.docker/config\.json|\.kube/config|wp-config\.php[.~]\w*|web\.config|database\.yml|[\w-]*(?:dump|backup)[\w-]*\.sql(?:\.gz)?)(?:\?|$)
+    intact.web|re: ^[^?]*/(?:\.env(?:\.\w+)?|\.git/(?:config|head|index)|docker-compose(?:[.-]\w+)?\.ya?ml|appsettings(?:\.\w+)?\.json|\.git-credentials|\.vscode/sftp\.json|\.pgpass|\.my\.cnf|\.netrc|\.s3cfg|\.boto|service-?account(?:-?key)?\.json|[\w-]*credentials?\.json|secrets?\.(?:json|ya?ml|toml)|application(?:-\w+)?\.(?:properties|ya?ml)|parameters\.ya?ml|(?:local_)?settings\.py|\.?(?:cursor/|claude/)?mcp\.json|\.claude/settings(?:\.local)?\.json|\.aws/credentials|\.ssh/\w+|id_rsa|\.htpasswd|\.npmrc|\.docker/config\.json|\.kube/config|wp-config\.php[.~]\w*|web\.config|database\.yml|[\w-]*(?:dump|backup)[\w-]*\.sql(?:\.gz)?)(?:\?|$)
     intact.web_ok: 'true'
   condition: selection
 falsepositives:
@@ -243,7 +243,7 @@ logsource:
   service: web
 detection:
   selection:
-    intact.web|re: /actuator/(?:env|configprops|mappings|beans)(?:[/?]|$)|/phpinfo\.php|/server-status(?:\?|$)|/\.ds_store$|^/_cat/indices|^/_all/_search|/solr/admin/cores|^/v2/_catalog
+    intact.web|re: /actuator/(?:env|configprops|mappings|beans)(?:[/?]|$)|/(?:php_?)?info\.php|/_?profiler(?:/|$)|/elmah\.axd|/trace\.axd|/debug/(?:pprof|default/view)|/server-status(?:\?|$)|/\.ds_store$|^/_cat/indices|^/_all/_search|/solr/admin/cores|^/v2/_catalog
     intact.web_ok: 'true'
     c-ip|contains:
     - .
@@ -1991,7 +1991,7 @@ logsource:
   service: web
 detection:
   selection:
-    intact.web|re: ^/(?:sdk/weblanguage|ztp/cgi-bin/handler|cgi-bin/account_mgr\.cgi\?.*cmd=cgi_user_add|cgi-bin/nas_sharing\.cgi|fileupload/toolsany|gponform/diag_form|boaform/admin/formlogin|hnap1/?$|setup\.cgi\?.*next_file=netgear|picsdesc\.xml|wanipcn\.xml|goform/(?:set_limitclient_cfg|setmac|formsetsafewanwebman)|cgi-bin/supervisor/|language/swedish)
+    intact.web|re: ^/(?:sdk/weblanguage|ztp/cgi-bin/handler|cgi-bin/account_mgr\.cgi\?.*cmd=cgi_user_add|cgi-bin/nas_sharing\.cgi|fileupload/toolsany|gponform/diag_form|boaform/(?:\S*/)?form(?:login|syscmd)|cgi-bin/webapi\?.*(?:cmd|exec)=|hnap1/?$|setup\.cgi\?.*next_file=netgear|picsdesc\.xml|wanipcn\.xml|goform/(?:set_limitclient_cfg|setmac|formsetsafewanwebman)|cgi-bin/supervisor/|language/swedish)
     intact.web_ok: 'true'
   condition: selection
 falsepositives:
