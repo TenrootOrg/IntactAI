@@ -364,6 +364,9 @@ pub fn profiles(ev: &Event) -> Profiles {
         Some("falco") => add!(out, "server", -, "falco"),
         _ => {}
     }
+    if ev.exact(n!("intact.table_act")).is_some_and(Val::truthy) {    // a small table without a reader of its own (parse/windows.rs)
+        add!(out, "server", -, "table");
+    }
     if has!(ev, "attachment", "attachments", "attachment_name", "attachment_names", "AttachmentName", "AttachmentNames")
         && has!(ev, "recipient", "recipients", "recipient_address", "RecipientAddress", "to", "To", "rcpt") {
         add!(out, -, "email", -);

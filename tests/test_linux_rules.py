@@ -587,6 +587,22 @@ class Lines(unittest.TestCase):
         X.sigma_event(flat)
         self.assertEqual(flat, before)
 
+    def test_a_table_without_a_reader_of_its_own(self):
+        """Who did what, under any column names; a process log is no such table"""
+        def rules(**k):
+            return {r["n"].get("rule") for r in read([{"timestamp": "2026-12-20T10:00:00Z", **k}])}
+        self.assertIn("Administrator Account Made", rules(Actor="ann", Activity="User_Created", TargetUser="svc", **{"New Role": "Global Admin"}))
+        self.assertNotIn("Administrator Account Made", rules(Actor="ann", Activity="User_Created", TargetUser="svc", **{"New Role": "Reader"}))
+        self.assertNotIn("Administrator Account Made", rules(actor="ann", action="user created", target="svc", role="admin", process="a.exe"))
+        rename = [{"time": f"2026-12-20T10:00:{i:02d}Z", "user": "ann", "event": "rename", "file": f"/data/f{i}.docx", "new_name": f"/data/f{i}.docx"} for i in range(40)]
+        found = lambda end: "Many Files Got the Same Kind of New Ending" in {r["n"].get("rule") for r in read([{**r, "new_name": r["new_name"] + end} for r in rename])}  # noqa: E731
+        self.assertEqual([found(e) for e in (".lck9", ".bak", "")], [True, False, False])
+
+    def test_a_shell_whose_line_leaves_out_its_name(self):
+        row = {"Channel": "Microsoft-Windows-Sysmon/Operational", "EventID": 1, "Computer": "w1", "Image": "C:\\Windows\\System32\\cmd.exe",
+               "CommandLine": "/c nltest /dclist:", "ParentImage": "C:\\Users\\ann\\AppData\\Local\\a.exe", "@timestamp": "2026-12-20T10:00:00Z"}
+        self.assertIn("Potential Recon Activity Via Nltest.EXE", str([r["n"] for r in read([row])]))
+
 
 if __name__ == "__main__":
     unittest.main()

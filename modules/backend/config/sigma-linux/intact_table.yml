@@ -1,0 +1,382 @@
+# Small tables of products without a reader of their own: who did what to which account or file (2026-12-29).
+---
+title: Administrator Account Made
+id: a8d940cf-1dc6-56ca-b813-afab8f055ccc
+status: experimental
+description: A person made a new account that has the rights of an administrator. Attackers do this to keep their access. Ask the person whether they did it.
+references:
+- https://attack.mitre.org/techniques/T1136/
+- https://attack.mitre.org/techniques/T1098/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1136
+- attack.t1098
+logsource:
+  product: server
+  service: table
+detection:
+  what:
+    intact.table_act|re: \b(?:user|account|member|login|identity)s?\b.*\b(?:creat|add|new\b|invit|provision|register)|\b(?:creat|add|new\b|invit|provision|register)\w*\s(?:\w+\s)?(?:user|account|member|login|identity)\b
+  'no':
+    intact.table_act|re: \bto (?:the )?(?:group|role)|fail|denied|refused|delet|remov
+  role:
+    intact.table_role|re: (?i)\b(?:(?:global|super|local|domain|tenant|system|org(?:anization)?|account|billing|site)[ _-]?)?(?:admin(?:istrator)?s?|root|owner|superuser|sysadmin|sudo|wheel)\b
+  condition: what and role and not no
+falsepositives:
+- A new colleague in the IT team
+level: medium
+---
+title: Administrator Rights Given to an Account
+id: 46732d55-a49a-53a5-bc50-3e83353e1609
+status: experimental
+description: A person gave an account the rights of an administrator. Attackers do this with an account that they control. Ask the person whether they did it.
+references:
+- https://attack.mitre.org/techniques/T1098/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+logsource:
+  product: server
+  service: table
+detection:
+  what:
+    intact.table_act|re: '\b(?:role|permission|privilege|right|access)s?(?: level)?\b.*\b(?:grant|assign|add|chang|elevat|updat|set\b)|\b(?:grant|assign|elevat|promot)\w*\b.*\b(?:role|permission|privilege|right|access|user|account|member|admin)|\b(?:added|joined)\b.*\bto
+      (?:the )?(?:group|role)|\bmember added\b'
+  'no':
+    intact.table_act|re: fail|denied|refused|remov|revok
+  role:
+    intact.table_role|re: (?i)\b(?:(?:global|super|local|domain|tenant|system|org(?:anization)?|account|billing|site)[ _-]?)?(?:admin(?:istrator)?s?|root|owner|superuser|sysadmin|sudo|wheel)\b
+  condition: what and role and not no
+falsepositives:
+- A new colleague in the IT team
+level: medium
+---
+title: Second Factor of an Account Switched Off
+id: 82427195-dad9-5611-9d8d-70770e45755e
+status: experimental
+description: A person switched off or removed the second factor of an account. After this, the password alone opens it. Attackers do this before they sign in, or to keep an account. Ask the owner of the
+  account.
+references:
+- https://attack.mitre.org/techniques/T1556/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: server
+  service: table
+detection:
+  s:
+    intact.table_act|re: \b(?:mfa|2fa|otp|totp|two[ ]?(?:factor|step)\w*|second factor|multi ?factor\w*|authenticator|passkey|security key)\b.*\b(?:disabl|remov|delet|reset|turned off|switched off|off\b|bypass|deactivat|unenrol)|\b(?:disabl|remov|delet|reset|turned
+      off|switched off|off\b|bypass|deactivat|unenrol)\w*\s(?:\w+\s){0,2}\b(?:mfa|2fa|otp|totp|two[ ]?(?:factor|step)\w*|second factor|multi ?factor\w*|authenticator|passkey|security key)\b
+  'no':
+    intact.table_act|re: fail|denied|refused
+  condition: s and not no
+falsepositives:
+- A user with a new phone
+level: medium
+---
+title: Log Emptied or Switched Off
+id: 53fad290-6659-589d-bed5-c6a1635740d2
+status: experimental
+description: A person emptied a log or switched it off. After this, the log does not show what happened. Find out what this account did before and after. Look for a copy of the log on another server.
+references:
+- https://attack.mitre.org/techniques/T1070/
+- https://attack.mitre.org/techniques/T1562/008/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+- attack.t1562.008
+logsource:
+  product: server
+  service: table
+detection:
+  s:
+    intact.table_act|re: \b(?:(?:audit|security|event|access|activity|system|command|sign in|admin)\s?(?:log|trail|record|histor)\w*|audit(?:ing)?|logging)\b.*\b(?:clear|delet|disabl|purg|wip|stop|eras|truncat|turned
+      off|switched off|paus)|\b(?:clear|delet|disabl|purg|wip|stop|eras|truncat|turned off|switched off|paus)\w*\s(?:the\s|all\s)?\b(?:(?:audit|security|event|access|activity|system|command|sign in|admin)\s?(?:log|trail|record|histor)\w*|audit(?:ing)?|logging)\b
+  'no':
+    intact.table_act|re: fail|denied|refused|rotat|expired|retention
+  condition: s and not no
+falsepositives:
+- An administrator who makes space on a disk
+level: medium
+---
+title: Connection From a Computer With the Name of an Attack System
+id: 2521b34e-c20a-5cee-93f2-95ed724966b7
+status: experimental
+description: The computer that connected has the default name of a Linux distribution for attacks, for example kali. Company computers do not have such a name. Close the connection and change the password
+  of the account.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1078
+- attack.t1133
+logsource:
+  product: server
+  service: table
+detection:
+  what:
+    intact.table_act|re: \b(?:vpn|log ?(?:in|on)|sign ?in|logged|signed|connect\w*|auth\w*|session|tunnel|logon|login)\b
+  name:
+    intact.table_device|re: (?i)^(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol)(?:[-_.].*)?$
+  condition: what and name
+falsepositives:
+- A test of the security team
+level: high
+---
+title: Many Files Deleted by One Account (counted event)
+name: intact_many_files_deleted_by_one_account
+id: a0e13762-c376-5f0d-9c34-22619074ce7b
+status: experimental
+description: 'Counted by: Many Files Deleted by One Account'
+references:
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: server
+  service: table
+detection:
+  s:
+    intact.table_act|re: '^(?:file |object |document |item )?(?:delet|remov|unlink|eras|purg|trash|destroy)\w*(?: (?:file|object|document|item)s?)?$'
+    intact.table_file|re: '[\\/.]'
+  condition: s
+level: informational
+---
+title: Many Files Deleted by One Account
+id: 90180923-89ae-5aa8-9eb6-d5042e8b0f1e
+status: experimental
+description: One account deleted 100 or more files within 10 minutes. An attacker does this to destroy data or to hide traces. Ask the person. If they do not know it, close the account and restore the files.
+references:
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_many_files_deleted_by_one_account
+  group-by:
+  - intact.table_by
+  timespan: 10m
+  condition:
+    gte: 100
+    field: intact.table_file
+falsepositives:
+- A person who cleans up an old project folder
+level: medium
+---
+title: Many Files Got the Same Kind of New Ending (counted event)
+name: intact_many_files_got_the_same_kind_of_new_ending
+id: 171d3b84-e657-59c8-8c7c-5cada440ab54
+status: experimental
+description: 'Counted by: Many Files Got the Same Kind of New Ending'
+references:
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: server
+  service: table
+detection:
+  s:
+    intact.table_added|re: (?i)^\.(?!(?:tmp|temp|bak\d*|old|orig|gz|zip|7z|part|partial|crdownload|download|lnk|asc|sig|p7[sm]|swp|save|copy|v\d+|\d{1,3}|deleted|archived?)$)[\w@!#{}\[\].-]{2,40}$
+  condition: s
+level: informational
+---
+title: Many Files Got the Same Kind of New Ending
+id: f9068607-853b-50cc-8e70-7a5f2524f4ac
+status: experimental
+description: One account gave 30 or more files an additional ending within 10 minutes, for example report.docx.lck9. Ransomware does this when it encrypts files. Disconnect the computer of this account
+  from the network now.
+references:
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+correlation:
+  type: value_count
+  rules:
+  - intact_many_files_got_the_same_kind_of_new_ending
+  group-by:
+  - intact.table_by
+  timespan: 10m
+  condition:
+    gte: 30
+    field: intact.table_file
+falsepositives:
+- A program for the encryption of files that the company uses
+level: high
+---
+title: Many Files Downloaded by One Account (counted event)
+name: intact_many_files_downloaded_by_one_account
+id: 2d5a127e-0842-5a86-8942-71f5c674fb4d
+status: experimental
+description: 'Counted by: Many Files Downloaded by One Account'
+references:
+- https://attack.mitre.org/techniques/T1530/
+- https://attack.mitre.org/techniques/T1213/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1213
+logsource:
+  product: server
+  service: table
+detection:
+  s:
+    intact.table_act|re: '^(?:file |object |document |item )?(?:download|export)\w*(?: (?:file|object|document|item)s?)?$'
+  condition: s
+level: informational
+---
+title: Many Files Downloaded by One Account
+id: 1a506c25-93d0-55e2-8832-21a7b123d0f9
+status: experimental
+description: One account downloaded 200 or more different files within one hour. An attacker, or a person who leaves the company, takes data in this way. Ask the person.
+references:
+- https://attack.mitre.org/techniques/T1530/
+- https://attack.mitre.org/techniques/T1213/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1213
+correlation:
+  type: value_count
+  rules:
+  - intact_many_files_downloaded_by_one_account
+  group-by:
+  - intact.table_by
+  timespan: 1h
+  condition:
+    gte: 200
+    field: intact.table_file
+falsepositives:
+- A program that makes a copy of the files
+level: medium
+---
+title: Many Accounts Changed by One Person (counted event)
+name: intact_many_accounts_changed_by_one_person
+id: de672a8f-2391-5665-90e4-83651d4ac4ac
+status: experimental
+description: 'Counted by: Many Accounts Changed by One Person'
+references:
+- https://attack.mitre.org/techniques/T1531/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+logsource:
+  product: server
+  service: table
+detection:
+  s:
+    intact.table_act|re: \b(?:user|account|member|password|login)s?\b.*\b(?:delet|remov|disabl|lock|suspend|reset|chang|deactivat)|\b(?:delet|remov|disabl|lock|suspend|reset|chang|deactivat)\w*\s(?:\w+\s)?(?:user|account|member|password|login)
+  'no':
+    intact.table_act|re: \b(?:unlock|fail|denied|refused|enabl)
+  condition: s and not no
+level: informational
+---
+title: Many Accounts Changed by One Person
+id: 73b8b5c3-3c51-514a-9aa2-b3093c448845
+status: experimental
+description: One person deleted, locked or gave a new password to 10 or more accounts within 10 minutes. An attacker with the rights of an administrator does this to keep the others out. Ask the person.
+references:
+- https://attack.mitre.org/techniques/T1531/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+correlation:
+  type: value_count
+  rules:
+  - intact_many_accounts_changed_by_one_person
+  group-by:
+  - intact.table_by
+  timespan: 10m
+  condition:
+    gte: 10
+    field: intact.table_target
+falsepositives:
+- The service desk after a problem with the passwords
+level: medium
+---
+title: One Account Signed In From Two Countries (counted event)
+name: intact_one_account_signed_in_from_two_countries
+id: 3210f050-faf2-50ae-9991-a8452f2dc292
+status: experimental
+description: 'Counted by: One Account Signed In From Two Countries'
+references:
+- https://attack.mitre.org/techniques/T1078/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1078
+logsource:
+  product: server
+  service: table
+detection:
+  s:
+    intact.table_act|re: \b(?:log ?(?:in|on)|sign ?in|logged|signed|vpn|connect\w*|auth\w*|session|logon|login|success\w*)\b
+    intact.table_country|re: \w{2}
+  'no':
+    intact.table_act|re: fail|denied|refused|error|invalid|block|disconnect|log ?(?:out|off)|sign ?out
+  condition: s and not no
+level: informational
+---
+title: One Account Signed In From Two Countries
+id: d3bef36b-cac6-5cf3-89ed-b8cbb108f4d6
+status: experimental
+description: One account signed in from two countries within one hour. A person cannot travel so fast. A VPN or a mobile network can show the wrong country. Compare the addresses and the devices.
+references:
+- https://attack.mitre.org/techniques/T1078/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1078
+correlation:
+  type: value_count
+  rules:
+  - intact_one_account_signed_in_from_two_countries
+  group-by:
+  - intact.table_by
+  timespan: 1h
+  condition:
+    gte: 2
+    field: intact.table_country
+falsepositives:
+- A VPN of a private person
+level: low

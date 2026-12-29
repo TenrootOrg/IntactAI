@@ -544,6 +544,45 @@ fn log_of(r: &Row) -> Option<(&'static str, &'static str)> {
     (said.is_empty() || said == lower(channel)).then_some((channel, by))
 }
 
+/// The columns of a small table of a product without a reader of its own: the field for the rules, its column names
+const TABLE: [(&str, &[&str]); 8] = [
+    ("intact.table_act", &["action", "event", "eventtype", "eventname", "eventaction", "activity", "activitytype", "actiontype", "auditaction", "operation", "result", "status", "outcome"]),
+    ("intact.table_by", &["user", "username", "actor", "account", "performedby", "initiatedby", "createdby", "useremail", "email", "operator", "admin"]),
+    ("intact.table_target", &["target", "targetuser", "targetaccount", "affecteduser", "member", "membername", "targetname", "object", "objectname"]),
+    ("intact.table_role", &["role", "rolename", "newrole", "group", "groupname", "targetgroup", "permission", "permissions", "privilege", "privileges", "accesslevel", "usertype"]),
+    ("intact.table_file", &["path", "filepath", "fullpath", "file", "filename", "sourcepath", "oldpath", "oldname", "document", "object", "objectname", "item"]),
+    ("intact.table_newfile", &["newpath", "newname", "newfile", "newfilename", "destinationpath", "targetpath", "renamedto"]),
+    ("intact.table_device", &["hostname", "device", "devicename", "clienthostname", "clientname", "workstation", "workstationname", "computer", "computername", "host"]),
+    ("intact.table_country", &["country", "countrycode", "geocountry", "srccountry", "sourcecountry"]),
+];
+/// Columns of logs that have a reader and rules of their own. In a process log, a program deletes hundreds of files in a day.
+const NO_TABLE: [&str; 24] = ["dstip", "destip", "destinationip", "url", "uri", "query", "channel", "logname", "providername", "eventsource", "useragent", "kind", "apiversion", "recordtype", "workload",
+    "tenantid", "process", "processname", "commandline", "image", "pid", "processid", "statement", "raw"];
+
+/// The names of `TABLE` for each row of a small table with a column for what was done
+fn table(rows: &mut [Row], word: &(dyn Fn(&str) -> String + Sync)) {
+    let shape: Vec<String> = rows.iter().take(50).flat_map(|r| r.iter().map(|(k, _)| word(k))).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let has = |k: &str| shape.iter().any(|x| x == k);
+    let number = |r: &Row| r.iter().any(|(k, v)| matches!(&*word(k), "eventid" | "eventcode") && v.to_text().len() == 4 && all_digits(&v.to_text()));
+    if shape.len() < 3 || shape.len() > 16 || !TABLE[0].1.iter().any(|k| has(k)) || NO_TABLE.iter().any(|k| has(k)) || rows.iter().take(50).any(number) {
+        return;
+    }
+    rows.par_iter_mut().with_min_len(64).for_each(|r| {
+        let cells: Vec<(String, String)> = r.iter().filter(|(_, v)| !matches!(v, Val::Dict(_) | Val::List(_))).map(|(k, v)| (word(k), strip(&text(Some(v))).to_string())).filter(|(_, v)| !v.is_empty()).collect();
+        let of = |l: &[&str]| l.iter().find_map(|n| cells.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()));
+        let mut got: Vec<(&str, String)> = TABLE.iter().filter_map(|(f, l)| Some((*f, of(l)?))).collect();
+        if !got.first().is_some_and(|(f, _)| *f == "intact.table_act") {
+            return;
+        }
+        got[0].1 = lower(&got[0].1).replace(['_', '.', '-'], " ");
+        // report.docx -> report.docx.lck9: what the new name has more
+        let name = |f: &str| got.iter().find(|(k, _)| *k == f).map(|(_, v)| v.as_str());
+        let more = name("intact.table_file").zip(name("intact.table_newfile")).and_then(|(a, b)| b.rsplit(['\\', '/']).next()?.strip_prefix(a.rsplit(['\\', '/']).next()?)).filter(|m| m.starts_with('.')).map(String::from);
+        got.extend(more.map(|m| ("intact.table_added", m)));
+        got.into_iter().for_each(|(k, v)| r.set_default(k, v.into()));
+    });
+}
+
 /// What `one` reads, and Wazuh
 const ASKED: [&str; 14] = ["_extra1", "event_id", "StringInserts", "EventRecordID", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID",
     "action_evtlog_event_id", "winEventId"];
@@ -570,6 +609,7 @@ pub fn fields(rows: &mut [Row]) {
             more.into_iter().flatten().for_each(|(k, v)| r.set_default(k, v.into()));
         });
     }
+    table(rows, &word);
     if rows.iter().take(50).any(|r| log_of(r).is_some()) {
         rows.par_iter_mut().with_min_len(64).for_each(|r| {
             if let Some((channel, by)) = log_of(r) {
