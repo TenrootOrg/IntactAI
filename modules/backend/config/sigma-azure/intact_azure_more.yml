@@ -2336,3 +2336,57 @@ detection:
 falsepositives:
 - An administrator with too few rights
 level: medium
+---
+title: Azure Keys of Several Storage Accounts Read (counted event)
+name: intact_azure_keys_of_several_storage_accounts_read
+id: 8016d6ed-0170-5b2a-8a5b-64f0fce45e6c
+status: experimental
+description: 'Counted by: Azure Keys of Several Storage Accounts Read'
+references:
+- https://attack.mitre.org/techniques/T1530/
+- https://attack.mitre.org/techniques/T1552/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1552.001
+- attack.t1530
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: azure
+    intact.op|re: (?i)microsoft\.storage/storageaccounts/(?:listkeys|listaccountsas)/action$
+  condition: s
+level: informational
+---
+title: Azure Keys of Several Storage Accounts Read
+id: c68ecb6a-64c8-5550-b15c-715ac42de9d2
+status: experimental
+description: One identity read the keys of three or more different storage accounts within one hour. A key opens all files of its storage account. Usual work needs the keys of one or two. Look at what was
+  read from these accounts after it, and make new keys if nobody planned this.
+references:
+- https://attack.mitre.org/techniques/T1530/
+- https://attack.mitre.org/techniques/T1552/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1552.001
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_keys_of_several_storage_accounts_read
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 3
+    field: intact.object
+falsepositives:
+- A back-up program or an inventory tool with its own account
+level: medium
