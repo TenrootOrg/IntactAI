@@ -1344,7 +1344,11 @@ detection:
   selection:
     intact.cloud: 'app-sign-in'
     intact.secret: 'wrong'
-  condition: selection
+  old:
+    intact.cloud: 'app-sign-in'
+    intact.secret: 'expired'
+    intact.script: 'true'
+  condition: selection or old
 falsepositives:
 - 'Counted, never a detection by itself'
 level: informational
@@ -1958,4 +1962,109 @@ correlation:
     field: intact.object
 falsepositives:
 - A technician who prepares new computers with one account
+level: medium
+---
+title: One Address Signed In as Several Applications by a Script (counted event)
+name: intact_one_address_signed_in_as_several_applications_by_a_script
+id: 15393697-3ed9-5a29-bb99-9d2a8eba4d12
+status: experimental
+description: 'Counted by: One Address Signed In as Several Applications by a Script'
+references:
+- https://microsoft.com/en-us/security/blog/2026/12/22/storm-3429-aofs-targets-ivanti-integration-credentials-microsoft-graph-reconnaissance-mailbox-access/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1078.004
+- attack.t1550.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: app-sign-in
+    intact.ok: 'true'
+    intact.script: 'true'
+    intact.managed: 'false'
+  condition: s
+level: informational
+---
+title: One Address Signed In as Several Applications by a Script
+id: 4a288f53-0b71-56f9-bdda-809e67ab5ff3
+status: experimental
+description: One address signed in as four or more different applications within one hour, and the program was curl, PowerShell or a bare Python request. An attacker who has a list of stolen application
+  secrets does this. Make new secrets for these applications, and look for secrets that nobody knows.
+references:
+- https://microsoft.com/en-us/security/blog/2026/12/22/storm-3429-aofs-targets-ivanti-integration-credentials-microsoft-graph-reconnaissance-mailbox-access/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1078.004
+- attack.t1550.001
+correlation:
+  type: value_count
+  rules:
+  - intact_one_address_signed_in_as_several_applications_by_a_script
+  group-by:
+  - intact.ip
+  timespan: 1h
+  condition:
+    gte: 4
+    field: intact.actor
+falsepositives:
+- A server of the company that runs the scripts of several applications
+level: medium
+---
+title: Many Mails Read by a Script as an Application (counted event)
+name: intact_many_mails_read_by_a_script_as_an_application
+id: 31ba1b0e-d48a-50cd-81cb-9a6ea73b8293
+status: experimental
+description: 'Counted by: Many Mails Read by a Script as an Application'
+references:
+- https://microsoft.com/en-us/security/blog/2026/12/22/storm-3429-aofs-targets-ivanti-integration-credentials-microsoft-graph-reconnaissance-mailbox-access/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: graph
+    intact.mailbox|re: .+
+    intact.app: 'true'
+    intact.ok: 'true'
+    intact.script: 'true'
+  condition: s
+level: informational
+---
+title: Many Mails Read by a Script as an Application
+id: 2e0a46b3-5d4a-50f8-b53c-26a38a35d8d4
+status: experimental
+description: An application made 25 or more requests to a mailbox through Microsoft Graph within 10 minutes, and the program was curl, PowerShell or a bare Python request. A product that reads mail for
+  a company names itself. Make sure that the company knows this script, and look at which mails it read.
+references:
+- https://microsoft.com/en-us/security/blog/2026/12/22/storm-3429-aofs-targets-ivanti-integration-credentials-microsoft-graph-reconnaissance-mailbox-access/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+correlation:
+  type: event_count
+  rules:
+  - intact_many_mails_read_by_a_script_as_an_application
+  group-by:
+  - intact.actor
+  - intact.mailbox
+  timespan: 10m
+  condition:
+    gte: 25
+falsepositives:
+- A script of the administrators that moves or searches mail
 level: medium

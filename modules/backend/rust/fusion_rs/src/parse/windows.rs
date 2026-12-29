@@ -583,6 +583,22 @@ fn table(rows: &mut [Row], word: &(dyn Fn(&str) -> String + Sync)) {
     });
 }
 
+/// The list of events of vCenter: saved from its page (Description, Task, Target, User) or by PowerCLI (FullFormattedMessage, UserName)
+fn vcenter(rows: &mut [Row], word: &(dyn Fn(&str) -> String + Sync)) {
+    let has = |l: &[&str]| rows.iter().take(50).any(|r| l.iter().all(|n| r.iter().any(|(k, _)| word(k) == *n)));
+    if !has(&["fullformattedmessage"]) && !has(&["description", "task", "target", "user"]) {
+        return;
+    }
+    rows.par_iter_mut().with_min_len(64).for_each(|r| {
+        let of = |l: &[&str]| l.iter().find_map(|n| r.iter().find(|(k, _)| word(k) == *n).map(|(_, v)| text(Some(v)).into_owned())).unwrap_or_default();
+        let got = crate::columns::server_log::vcenter(&of(&["fullformattedmessage", "description"]), &of(&["username", "user"]), &of(&["target"]));
+        if !got.is_empty() {
+            r.set_default("intact.vm_table", "true".into());
+        }
+        got.into_iter().for_each(|(k, v)| r.set_default(k, v.into()));
+    });
+}
+
 /// What `one` reads, and Wazuh
 const ASKED: [&str; 14] = ["_extra1", "event_id", "StringInserts", "EventRecordID", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID",
     "action_evtlog_event_id", "winEventId"];
@@ -610,6 +626,7 @@ pub fn fields(rows: &mut [Row]) {
         });
     }
     table(rows, &word);
+    vcenter(rows, &word);
     if rows.iter().take(50).any(|r| log_of(r).is_some()) {
         rows.par_iter_mut().with_min_len(64).for_each(|r| {
             if let Some((channel, by)) = log_of(r) {

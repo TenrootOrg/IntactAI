@@ -1477,6 +1477,16 @@ native:
       fires: [{message: "Lockdown mode has been disabled on host esx1"}]
       quiet: [{message: "Lockdown mode has been enabled on host esx1"}]
 
+  - id: host-firewall-off
+    title: "Firewall of an ESXi host switched off"
+    reason: "each program on the host can now talk to each address, and each open service of the host can be reached. Attackers do this before they copy or encrypt the virtual machines"
+    fields: [fullFormattedMessage, FullFormattedMessage, description, Description, message, msg, text, Message, SyslogMessage, line]
+    match: '(?is).*(esx\.audit\.net\.firewall\.disabled|^Firewall has been disabled\b|\] \[Firewall has been disabled\b).*'
+    severity: medium
+    examples:
+      fires: [{FullFormattedMessage: "Firewall has been disabled."}, {message: "Event [90] [1-1] [t] [esx.audit.net.firewall.disabled] [info] [] [] [90] [Firewall has been disabled.]"}]
+      quiet: [{FullFormattedMessage: "Firewall has been enabled for port 22."}]
+
   - id: host-ssh-on
     title: "SSH or the shell of an ESXi host switched on"
     reason: "a person can now sign in to the host with a command line. Attackers switch this on before they encrypt the virtual machines; administrators also do it for repairs"

@@ -598,6 +598,16 @@ class Lines(unittest.TestCase):
         found = lambda end: "Many Files Got the Same Kind of New Ending" in {r["n"].get("rule") for r in read([{**r, "new_name": r["new_name"] + end} for r in rename])}  # noqa: E731
         self.assertEqual([found(e) for e in (".lck9", ".bak", "")], [True, False, False])
 
+    def test_an_event_of_vcenter_in_each_form(self):
+        """A line of its log, the list saved from its page, and the list of PowerCLI say the same"""
+        def rules(vm, disk):
+            said = f'Reconfigured {vm} on esx1 in Main. Added: (fileName = "ds:///vmfs/volumes/v1/{disk}/{disk}_2.vmdk")'
+            line = f"<14>1 2026-12-20T10:00:00Z vc1 vpxd 5531 - - Event [90] [1-1] [2026-12-20T10:00:00Z] [vim.event.VmReconfiguredEvent] [info] [CORP\\ann] [Main] [90] [{said}]"
+            page = {"Description": said, "Type": "Information", "Date Time": "2026-12-20T10:00:00Z", "Task": "", "Target": vm, "User": "CORP\\ann"}
+            powercli = {"Key": 90, "CreatedTime": "2026-12-20T10:00:00Z", "UserName": "CORP\\ann", "FullFormattedMessage": said}
+            return ["Disk of a Domain Controller Attached to Another Virtual Machine" in {r["n"].get("rule") for r in got} for got in (read([line]), read([page]), read([powercli]))]
+        self.assertEqual([rules(*v) for v in (("APP7", "CORP-DC01"), ("APP7", "APP7"), ("CORP-DC01", "CORP-DC01"))], [[True] * 3, [False] * 3, [False] * 3])
+
     def test_a_shell_whose_line_leaves_out_its_name(self):
         row = {"Channel": "Microsoft-Windows-Sysmon/Operational", "EventID": 1, "Computer": "w1", "Image": "C:\\Windows\\System32\\cmd.exe",
                "CommandLine": "/c nltest /dclist:", "ParentImage": "C:\\Users\\ann\\AppData\\Local\\a.exe", "@timestamp": "2026-12-20T10:00:00Z"}

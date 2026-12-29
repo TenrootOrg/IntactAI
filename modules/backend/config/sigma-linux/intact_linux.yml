@@ -1074,3 +1074,28 @@ detection:
 falsepositives:
 - None is known
 level: high
+---
+title: Server Started Into a Shell Without a Sign-in
+id: c16aad3a-6241-53e6-a060-bead8911869d
+status: experimental
+description: A Linux server started with an option that opens a shell as root and asks for no password. A person who controls the virtual machine can give the account root a new password in this way. Attackers
+  take over a vCenter server like this. Ask who started the server again.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1542
+- attack.t1098
+logsource:
+  product: server
+  service: line
+detection:
+  s:
+    text|re: '(?i)\bkernel(?:\[\d+\])?: (?:\[[\s\d.]+\] )?(?:kernel )?command line: .*\binit=/(?:usr/)?(?:bin|sysroot/bin)/(?:ba|da|z|k)?sh\b'
+  condition: s
+falsepositives:
+- A repair after a lost password
+level: high

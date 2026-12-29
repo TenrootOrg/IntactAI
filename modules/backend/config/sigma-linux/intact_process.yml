@@ -5419,3 +5419,221 @@ detection:
 falsepositives:
 - A backup or a move of data to an own storage account
 level: medium
+---
+title: Password Manager Read by a Script
+id: ae369f3f-100d-541c-a262-f2c344630e2a
+status: experimental
+description: A script asked the command line tool of a password manager for passwords. A person starts this tool by hand; worms in software packages start it from a script. Make sure that the script belongs
+  to a project of the company. If not, change the passwords in this safe.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.005
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  what:
+    CommandLine|re: (?i)(?:^|[\s\"'\\/])(?:(?:op|bw)(?:\.exe)?\"?\s+(?:item|items|list|get|read|export|vault|document)\b|(?:pass|gopass|lpass)(?:\.exe)?\"?\s+(?:show|ls|list|export|find|grep)\b)
+  by:
+    ParentImage|re: (?i)(?:^|[\\/])(?:node|bun|deno|python[\d.]*|npm|npx)(?:\.exe)?$
+  condition: what and by
+falsepositives:
+- A tool of the company that takes its passwords from the safe
+level: medium
+---
+title: Memory of the Build Program Read
+id: 443a07d7-c35c-59e1-8901-dfaa79b24030
+status: experimental
+description: A command read the memory of the program that runs the jobs of a build server. All secrets of the job are in this memory, also those that the log does not show. Change every secret of this
+  build, and look for software that it published after this time.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.007
+- attack.t1552
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  a:
+    CommandLine|re: (?i)Runner\.(?:Worker|Listener)|gitlab-runner|agent\.worker
+  b:
+    CommandLine|re: /proc/.{0,200}\bmem\b|\bgcore\b|\bgdb\b.{0,80}\bdump\b
+  condition: a and b
+falsepositives:
+- None is known
+level: high
+---
+title: Start Service of a Person Switched On by a Script
+id: 0b20794c-49b3-54cb-b12e-0f2d4d71c85a
+status: experimental
+description: A script switched on a service that starts each time this person signs in. Worms in software packages stay on the computer in this way. Read the file of the service in the folder .config/systemd/user.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1543.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  what:
+    CommandLine|re: \bsystemctl\s+(?:\S+\s+)*--user\s+(?:\S+\s+)*(?:enable|start|restart)\b
+  by:
+    ParentImage|re: (?i)(?:^|[\\/])(?:node|bun|deno|python[\d.]*|npm|npx)(?:\.exe)?$
+  condition: what and by
+falsepositives:
+- A developer tool that installs its own service
+level: medium
+---
+title: JavaScript File Started From a Data Folder
+id: e212caf4-10b1-5cad-aa65-b36269ceaef4
+status: experimental
+description: A JavaScript runtime started a file from a data folder of the person, not from a project or from an installed program. Worms in software packages put their second part there. Read the file.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1059.007
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?i)\b(?:node|bun|deno)(?:\.exe)?[\"']?\s+(?:run\s+)?[\"']?(?:/(?:home/[^/\s]+|root|Users/[^/\s]+)/(?:\.local/share|\.config|\.cache|Library/Caches|Library/Application Support)/[^/]{1,40}/[^/\s\"']+\.[cm]?js|[a-z]:\\Users\\[^\\]+\\AppData\\(?:Local|Roaming)\\(?!npm\\)[^\\]{1,40}\\[^\\\s\"']+\.[cm]?js)\b
+  condition: selection
+falsepositives:
+- A small tool that installs itself in this folder
+level: medium
+---
+title: Token for Publishing Packages Made by a Script
+id: cb9736ec-be76-55c2-8f0f-453cf01e729e
+status: experimental
+description: A script made a new npm token. With it, an attacker can publish changed versions of each package of this person. Delete the token and look at the versions that were published after this time.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.001
+- attack.t1195.002
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  what:
+    CommandLine|re: (?i)\bnpm(?:-cli\.js|\.cmd)?[\"']?\s+token\s+create\b
+  by:
+    ParentImage|re: (?i)(?:^|[\\/])(?:node|bun|deno|python[\d.]*|npm|npx)(?:\.exe)?$
+  condition: what and by
+falsepositives:
+- A script of the company that renews its tokens
+level: medium
+---
+title: Network Service File of a Host Changed by Command
+id: 187ad3a2-a0e0-5584-b000-a41554b370a8
+status: experimental
+description: A command wrote into the file inetd.conf. The program in this line starts for each connection from the network, as root. On an ESXi host, attackers put a back door there. Read the file and
+  isolate the host.
+references:
+- https://www.huntress.com/blog/esxi-vm-escape-exploit
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1543
+- attack.t1546
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:>>?|\btee\b(?:\s+-\S+)*|\bsed\s+-i\b.{0,200})\s*[\"']?/(?:var/run|etc)/inetd\.conf\b
+  condition: selection
+falsepositives:
+- A very old Unix server
+level: high
+---
+title: Start Script of an ESXi Host Changed by Command
+id: ed08e419-dc16-50ce-b854-c000613bb22e
+status: experimental
+description: A command wrote into the script that an ESXi host runs at each start. Attackers use it so that their back door comes back. Administrators use it for some settings. Read the file.
+references:
+- https://www.huntress.com/blog/esxi-vm-escape-exploit
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1037.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:>>?|\btee\b(?:\s+-\S+)*|\bsed\s+-i\b.{0,200})\s*[\"']?/etc/rc\.local\.d/\S+
+  condition: selection
+falsepositives:
+- A setting of the network card or of the storage
+level: medium
+---
+title: Web Page of an ESXi Host Replaced by Command
+id: 605d4dd7-8827-5ba8-b592-413081a39e7c
+status: experimental
+description: A command copied a file over the start page of an ESXi host. Ransomware groups put their message there. Look now if the virtual machines still run.
+references:
+- https://www.huntress.com/blog/esxi-vm-escape-exploit
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1491.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:\b(?:cp|mv)\s.*|>>?\s*|\btee\s+)/usr/lib/vmware/hostd/docroot/\S*(?:index\.html?|welcome\S*)
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Program Started From the Second Temporary Folder
+id: 8a8ff462-019e-5eca-a7e3-5210d9baaf77
+status: experimental
+description: A program ran from /var/tmp or /dev/shm. Files in /var/tmp stay after a restart, and /dev/shm is only memory. Installed programs are never there; miners and back doors often are. Save the file.
+references:
+- https://www.wiz.io/blog/dero-cryptojacking-campaign-adapts-to-evade-detection
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.004
+- attack.t1036.005
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|re: ^/(?:var/tmp|dev/shm)/
+  build:
+    Image|re: ^/var/tmp/(?:portage|dracut|rpm-tmp|flatpak|buildah|containers|kaniko|pamac|abrt)
+  condition: s and not build
+falsepositives:
+- An installer that unpacks itself there
+level: medium

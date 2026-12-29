@@ -927,3 +927,114 @@ detection:
 falsepositives:
 - A test of the own security team
 level: medium
+---
+title: GitHub Refused Many Different Requests of One Account (counted event)
+name: intact_github_refused_many_different_requests_of_one_account
+id: 12ab39b2-2abe-5c9f-85b9-d2192c3d8a20
+status: experimental
+description: 'Counted by: GitHub Refused Many Different Requests of One Account'
+references:
+- https://www.elastic.co/security-labs/blog/github-threat-detection-identity-tokens-cicd
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1526
+- attack.t1580
+logsource:
+  product: github
+  service: intact
+detection:
+  s:
+    intact.event: api.request
+    status_code|re: ^(?:401|403|404)$
+  bot:
+    saas.actorisbot: 'true'
+  app:
+    saas.actor|re: (?i)\[bot\]$|(?:^|-)(?:bot|renovate|dependabot|ci)$
+  condition: s and not bot and not app
+level: informational
+---
+title: GitHub Refused Many Different Requests of One Account
+id: 84874715-099d-5d13-9766-26821c9c308d
+status: experimental
+description: GitHub refused 10 or more different requests of one account within 10 minutes. A person with a stolen token tries in this way what the token can open. Ask the person and look at the address.
+  If the person does not know it, delete the token.
+references:
+- https://www.elastic.co/security-labs/blog/github-threat-detection-identity-tokens-cicd
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1526
+- attack.t1580
+correlation:
+  type: value_count
+  rules:
+  - intact_github_refused_many_different_requests_of_one_account
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 10
+    field: url_path
+falsepositives:
+- A new tool with too few rights
+level: medium
+---
+title: GitHub Secrets and Keys Listed in Many Repositories (counted event)
+name: intact_github_secrets_and_keys_listed_in_many_repositories
+id: bcba6dfb-a6f7-5deb-b668-daafd01b36e4
+status: experimental
+description: 'Counted by: GitHub Secrets and Keys Listed in Many Repositories'
+references:
+- https://www.elastic.co/security-labs/blog/github-threat-detection-identity-tokens-cicd
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.credential-access
+- attack.t1526
+- attack.t1552.001
+logsource:
+  product: github
+  service: intact
+detection:
+  s:
+    intact.event: api.request
+    status_code|re: ^2
+    url_path|re: (?i)/(?:actions|codespaces|dependabot)/(?:organization-)?(?:secrets|variables|runners)|/environments\b|/(?:repos|orgs)/[^?]+/(?:keys|hooks)\b
+  bot:
+    saas.actorisbot: 'true'
+  app:
+    saas.actor|re: (?i)\[bot\]$|(?:^|-)(?:bot|renovate|dependabot|ci)$
+  condition: s and not bot and not app
+level: informational
+---
+title: GitHub Secrets and Keys Listed in Many Repositories
+id: 54934bb9-058b-5a8f-bc7e-2d59e8f0914c
+status: experimental
+description: One account asked for the names of secrets, variables, keys or webhooks at 15 or more places within 10 minutes. Attackers do this with a stolen token to find where the secrets are. Make sure
+  that this account runs such a check for the company.
+references:
+- https://www.elastic.co/security-labs/blog/github-threat-detection-identity-tokens-cicd
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.credential-access
+- attack.t1526
+- attack.t1552.001
+correlation:
+  type: value_count
+  rules:
+  - intact_github_secrets_and_keys_listed_in_many_repositories
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 15
+    field: url_path
+falsepositives:
+- A check of the security team
+level: medium

@@ -508,8 +508,9 @@ fn app_sign_in(r: &Fields) -> Row {
              ("intact.actor", r.text(&["appid", "serviceprincipalid"]).into()), ("intact.object", r.text(&["resourcedisplayname"]).into()),
              ("intact.app_name", r.text(&["serviceprincipalname"]).into()),
              ("intact.ok", truth(code == "0")), ("intact.ip", r.text(&["ipaddress", "calleripaddress", "source.ip"]).into()),
+             ("intact.script", truth(SCRIPT.is_begin(&r.text(&["useragent"])))),
              // 7000215: a WRONG secret. (7000222, an expired one, is every forgotten job.)
-             ("intact.secret", match code { "0" => "right", "7000215" => "wrong", _ => "" }.into())])
+             ("intact.secret", match code { "0" => "right", "7000215" => "wrong", "7000222" => "expired", _ => "" }.into())])
 }
 
 fn azure<'a>(r: &Fields, op: &str, cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Row {

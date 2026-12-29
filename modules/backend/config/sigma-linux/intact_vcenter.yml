@@ -1,0 +1,248 @@
+# What the events of vCenter say (columns/server_log.rs, vcenter): a line of its log, or its list of events as CSV (2026-12-29).
+---
+title: Disk of a Domain Controller Attached to Another Virtual Machine
+id: 94101c7c-ccc9-5a57-a195-6f2fbd179dee
+status: experimental
+description: Somebody attached the disk of a machine with the name of a domain controller to another virtual machine. There the password file of the whole domain can be copied, and the domain controller
+  sees nothing. If this was not a backup program, change all passwords of the domain.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.003
+logsource:
+  product: server
+  service: vcenter
+detection:
+  s:
+    intact.vm_act: disk of another
+    intact.vm_other_dc: 'true'
+  backup:
+    intact.vm|re: (?i)backup|veeam|proxy|vdp|commvault|rubrik|cohesity|nakivo
+  by:
+    intact.vm_by|re: (?i)backup|veeam|vbr|commvault|rubrik|cohesity|nakivo
+  condition: s and not backup and not by
+falsepositives:
+- A backup program with another name
+level: high
+---
+title: Disk of a Domain Controller Attached by a Backup Program
+id: 93eb2391-1e12-5ca7-841d-4ed6679082fb
+status: experimental
+description: The disk of a machine with the name of a domain controller was attached to a machine of the backup. This is how a backup works. Look at it only if there was no backup at this time.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.003
+logsource:
+  product: server
+  service: vcenter
+detection:
+  s:
+    intact.vm_act: disk of another
+    intact.vm_other_dc: 'true'
+  backup:
+    intact.vm|re: (?i)backup|veeam|proxy|vdp|commvault|rubrik|cohesity|nakivo
+  by:
+    intact.vm_by|re: (?i)backup|veeam|vbr|commvault|rubrik|cohesity|nakivo
+  condition: s and (backup or by)
+falsepositives:
+- Each backup of a domain controller
+level: low
+---
+title: Domain Controller Saved as a File From vCenter
+id: e60acc85-17c1-53b8-8c3c-fc1f3a01b1cf
+status: experimental
+description: Somebody exported a machine with the name of a domain controller as a file. The password file of the whole domain is in it. Ask the person of this account.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1003.003
+logsource:
+  product: server
+  service: vcenter
+detection:
+  s:
+    intact.vm_act: export
+    intact.vm_dc: 'true'
+  condition: s
+falsepositives:
+- A move to another data center
+level: medium
+---
+title: Administrator Role Given in vCenter
+id: 207f3d74-ed1c-5c80-8d11-72f41ca6cf80
+status: experimental
+description: An account or a group got the role Administrator in vCenter. It can now switch off, copy and delete all virtual machines. Make sure that the company knows about it.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: server
+  service: vcenter
+detection:
+  s:
+    intact.vm_act: role
+    intact.vm_role|re: ^admin(?:istrator)?$
+  condition: s
+falsepositives:
+- A new administrator of the virtual machines
+level: medium
+---
+title: Many Virtual Machines Switched Off or Removed in vCenter (counted event)
+name: intact_many_virtual_machines_switched_off_or_removed_in_vcenter
+id: 7f756108-8c72-5ab5-b0a8-63ff17876bd9
+status: experimental
+description: 'Counted by: Many Virtual Machines Switched Off or Removed in vCenter'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+- attack.t1485
+logsource:
+  product: server
+  service: vcenter
+detection:
+  'off':
+    intact.vm_act: 'off'
+    intact.vm_table: 'true'
+  gone:
+    intact.vm_act: gone
+  condition: off or gone
+level: informational
+---
+title: Many Virtual Machines Switched Off or Removed in vCenter
+id: 2b799360-2afe-552e-91b1-2d5e61857281
+status: experimental
+description: One person switched off or removed 8 or more virtual machines within 10 minutes. Ransomware groups do this before they encrypt the disks. If this is not a planned work, close the account and
+  isolate vCenter now.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_many_virtual_machines_switched_off_or_removed_in_vcenter
+  group-by:
+  - intact.vm_by
+  timespan: 10m
+  condition:
+    gte: 8
+    field: intact.vm
+falsepositives:
+- A planned work or the end of a test
+level: high
+---
+title: Snapshots of Many Virtual Machines Removed in vCenter (counted event)
+name: intact_snapshots_of_many_virtual_machines_removed_in_vcenter
+id: 38d66e99-9dfc-5c41-9d8d-729a65a611ba
+status: experimental
+description: 'Counted by: Snapshots of Many Virtual Machines Removed in vCenter'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+logsource:
+  product: server
+  service: vcenter
+detection:
+  s:
+    intact.vm_act: all snapshots
+  condition: s
+level: informational
+---
+title: Snapshots of Many Virtual Machines Removed in vCenter
+id: 1b686d24-6db5-51ad-8212-e9ca1c756283
+status: experimental
+description: One person removed all snapshots of 8 or more virtual machines within 10 minutes. After this, nobody can go back to an earlier state. Ransomware groups do this before they encrypt the disks.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+correlation:
+  type: event_count
+  rules:
+  - intact_snapshots_of_many_virtual_machines_removed_in_vcenter
+  group-by:
+  - intact.vm_by
+  timespan: 10m
+  condition:
+    gte: 8
+falsepositives:
+- A clean-up of old snapshots
+level: medium
+---
+title: Many Refused Sign-ins to vCenter From One Address (counted event)
+name: intact_many_refused_sign_ins_to_vcenter_from_one_address
+id: 274d672f-666e-5d69-8f92-983b0c3ae64f
+status: experimental
+description: 'Counted by: Many Refused Sign-ins to vCenter From One Address'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: server
+  service: vcenter
+detection:
+  s:
+    intact.vm_act: sign-in refused
+  condition: s
+level: informational
+---
+title: Many Refused Sign-ins to vCenter From One Address
+id: ec8fea8b-d527-5cab-9564-38a59e0c271a
+status: experimental
+description: vCenter refused 10 or more sign-ins from one address within 10 minutes. Somebody tries passwords, or a program has an old password. Look at the address.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110
+correlation:
+  type: event_count
+  rules:
+  - intact_many_refused_sign_ins_to_vcenter_from_one_address
+  group-by:
+  - intact.vm_from
+  timespan: 10m
+  condition:
+    gte: 10
+falsepositives:
+- A monitoring program with an old password
+level: medium

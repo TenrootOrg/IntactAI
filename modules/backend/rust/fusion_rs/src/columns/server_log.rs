@@ -298,6 +298,60 @@ fn web_of_columns(r: &Fields, own: Own, has: Has) -> Option<Row> {
     Some(web(Request { method, target: target.into(), query: get(QUERY), status, agent: get(AGENT), client, referer: get(REFERER), forwarded, body: look(r, BODY).filter(|v| v.truthy()).map(|v| v.to_text().into_owned()) }, has))
 }
 
+// vCenter's events: "Event [6533] [1-1] [time] [vim.event.VmPoweredOffEvent] [info] [CORP\\ann] [DC] [6533] [APP1 on esx1 in DC is powered off]"
+lazy_re!(VC_LINE, r"\bEvent \[\d+\] \[[^\]]*\] \[[^\]]*\] \[([\w.]+)\] \[\w*\] \[([^\]]*)\] \[[^\]]*\] \[[^\]]*\] \[(.+)\]\s*$");
+lazy_re!(VM_OFF, r"^(\S.{0,80}?) on \S+ in .{1,80}? is powered off");
+lazy_re!(VM_GONE, r"^(?:Removed|Unregistered) (\S.{0,80}?) (?:on|from) \S+");
+lazy_re!(VM_DISK, r"^Reconfigured (\S.{0,80}?) on \S+ in ");
+lazy_re!(VM_DISK_OF, r"(?:/vmfs/volumes/[^/\s]+/|\[[^\]]{1,60}\] )([^/\]\x22]{1,80})/[^/\x22]{1,90}\.vmdk");
+lazy_re!(VM_LOGIN, r"^Cannot login (\S+?)@(\d{1,3}(?:\.\d{1,3}){3})\b");
+lazy_re!(VM_ROLE, r"^Permission (?:created|changed) for (\S.{0,80}?) on .{1,200}?, role is (\S[^,]{0,60}?)(?:,|$)");
+lazy_re!(VM_DC, r"(?i)(?:^|[-_.\d]|[a-z]{2,}-?)(?:dc-?\d{1,3}|domain-?controller)(?:$|[-_.])|^dc$");
+
+/// What an event of vCenter says, as facts for the rules: `said` is its sentence, `by` the person, `target` the machine where a column names it
+pub fn vcenter(said: &str, by: &str, target: &str) -> Vec<(&'static str, String)> {
+    let said = strip(said);
+    let act = |a: &str, vm: &str| vec![("intact.vm_act", a.to_string()), ("intact.vm", vm.to_string()), ("intact.vm_by", lower(by)), ("intact.vm_dc", VM_DC.is_match(vm).to_string())];
+    if let Some(m) = VM_OFF.search(said) {
+        return act("off", m.get(1).unwrap_or(""));
+    }
+    if let Some(m) = VM_GONE.search(said) {
+        return act("gone", m.get(1).unwrap_or(""));
+    }
+    if let Some(m) = VM_DISK.search(said) {
+        let vm = m.get(1).unwrap_or("");
+        let (own, new) = (lower(vm), said.split_once("Added:").map_or(said, |(_, x)| x));
+        let Some(d) = VM_DISK_OF.search(new) else { return vec![] };
+        let of = d.get(1).unwrap_or("");
+        let low = lower(of);
+        if low.starts_with(&own) || own.starts_with(&low) {
+            return vec![];                                  // a disk of its own
+        }
+        let mut out = act("disk of another", vm);
+        out.push(("intact.vm_other", of.to_string()));
+        out.push(("intact.vm_other_dc", VM_DC.is_match(of).to_string()));
+        return out;
+    }
+    if let Some(m) = VM_LOGIN.search(said) {
+        let mut out = act("sign-in refused", "");
+        out.push(("intact.vm_from", m.get(2).unwrap_or("").to_string()));
+        out[2].1 = lower(m.get(1).unwrap_or(""));
+        return out;
+    }
+    if let Some(m) = VM_ROLE.search(said) {
+        let mut out = act("role", "");
+        out.push(("intact.vm_role", lower(m.get(2).unwrap_or(""))));
+        out.push(("intact.vm_to", m.get(1).unwrap_or("").to_string()));
+        return out;
+    }
+    let low = lower(crate::value::head(said, 60));
+    match low.trim_start_matches("task: ") {
+        t if t.starts_with("remove all snapshots") => act("all snapshots", target),
+        t if t.starts_with("export ovf") => act("export", target),
+        _ => vec![],
+    }
+}
+
 /// `of_line`: the facts of one line of text
 pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
     if s.contains("msg=audit(") {
@@ -338,6 +392,9 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
     }
     if let Some(m) = SYSLOG_PROGRAM.begin(s) {
         out.set("intact.program", m.get(1).unwrap_or("").into());
+    }
+    if let Some(m) = VC_LINE.search(s) {
+        vcenter(m.get(3).unwrap_or(""), m.get(2).unwrap_or(""), "").into_iter().for_each(|(k, v)| out.set(k, v.into()));
     }
     if let Some(m) = ESXI.search(s) {
         let cmd = strip(m.get(2).unwrap_or(""));

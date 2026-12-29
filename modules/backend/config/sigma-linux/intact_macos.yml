@@ -1235,3 +1235,143 @@ detection:
 falsepositives:
 - A developer who tests a program
 level: medium
+---
+title: macOS Program With the Name of Apple in a Folder for Data
+id: 1adc9abf-e8d7-5195-bad2-29117230548f
+status: experimental
+description: A program with a name like com.apple.mond ran from a folder for caches, fonts or temporary files. Programs of Apple are never there. Malware uses such names. Isolate the computer and save the
+  file.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/unc1069-targets-cryptocurrency-ai-social-engineering
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1036.005
+logsource:
+  category: process_creation
+  product: macos
+detection:
+  a:
+    Image|re: ^/(?:Library/(?:Caches|Fonts|SystemSettings|OSRecovery|Logs)|(?:private/)?(?:tmp|var/tmp)|Users/(?:Shared|[^/]+/Library/(?:Caches|Fonts|Logs)))/(?:[^/\s]+/)?\.?com\.apple\.[^/]+$
+  b:
+    Image|endswith: /sudo
+    CommandLine|re: ^(?:/usr/bin/)?sudo\s+(?:-\S+\s+)*/(?:Library/(?:Caches|Fonts|SystemSettings|OSRecovery|Logs)|(?:private/)?(?:tmp|var/tmp)|Users/(?:Shared|[^/]+/Library/(?:Caches|Fonts|Logs)))/(?:[^/\s]+/)?\.?com\.apple\.\S+
+  c:
+    Image|re: ^/Library/(?:SystemSettings|OSRecovery)/
+  app:
+    Image|contains:
+    - .app/
+    - .framework/
+    - .xpc/
+  condition: (a or b or c) and not app
+falsepositives:
+- None is known
+level: high
+---
+title: macOS Privacy Rights Changed by Command
+id: 97107a0a-c800-58fa-89bf-9b7d3ab21685
+status: experimental
+description: A command changed or moved the database that says which programs may read files, the screen or the microphone. Only macOS changes this database. Malware gives itself all rights in this way.
+  Isolate the computer.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/unc1069-targets-cryptocurrency-ai-social-engineering
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1548.006
+logsource:
+  category: process_creation
+  product: macos
+detection:
+  db:
+    CommandLine|contains:
+    - com.apple.TCC
+    - /TCC.db
+  act:
+    CommandLine|re: (?i)\b(?:insert|replace)\s+(?:or\s+\w+\s+)?into\b|\bupdate\s+access\b|\bdelete\s+from\b|\bset\s+name\s+of\b|^(?:\S*/)?(?:mv|cp|ditto|rsync)\s
+  condition: db and act
+falsepositives:
+- A backup of a whole user profile
+level: high
+---
+title: macOS Privacy Database Written by Another Program
+id: 8ed4664c-d13e-5321-bafa-18074f530e1a
+status: experimental
+description: A program that is not part of the privacy service of macOS wrote the database of the privacy rights. Malware gives itself rights in this way. Look at the program.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/unc1069-targets-cryptocurrency-ai-social-engineering
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1548.006
+logsource:
+  category: file_event
+  product: macos
+detection:
+  f:
+    TargetFilename|re: /com\.apple\.TCC/TCC\.db$
+  own:
+    Image|re: /(?:tccd|backupd|deleted|mds|mds_stores|migrationd|systemmigrationd|installer|installd)$
+  has:
+    Image|re: .+
+  condition: f and has and not own
+falsepositives:
+- A migration to a new computer
+level: high
+---
+title: macOS Helper of the Browser Registered by an Unusual Program
+id: 37e8fc15-fda6-575f-a928-57eccde759db
+status: experimental
+description: 'A shell, a script or a program from a folder for temporary files registered a helper program for the browser. An extension can start this helper, and it runs outside of the browser. Malware
+  reads passwords and cookies in this way. Read the file: it names the program.'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/unc1069-targets-cryptocurrency-ai-social-engineering
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1176
+- attack.t1546
+logsource:
+  category: file_event
+  product: macos
+detection:
+  f:
+    TargetFilename|re: /NativeMessagingHosts/[^/]+$
+  by:
+    Image|re: ^/(?:private/)?(?:tmp|var/tmp)/|^/Users/Shared/|/Library/Caches/|/\.[^/]+$|/(?:zsh|bash|sh|osascript|curl|python[\d.]*|node|cp|mv)$
+  condition: f and by
+falsepositives:
+- The installation script of a password manager
+level: medium
+---
+title: macOS Notes or Chat Messages Copied by Command
+id: 3e1200d1-8a18-5d20-a2ba-8c7fb5f7705d
+status: experimental
+description: A command copied the database of the notes, of the messages or of a chat program. People keep passwords and recovery words there. Malware that steals data copies these files. Look at what the
+  same program did before and after.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/unc1069-targets-cryptocurrency-ai-social-engineering
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1005
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: macos
+detection:
+  tool:
+    Image|re: /(?:cp|scp|mv|tar|zip|ditto|rsync|curl|base64|sqlite3)$
+  store:
+    CommandLine|re: (?i)group\.com\.apple\.notes|NoteStore\.sqlite|Telegram Desktop/tdata|/Messages/chat\.db|/Signal/(?:sql/|config\.json)
+  condition: tool and store
+falsepositives:
+- A backup or a move of a user profile
+level: medium

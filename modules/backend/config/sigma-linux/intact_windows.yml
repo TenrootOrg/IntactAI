@@ -4694,7 +4694,7 @@ logsource:
 detection:
   selection:
     TargetImage|endswith: \lsass.exe
-    SourceImage|re: (?i)\\(?:explorer|notepad|calc|mspaint|dllhost|RuntimeBroker|sihost|spoolsv)\.exe$
+    SourceImage|re: (?i)\\(?:explorer|notepad|calc|mspaint|dllhost|RuntimeBroker|sihost|spoolsv|runonce|gpupdate|write|wordpad)\.exe$
     GrantedAccess|re: (?i)^0x(?:1010|1410|1438|143a|1f0fff|1f1fff|1fffff|1f3fff)$
     CallTrace|contains: UNKNOWN(
   condition: selection
@@ -6932,4 +6932,412 @@ detection:
   condition: key and from and not store
 falsepositives:
 - An extension that the company makes itself
+level: medium
+---
+title: Script File From the Internet Opened by a Person
+id: 1c9f2ae2-f87a-54f3-bc28-0eb1b786434e
+status: experimental
+description: A person opened a script file (.js, .vbs, .wsf) from the folder for downloads or from the desktop. Documents and forms never have this kind of file. Many intrusions start with such a file.
+  Isolate the computer and look at the programs that started after it.
+references:
+- https://thedfirreport.com/2025/09/29/from-a-single-click-how-lunar-spider-enabled-a-near-two-month-intrusion/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1204.002
+- attack.t1059.007
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|re: (?i)\\[wc]script\.exe$
+    CommandLine|re: (?i)\\(?:Downloads|Desktop|INetCache|Temp\\(?:Temp\d+_|7z|Rar\$)[^\\]*)\\[^\"]*\.(?:jse?|vbs|vbe|wsf|wsh|hta)\b
+  by:
+    ParentImage|re: (?i)\\(?:explorer|chrome|msedge|firefox|brave|opera|outlook|winrar|7zfm|winzip\d*)\.exe$
+  condition: s and by
+falsepositives:
+- An administrator who tries an own script
+level: high
+---
+title: Installer Started a Library From the Folder of a User
+id: 2e525d96-774d-5437-8bcd-20999e0264bf
+status: experimental
+description: An installer file (.msi) started a library from the profile of a user with rundll32.exe. The installers of products start their libraries from a temporary file with the name MSI. Malware comes
+  in this way. Isolate the computer.
+references:
+- https://thedfirreport.com/2025/09/29/from-a-single-click-how-lunar-spider-enabled-a-near-two-month-intrusion/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1218.011
+- attack.t1218.007
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|endswith: \rundll32.exe
+    ParentImage|endswith: \msiexec.exe
+    CommandLine|re: (?i)\\(?:AppData\\(?:Roaming|Local(?!\\Temp\\(?:MSI|\{)))|Users\\Public|ProgramData)\\[^,\"]*\.(?!tmp)[a-z0-9_]{2,4}\"?\s*,
+  own:
+    CommandLine|contains: zzzzInvokeManagedCustomActionOutOfProc
+  condition: s and not own
+falsepositives:
+- None is known
+level: high
+---
+title: Command Window of a Remote Operator
+id: 6e810446-071f-5aa9-925c-d577ebfab69e
+status: experimental
+description: 'The desktop started a command window that first changes the character set to UTF-8 and then goes to drive C. A person does not do this by hand: malware opens such a window for its operator.
+  Isolate the computer.'
+references:
+- https://thedfirreport.com/2025/09/29/from-a-single-click-how-lunar-spider-enabled-a-near-two-month-intrusion/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.execution
+- attack.t1059.003
+- attack.t1219
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: '(?i)\bcmd(?:\.exe)?\"?\s+/K\s+chcp\s+65001\s*&&?\s*[a-z]:'
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Timed Task by Command for a Program in ProgramData
+id: 24a0f61b-14ab-5896-8e96-8c728a74e454
+status: experimental
+description: A command made a scheduled task that starts a program from ProgramData, Public, PerfLogs or a temporary folder at each start or sign-in. Installers make their tasks without this command. Malware
+  comes back in this way. Look at the program.
+references:
+- https://thedfirreport.com/2025/09/29/from-a-single-click-how-lunar-spider-enabled-a-near-two-month-intrusion/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1053.005
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|endswith: \schtasks.exe
+    CommandLine|re: (?i)/create\b.*/tr\s+[\"'\\]*(?:cmd(?:\.exe)?\s+/c\s+)?[\"'\\]*(?:[a-z]:\\(?:ProgramData|Users\\Public|PerfLogs|Windows\\Temp|Temp)|%(?:ALLUSERSPROFILE|PROGRAMDATA|PUBLIC|TEMP|TMP)%)\\
+  when:
+    CommandLine|re: (?i)/sc\s+[\"']?(?:onstart|onlogon|minute|onidle)
+  condition: s and when
+falsepositives:
+- A tool of the IT team
+level: medium
+---
+title: Large Network Scanned From Windows by Command
+id: 30dbcd01-699e-52d8-a500-8db68d34b2e9
+status: experimental
+description: A command scanned a network with 256 or more addresses for open ports. An attacker does this to find the next computers. It is also a tool of administrators. Ask the person.
+references:
+- https://thedfirreport.com/2025/09/29/from-a-single-click-how-lunar-spider-enabled-a-near-two-month-intrusion/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1046
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\b(?:\d{1,3}\.){3}\d{1,3}/(?:8|9|1\d|2[0-4])\b
+    Image|re: (?i)\\(?:nmap|rustscan|masscan|zmap|naabu|fscan\w*|gogo\w*|kscan\w*|portscan\w*|nbtscan|s5?scan\w*)[^\\]*\.exe$
+  condition: s
+falsepositives:
+- A check of the network by an administrator
+level: medium
+---
+title: Command of a Tool That Empties the Password of a Domain Controller
+id: 61711e13-953f-5890-8203-350c58264134
+status: experimental
+description: 'The command has the form of a tool for the hole CVE-2020-1472 (Zerologon): address, name of the domain controller, domain, account, and a command to run. It sets the password of the domain
+  controller to nothing. Isolate the computer and check the domain controller now.'
+references:
+- https://thedfirreport.com/2025/09/29/from-a-single-click-how-lunar-spider-enabled-a-near-two-month-intrusion/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.lateral-movement
+- attack.t1210
+- attack.t1068
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)\.exe\"?\s+(?:\d{1,3}\.){3}\d{1,3}\s+[\w-]{1,15}\$?\s+[\w-]+(?:\.[\w-]+)+\s+[\w.-]+\s+-c\s
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Settings of a Copy Program Written to a Shared Folder
+id: 151ee4bc-6b09-5006-8424-bd98406783c5
+status: experimental
+description: 'A file with the settings of rclone was written to ProgramData, Public, PerfLogs or a temporary folder. Attackers copy this program and its settings there to take data out of the network. The
+  file holds the address of their server: save it.'
+references:
+- https://thedfirreport.com/2025/09/29/from-a-single-click-how-lunar-spider-enabled-a-near-two-month-intrusion/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+- attack.t1048
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection:
+    TargetFilename|re: (?i)\\(?:ProgramData|Users\\Public|PerfLogs|Windows\\Temp|Temp)\\(?:[^\\]+\\)?rclone[^\\]*\.(?:conf|exe|zip)$
+  condition: selection
+falsepositives:
+- A backup with rclone that an administrator made
+level: medium
+---
+title: Script Started From the Top of a Shared Folder
+id: 7476797e-3e04-5431-86f8-39f7c0cb3c03
+status: experimental
+description: A script ran directly from ProgramData, Public or PerfLogs, not from the folder of a product. Attackers put their scripts there because each account can write there. Read the script.
+references:
+- https://thedfirreport.com/2025/09/29/from-a-single-click-how-lunar-spider-enabled-a-near-two-month-intrusion/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1059.005
+- attack.t1059.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|re: (?i)\\(?:wscript|cscript|cmd|powershell|pwsh)\.exe$
+    CommandLine|re: (?i)(?:^|[\s\"'=])[a-z]:\\(?:ProgramData|Users\\Public(?:\\(?:Music|Videos|Pictures|Documents|Downloads|Libraries))?|PerfLogs)\\[^\\\s\"']+\.(?:vbs|vbe|jse?|wsf|bat|cmd|ps1)\b
+  condition: selection
+falsepositives:
+- A script that the IT team distributes
+level: medium
+---
+title: Sign-in From a Computer With the Name of a Rented Server
+id: f08c0923-6c44-58e3-89b7-2a64f6a986e2
+status: experimental
+description: The computer that signed in has a name that companies for rented servers give, for example VPS2DAY-32220LE or vmi1234567. Attackers work on such servers, and the name shows up when they come
+  through a tunnel. If the company does not use them, close the account.
+references:
+- https://thedfirreport.com/2025/09/29/from-a-single-click-how-lunar-spider-enabled-a-near-two-month-intrusion/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1078
+- attack.t1021.001
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID:
+    - 4624
+    - 4625
+    - 4648
+    - 4776
+    - 4778
+  n:
+    WorkstationName|re: (?i)^\\*(?:vps\d*(?:day)?|vds\d*|vmi\d{5,}|rdp-?vps|vps-?rdp|hostinger|contabo|hetzner|ovh-?vps)[-_\w]*$
+  o:
+    Workstation|re: (?i)^\\*(?:vps\d*(?:day)?|vds\d*|vmi\d{5,}|rdp-?vps|vps-?rdp|hostinger|contabo|hetzner|ovh-?vps)[-_\w]*$
+  q:
+    ClientName|re: (?i)^(?:vps\d*(?:day)?|vds\d*|vmi\d{5,}|hostinger|contabo)[-_\w]*$
+  condition: s and (n or o or q)
+falsepositives:
+- A company that has rented servers with their first names
+level: medium
+---
+title: Developer Program of Windows Started Without a Task
+id: 05bbd772-94bf-533c-8827-f99dd4d3e2a3
+status: experimental
+description: A program for developers that is part of Windows (RegAsm, InstallUtil, MSBuild and others) started without a file to work on, from a command window or a program of a user. Alone it does nothing.
+  Malware starts it and puts its own code into it. Look at the connections of this program.
+references:
+- https://thedfirreport.com/2025/09/08/blurring-the-lines-intrusion-shows-connection-with-three-major-ransomware-gangs/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1055.012
+- attack.t1127.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|re: (?i)\\(?:RegAsm|RegSvcs|InstallUtil|AddInProcess(?:32)?|AddInUtil|AppLaunch|vbc|csc|jsc|MSBuild|cvtres|aspnet_compiler|CasPol|ilasm|ngen)\.exe$
+    CommandLine|re: (?i)^\"?(?:[a-z]:\\[^\"]*\\)?[\w]+(?:\.exe)?\"?\s*$
+  own:
+    ParentImage|re: (?i)\\(?:devenv|MSBuild|dotnet|VBCSCompiler|Code|rider\w*)\.exe$|\\Program Files
+  dir:
+    CurrentDirectory|re: (?i)\\(?:src|source|repos?|git|projects?|build|work(?:space)?|agent)\\
+  condition: s and not own and not dir
+falsepositives:
+- A developer who starts the program in the folder of a project
+level: medium
+---
+title: Developer Program of Windows Connected to an Unusual Port
+id: 8570cc32-1e8d-5698-9da7-7cdccdf19c75
+status: experimental
+description: A program for developers that is part of Windows (RegAsm, InstallUtil, MSBuild and others) connected to a public address, but not to a port for web pages. These programs do not do this. Malware
+  runs inside of them. Isolate the computer.
+references:
+- https://thedfirreport.com/2025/09/08/blurring-the-lines-intrusion-shows-connection-with-three-major-ransomware-gangs/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.defense-evasion
+- attack.t1571
+- attack.t1055.012
+logsource:
+  category: network_connection
+  product: windows
+detection:
+  s:
+    Image|re: (?i)\\(?:RegAsm|RegSvcs|InstallUtil|AddInProcess(?:32)?|AddInUtil|AppLaunch|vbc|csc|jsc|MSBuild|cvtres|aspnet_compiler|CasPol|ilasm|ngen)\.exe$
+    DestinationPort|re: ^\d+$
+  web:
+    DestinationPort:
+    - 80
+    - 443
+    - 8080
+    - 53
+  private:
+    DestinationIp|cidr:
+    - 10.0.0.0/8
+    - 127.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+    - 100.64.0.0/10
+    - fc00::/7
+    - fe80::/10
+    - ::1/128
+  condition: s and not web and not private
+falsepositives:
+- None is known
+level: high
+---
+title: File Got a Date in the Future
+id: 8620a859-f3f6-5208-be50-94749376600d
+status: experimental
+description: A program gave a file a date that is years in the future. Attackers do this so that the file does not show in a search by time. Read the file and look at the program.
+references:
+- https://thedfirreport.com/2025/09/08/blurring-the-lines-intrusion-shows-connection-with-three-major-ransomware-gangs/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.006
+logsource:
+  category: file_change
+  product: windows
+detection:
+  selection:
+    CreationUtcTime|re: ^(?:20[3-9]\d|2[1-9]\d\d)-
+  condition: selection
+falsepositives:
+- A computer with a wrong clock
+level: medium
+---
+title: Password Manager Read by a Script on Windows
+id: 47a159be-6a8c-505f-8776-5a55696c716e
+status: experimental
+description: A script asked the command line tool of a password manager for passwords. A person starts this tool by hand; worms in software packages start it from a script. Make sure that the script belongs
+  to a project of the company. If not, change the passwords in this safe.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.005
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  what:
+    CommandLine|re: (?i)(?:^|[\s\"'\\/])(?:(?:op|bw)(?:\.exe)?\"?\s+(?:item|items|list|get|read|export|vault|document)\b|(?:pass|gopass|lpass)(?:\.exe)?\"?\s+(?:show|ls|list|export|find|grep)\b)
+  by:
+    ParentImage|re: (?i)(?:^|[\\/])(?:node|bun|deno|python[\d.]*|npm|npx)(?:\.exe)?$
+  condition: what and by
+falsepositives:
+- A tool of the company that takes its passwords from the safe
+level: medium
+---
+title: JavaScript File Started From a Data Folder on Windows
+id: 53d5932f-c3e5-5c37-8104-c3c08dfa2df9
+status: experimental
+description: A JavaScript runtime started a file from a data folder of the person, not from a project or from an installed program. Worms in software packages put their second part there. Read the file.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1059.007
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)\b(?:node|bun|deno)(?:\.exe)?[\"']?\s+(?:run\s+)?[\"']?(?:/(?:home/[^/\s]+|root|Users/[^/\s]+)/(?:\.local/share|\.config|\.cache|Library/Caches|Library/Application Support)/[^/]{1,40}/[^/\s\"']+\.[cm]?js|[a-z]:\\Users\\[^\\]+\\AppData\\(?:Local|Roaming)\\(?!npm\\)[^\\]{1,40}\\[^\\\s\"']+\.[cm]?js)\b
+  condition: selection
+falsepositives:
+- A small tool that installs itself in this folder
+level: medium
+---
+title: GitHub Token Read by a Script on Windows
+id: bf63dda7-6b2c-5ec0-847c-0c672939280f
+status: experimental
+description: A script asked the GitHub command line tool for the token of the person. With it, the script can read and change every repository of this person. Worms in software packages do this.
+references:
+- https://unit42.paloaltonetworks.com/monitoring-npm-supply-chain-attacks/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+- attack.t1528
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  what:
+    CommandLine|re: (?i)\bgh(?:\.exe)?\"?\s+auth\s+(?:token|status\s+(?:-t|--show-token))
+  by:
+    ParentImage|re: (?i)(?:^|[\\/])(?:node|bun|deno|python[\d.]*|npm|npx)(?:\.exe)?$
+  condition: what and by
+falsepositives:
+- A tool of the developer that uses the token of gh
 level: medium

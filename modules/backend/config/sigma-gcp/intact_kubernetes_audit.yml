@@ -375,8 +375,10 @@ detection:
     - selfsubjectrulesreviews
     - tokenreviews
     - certificatesigningrequests
+  # Everybody may read the address of the cluster there. To write there is another matter.
   info:
     objectRef.namespace: kube-public
+    verb: [get, list, watch]
   health:
     userAgent|startswith: GoogleHC/
   condition: selection and not open and not info and not health

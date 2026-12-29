@@ -367,6 +367,9 @@ pub fn profiles(ev: &Event) -> Profiles {
     if ev.exact(n!("intact.table_act")).is_some_and(Val::truthy) {    // a small table without a reader of its own (parse/windows.rs)
         add!(out, "server", -, "table");
     }
+    if ev.exact(n!("intact.vm_act")).is_some_and(Val::truthy) {       // an event of vCenter (columns/server_log.rs)
+        add!(out, "server", -, "vcenter");
+    }
     if has!(ev, "attachment", "attachments", "attachment_name", "attachment_names", "AttachmentName", "AttachmentNames")
         && has!(ev, "recipient", "recipients", "recipient_address", "RecipientAddress", "to", "To", "rcpt") {
         add!(out, -, "email", -);
