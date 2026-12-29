@@ -13,11 +13,12 @@ services:
     image: rabbitmq:${RABBITMQ_VERSION:?must be set via modules/iris/.env — see versions.iris_rabbitmq in config.yaml}
     restart: unless-stopped
     healthcheck:
-      # Not before the server has made its .erlang.cookie: run as root on a fresh
-      # volume, rabbitmq-diagnostics creates that file itself (root-owned), the
-      # server can't read it ("eacces"), crashes once and the first `compose up`
-      # fails "unhealthy" (mssp-demo install, 2026-11-18).
-      test: ["CMD-SHELL", "test -f /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q ping"]
+      # The AMQP port, which opens when the boot is complete. Not
+      # rabbitmq-diagnostics: each run starts its own Erlang VM, Docker does not
+      # stop it at the timeout, and on a busy server the old runs piled up
+      # (2026-12-29). Run as root on a fresh volume it also created the server's
+      # .erlang.cookie, which the server then could not read (2026-11-18).
+      test: ["CMD", "nc", "-z", "127.0.0.1", "5672"]
       interval: 10s
       timeout: 10s
       retries: 6
