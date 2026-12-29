@@ -37,6 +37,7 @@ def _filter_supported(cd):
 
 CASE_TYPE = "case"
 BASELINE_TYPE = "fusion_baseline"
+_CASE_ROWS = (CASE_TYPE, BASELINE_TYPE)      # bookkeeping, never a run a case can own
 DEFAULT_CASE_NAME = "Default"
 SYSTEM_CASE_NAME = "System"
 
@@ -974,6 +975,11 @@ def attach_runs(case_id, run_ids) -> tuple[list, list]:
     for rid in run_ids:
         run = get_workflow(rid)
         owner = run.get("case_id") if run else None
+        # A case row has no case_id of its own, so it looked like a free run: deleting
+        # this case then deleted the other case with it.
+        if run and run.get("automation_type") in _CASE_ROWS:
+            rejected.append({"run_id": rid, "owner_case_id": None})
+            continue
         if owner and owner != case_id:
             rejected.append({"run_id": rid, "owner_case_id": owner})
             continue
@@ -1158,7 +1164,8 @@ def delete_case(case_id) -> dict:
     for rid in list(run_ids):
         run = tagged.get(rid) or ws.get_automation_run(rid) or {}
         owner = run.get("case_id")
-        if owner and owner != case_id:
+        # Nor is another case's own row a run of this one, whatever tagged or listed it.
+        if (owner and owner != case_id) or run.get("automation_type") in _CASE_ROWS:
             kept_foreign.append(rid)
             run_ids.remove(rid)
     for rid in run_ids:
