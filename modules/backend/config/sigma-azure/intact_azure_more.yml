@@ -1937,3 +1937,62 @@ correlation:
 falsepositives:
 - A browser that says it is a different system
 level: high
+---
+title: One Account Read Many Files Through Microsoft Graph (counted event)
+name: intact_one_account_read_many_files_through_microsoft_graph
+id: b4ceafff-1706-56c2-9a74-b883e157fd62
+status: experimental
+description: 'Counted by: One Account Read Many Files Through Microsoft Graph'
+references:
+- https://www.ontinue.com/resource/from-copilot-to-sharepoint-investigating-token-abuse-following-teams-vishing
+- https://attack.mitre.org/techniques/T1213/002/
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.002
+- attack.t1530
+logsource:
+  product: azure
+  service: intact
+detection:
+  s:
+    intact.cloud: graph
+    intact.ok: 'true'
+    RequestUri|re: (?i)/items/[^/?]+/content|/root:/[^?]+:/content
+  app:
+    intact.app: 'true'
+  condition: s and not app
+level: informational
+---
+title: One Account Read Many Files Through Microsoft Graph
+id: c1f59099-b5dd-55cc-8c23-31669236dec7
+status: experimental
+description: A program took the content of 100 or more different files through Microsoft Graph within an hour, with the sign-in of one person. A person who stole the token of this account can copy the files
+  of the company in this way. Compare the address with the usual one, and end all sessions if it is unknown.
+references:
+- https://www.ontinue.com/resource/from-copilot-to-sharepoint-investigating-token-abuse-following-teams-vishing
+- https://attack.mitre.org/techniques/T1213/002/
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.002
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - intact_one_account_read_many_files_through_microsoft_graph
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 100
+    field: RequestUri
+falsepositives:
+- A program that copies the files of one person to another place
+level: medium

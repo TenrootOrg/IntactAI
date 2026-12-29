@@ -5691,3 +5691,268 @@ detection:
 falsepositives:
 - An administrator who has all rights in any case
 level: high
+---
+title: Command Put Behind the First Line of a Script
+id: 67383166-4c8a-5b18-b721-d80d15717eae
+status: experimental
+description: A command changed a script so that its first line is followed by a new command. The script does its usual work, and the new command starts with it each time. An attacker keeps access in this
+  way. Compare the script with the one of the package.
+references:
+- https://zenodo.org/records/18861762
+- https://attack.mitre.org/techniques/T1546/
+- https://attack.mitre.org/techniques/T1554/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1546
+- attack.t1554
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|endswith:
+    - /sed
+    - /perl
+    CommandLine|re: (?i)\s-\w*i\S*\s.*#!\S{0,40}/.{0,60}/#!.{2,60}(?:\\+n|&)
+  condition: s
+falsepositives:
+- A tool that adds an option to its own scripts
+level: medium
+---
+title: Program of a User Put Before a Known Program
+id: f508de21-3a10-510c-a7a0-1c242c976cb2
+status: experimental
+description: A link in the program folder of a user now has the name of a browser, of ssh or of sudo, but it leads to a different file in the home folder. The user starts that file and does not see a difference.
+  Look at the file, and at the program that made the link.
+references:
+- https://zenodo.org/records/18861762
+- https://attack.mitre.org/techniques/T1574/007/
+- https://attack.mitre.org/techniques/T1036/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1574.007
+- attack.t1036.005
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|endswith: /ln
+    CommandLine|re: (?i)\s-\w*s\w*\s.*(?:/home/[^/\s]+|/root|~|/tmp|/var/tmp|/dev/shm)/\S+\s+\S*/(?:\.local/bin|bin|\.bin)/(?:firefox|chrome|google-chrome|chromium|thunderbird|sudo|su|ssh|scp|passwd|login|gpg|curl|wget|ls|ps|bash|sh)$
+  condition: s
+falsepositives:
+- A person who keeps a newer version in the home folder
+level: medium
+---
+title: Program Downloaded Without Encryption Into a Program Folder of a User
+id: 987926fc-44e1-5eaf-b3f0-15c957758b18
+status: experimental
+description: curl or wget saved a file from an address without https directly into a folder where the programs of a user are. Malware comes to a Linux computer in this way. Find out what the file is and
+  who gave the address.
+references:
+- https://zenodo.org/records/18861762
+- https://attack.mitre.org/techniques/T1105/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1105
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|endswith:
+    - /curl
+    - /wget
+    CommandLine|re: (?i)\s(?:-\w*o|--output|--output-document)[\s=]?(?:/home/[^/\s]+|/root|~)/\.(?:local/(?:bin|share)|config|cache|bin)/
+  tls:
+    CommandLine|contains:
+    - https://
+    - localhost
+    - 127.0.0.1
+    - file://
+  condition: s and not tls
+falsepositives:
+- An internal server that has no certificate
+level: medium
+---
+title: Archive From a Temporary Folder Unpacked Into a System Program Folder
+id: f39661b6-943b-5889-b19a-410918514a78
+status: experimental
+description: An archive from a temporary folder was unpacked directly into a folder with the programs of the system. Packages come through the package manager, and own programs go to /usr/local or /opt.
+  An attacker puts a file with a harmless name there. Compare the new files with the list of the package manager.
+references:
+- https://zenodo.org/records/18861762
+- https://attack.mitre.org/techniques/T1036/005/
+- https://attack.mitre.org/techniques/T1543/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1036.005
+- attack.t1543
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|endswith:
+    - /tar
+    - /unzip
+    - /bsdtar
+    - /sudo
+    CommandLine|re: (?i)(?:tar|unzip)\s.*(?:/tmp|/var/tmp|/dev/shm)/\S+\s.*(?:-C\s*|--directory[= ]|-d\s+)(?:/usr)?/(?:s?bin|lib|lib64|lib/systemd\S*)/?(?:\s|$)
+  condition: s
+falsepositives:
+- An administrator who installs a program by hand
+level: medium
+---
+title: Sign-in as Root on the Same Computer With a Key
+id: 0092f311-7aec-5fb6-89a0-f872a1bbe2ce
+status: experimental
+description: Somebody used ssh with a key to become root on the same computer. An attacker who finds a private key tries this first. Remove the key from the list of root, and look at where the key was read.
+references:
+- https://zenodo.org/records/18861762
+- https://attack.mitre.org/techniques/T1078/003/
+- https://attack.mitre.org/techniques/T1552/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.credential-access
+- attack.t1078.003
+- attack.t1552.004
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|endswith: /ssh
+    CommandLine|re: (?i)\s-i\s*\S+.*\s(?:root@(?:localhost|127\.0\.0\.1|::1)|(?:localhost|127\.0\.0\.1)\s.*-l\s*root|-l\s*root\s.*(?:localhost|127\.0\.0\.1))(?:\s|$)
+  condition: s
+falsepositives:
+- A management tool that connects to its own computer
+level: medium
+---
+title: Package of an Own Package Server Taken Apart
+id: 0680746f-c176-5eda-b314-89db1c5ef570
+status: experimental
+description: A package in the folder of a web server was unpacked with its control scripts. This is how a person changes a package before it is built again. Each computer that installs from this server
+  then runs the change. Compare the packages on the server with their source.
+references:
+- https://zenodo.org/records/18861762
+- https://attack.mitre.org/techniques/T1195/002/
+- https://attack.mitre.org/techniques/T1072/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1195.002
+- attack.t1072
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|endswith:
+    - /dpkg-deb
+    - /rpm2cpio
+    - /rpmrebuild
+    - /sudo
+    CommandLine|re: (?i)(?:dpkg-deb\s.*(?:-R|--raw-extract)|rpm2cpio|rpmrebuild)\s.*(?:/var/www|/srv/(?:www|http|repo)|/usr/share/nginx)/\S+\.(?:deb|rpm)
+  condition: s
+falsepositives:
+- The person who looks after the packages
+level: medium
+---
+title: Data Folder of a Server Deleted by Command
+id: 2b39cbd3-23db-538f-8ef1-40581ed80b8f
+status: experimental
+description: 'A command deleted a whole data folder: the files of a database, or everything on a shared disk. Attackers do this before they ask for money, or to do damage. Stop further writing to the disk,
+  and make sure that a backup exists.'
+references:
+- https://zenodo.org/records/18861762
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    Image|endswith:
+    - /rm
+    - /shred
+    - /sudo
+    CommandLine|re: (?i)(?:\brm\s+(?:-\S+\s+)*-\w*r\w*\s|\bshred\s).*?(?:/var/lib/(?:mysql|mariadb|postgres\w*|mongo\w*|elasticsearch|docker|libvirt|redis)|/(?:media|mnt|srv|data|export|nfs|share)(?:/(?:data|share|shares|files|archive|storage))?)/?\*?\s*$
+  condition: s
+falsepositives:
+- A server that is set up again
+level: medium
+---
+title: More Than a Thousand Files Deleted at a Terminal (counted event)
+name: intact_more_than_a_thousand_files_deleted_at_a_terminal
+id: 76ca4a63-f1cc-5da5-970a-7c6398a50656
+status: experimental
+description: 'Counted by: More Than a Thousand Files Deleted at a Terminal'
+references:
+- https://zenodo.org/records/18861762
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: linux
+  service: auditd
+detection:
+  s:
+    type: SYSCALL
+    comm: rm
+    syscall:
+    - '263'
+    - '87'
+    - '84'
+    success: 'yes'
+    tty|startswith: pts
+  condition: s
+level: informational
+---
+title: More Than a Thousand Files Deleted at a Terminal
+id: 3c2b311a-7802-5780-a67f-a0ce6774413e
+status: experimental
+description: The program rm deleted 1000 or more files within 10 minutes, and a person at a terminal had started it. Attackers destroy data in this way. It can also be a clean-up. Ask the person, and check
+  which folder it was before the disk is used again.
+references:
+- https://zenodo.org/records/18861762
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_more_than_a_thousand_files_deleted_at_a_terminal
+  group-by:
+  - auid
+  - tty
+  timespan: 10m
+  condition:
+    gte: 1000
+falsepositives:
+- An administrator who removes an old folder
+level: medium

@@ -7689,3 +7689,184 @@ correlation:
 falsepositives:
 - A tool that makes a list of all computers
 level: medium
+---
+title: Task Scheduler Built a Project File From an Open Folder
+id: 38b14fae-0894-5764-a812-8dbc38d74ac8
+status: experimental
+description: The task scheduler started MSBuild with a project file in ProgramData or in a temporary folder. MSBuild runs the code inside such a file, so that no unknown program appears. A build server
+  keeps its projects in its own folder. Save the project file, isolate the computer, and look for the task that was made before.
+references:
+- https://www.seqrite.com/blog/anatomy-of-a-memory-only-sorry-ransomware-deployment-nemesiis/
+- https://attack.mitre.org/techniques/T1127/001/
+- https://attack.mitre.org/techniques/T1053/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.execution
+- attack.persistence
+- attack.t1127.001
+- attack.t1053.005
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|endswith: \MSBuild.exe
+    ParentImage|endswith:
+    - \svchost.exe
+    - \taskeng.exe
+    CommandLine|re: (?i)[a-z]:\\(?:programdata|windows\\(?:temp|tasks|debug)|temp|perflogs|users\\public|users\\[^\\]+\\appdata)\\[^\"]*\.\w+
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Build Program Started a Tool That Changes Tasks or Services
+id: 5abf37fd-0025-5d15-91ed-b110bb49bff2
+status: experimental
+description: MSBuild started a Windows tool that makes or deletes a task, stops a service, or deletes copies of files. Code that an attacker hides in a project file does this. An installation step of an
+  own project can do it too. Look at the project file and at the program that started MSBuild.
+references:
+- https://www.seqrite.com/blog/anatomy-of-a-memory-only-sorry-ransomware-deployment-nemesiis/
+- https://attack.mitre.org/techniques/T1127/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.execution
+- attack.t1127.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    ParentImage|endswith: \MSBuild.exe
+  a:
+    Image|endswith:
+    - \schtasks.exe
+    - \vssadmin.exe
+    - \wbadmin.exe
+    - \bcdedit.exe
+    - \wevtutil.exe
+  b:
+    Image|endswith:
+    - \net.exe
+    - \net1.exe
+    - \sc.exe
+    - \wmic.exe
+    CommandLine|re: (?i)\b(?:stop|stopservice|delete|config)\b
+  condition: s and (a or b)
+falsepositives:
+- A project that installs its own service
+level: medium
+---
+title: Program With a Changed Windows Name
+id: a2af5a39-d0e3-5fdf-a8b1-63c3b656cee8
+status: experimental
+description: A program has the name of a Windows program with extra letters before the ending, for example svchost.abcde.exe. Windows has no such files. Malware uses this name so that nobody looks at it.
+  Isolate the computer and save the file.
+references:
+- https://www.threatdown.com/blog/from-nemesiis-exploit-to-weaxor-ransomware-in-57-seconds/
+- https://attack.mitre.org/techniques/T1036/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1036.005
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|re: (?i)\\(?:svchost|lsass|csrss|winlogon|services|smss|wininit|spoolsv|taskhostw|conhost|dllhost|rundll32|explorer|sihost|lsaiso)[._-][a-z0-9]{2,12}\.exe$
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Web Server Started a Program With a Window
+id: 8630d27d-4f05-5a7c-ba72-f3be56f67f8d
+status: experimental
+description: The web server IIS started a program that a person uses in a window, for example Notepad. A web server has no screen. Malware starts such a program and then puts its own code into it. Isolate
+  the server, and look for the web request just before.
+references:
+- https://www.threatdown.com/blog/from-nemesiis-exploit-to-weaxor-ransomware-in-57-seconds/
+- https://attack.mitre.org/techniques/T1055/
+- https://attack.mitre.org/techniques/T1190/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1055
+- attack.t1190
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    ParentImage|endswith:
+    - \w3wp.exe
+    - \httpd.exe
+    - \nginx.exe
+    - \tomcat9.exe
+    - \sqlservr.exe
+    Image|re: (?i)\\(?:notepad|calc|mspaint|wordpad|write|explorer|charmap|magnify|osk|dialer|winver)\.exe$
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Many Documents Got the Same Unknown Second Ending (counted event)
+name: intact_many_documents_got_the_same_unknown_second_ending
+id: 4cb6ca50-869e-513c-8a33-5a77a805a7af
+status: experimental
+description: 'Counted by: Many Documents Got the Same Unknown Second Ending'
+references:
+- https://www.seqrite.com/blog/anatomy-of-a-memory-only-sorry-ransomware-deployment-nemesiis/
+- https://www.threatdown.com/blog/from-nemesiis-exploit-to-weaxor-ransomware-in-57-seconds/
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  category: file_event
+detection:
+  s:
+    TargetFilename|re: (?i)\.(?:docx?|xlsx?|xlsm|pptx?|pdf|csv|rtf|jpe?g|png|bak|sql|mdb|accdb|mdf|ldf|pst|dwg|vmdk|vhdx?)\.[a-z0-9_-]{2,14}$
+  own:
+    TargetFilename|re: (?i)\.(?:gz|zip|7z|rar|tar|bz2|xz|zst|lz4|br|tmp|temp|bak\w*|old|orig|lnk|url|p7[ms]|sig|asc|gpg|pgp|aes|axx|part\w*|filepart|crdownload|download|opdownload|txt|pdf|xml|json|html?|md|log|csv|sha\d*|md5|crc|meta\w*|ini|cfg|lock|lck|cache|map|sw[opx]|thumb\w*|dropbox|sync\w*|ffs_tmp|wbk|import|properties|meta|yml|yaml|jpe?g|png|webp|gif|svg|ico|avif|docx?|xlsx?|pptx?|deleted|trash\w*|recycle\w*|new|copy|backup|save|sav|prev|torrent|aspx?|php|js|ts|css|py|cs|vb|resx|v?\d+|user\w*|attr\w*|identifier|config|template|dist|sample|example|r\d+|z\d+|\d{3})$
+  condition: s and not own
+level: informational
+---
+title: Many Documents Got the Same Unknown Second Ending
+id: 81c0a93b-1c19-5c2a-8f7b-5091343f7047
+status: experimental
+description: One account wrote 25 or more documents within 10 minutes whose name now has the same second ending, for example report.xlsx.rox. Ransomware does this with each file that it encrypts. Isolate
+  the computer first. Then find the program that did it.
+references:
+- https://www.seqrite.com/blog/anatomy-of-a-memory-only-sorry-ransomware-deployment-nemesiis/
+- https://www.threatdown.com/blog/from-nemesiis-exploit-to-weaxor-ransomware-in-57-seconds/
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+correlation:
+  type: value_count
+  rules:
+  - intact_many_documents_got_the_same_unknown_second_ending
+  group-by:
+  - User
+  - intact.new_end
+  timespan: 10m
+  condition:
+    gte: 25
+    field: TargetFilename
+falsepositives:
+- A program of the company that encrypts files before it sends them
+level: high

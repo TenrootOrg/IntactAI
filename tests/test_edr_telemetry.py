@@ -172,5 +172,22 @@ class CrowdStrikeAndElastic(unittest.TestCase):
         self.assertEqual(["Sticky Key Like Backdoor Usage - Registry"], titles(row))
 
 
+class SameNewEnding(unittest.TestCase):
+    """Ransomware gives each file ONE new ending; a folder with many kinds of second endings is ordinary."""
+    TITLE = "Many Documents Got the Same Unknown Second Ending"
+
+    def found(self, ending):
+        rows = [{"Timestamp": f"2026-12-20T10:00:{i:02}Z", "DeviceName": "ws1", "ActionType": "FileRenamed", "FileName": f"a{i}.xlsx.{ending(i)}",
+                 "FolderPath": f"D:\\Data\\a{i}.xlsx.{ending(i)}", "InitiatingProcessFolderPath": "C:\\Users\\ann\\x.exe", "InitiatingProcessAccountName": "ann"} for i in range(30)]
+        read = X._read_piece("c", "r", "\n".join(map(json.dumps, rows)), lambda *a, **k: None, use_model=False)[0]
+        return self.TITLE in {r["n"].get("rule") for r in read}
+
+    def test_one_ending(self):
+        self.assertTrue(self.found(lambda i: "rox"))
+
+    def test_many_endings(self):
+        self.assertFalse(self.found(lambda i: f"q{chr(97 + i % 15)}x"))
+
+
 if __name__ == "__main__":
     unittest.main()

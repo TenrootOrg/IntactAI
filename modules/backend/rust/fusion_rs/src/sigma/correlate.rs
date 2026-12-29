@@ -32,7 +32,11 @@ pub fn seen(rules: &Rules, ev: &Event, p: Profiles) -> Vec<Seen> {
                 Some(lower(&v.to_text()).into())
             }
         };
-        let mut group: Vec<Box<str>> = c.group_by[base].iter().map(|f| ev.get(f).map_or("".into(), |v| v.to_text().into())).collect();
+        let mut group: Vec<Box<str>> = c.group_by[base].iter().map(|f| match &*f.raw {
+            // The ending of the written file: ransomware gives each file the same new one.
+            "intact.new_end" => ev.get(super::event::name("TargetFilename")).map_or("".into(), |v| lower(v.to_text().rsplit('.').next().unwrap_or("")).into()),
+            _ => ev.get(f).map_or("".into(), |v| v.to_text().into()),
+        }).collect();
         if c.chain.is_some() {
             // Rows that name nothing have nothing in common.
             if group.iter().any(|g| g.is_empty() || &**g == "-") {
