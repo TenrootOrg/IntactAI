@@ -1460,7 +1460,7 @@ description: A workload asked the cluster for a token of a service account in th
 references:
 - https://blog.qualys.com/product-tech/2026/08/26/hugging-face-ai-agent-intrusion-qualys-detection-mapping
 - https://kubernetes.io/docs/reference/kubernetes-api/authentication-resources/token-request-v1/
-author: Intact.AI
+author: Qualys (condition adapted by Intact.AI)
 date: '2026-12-28'
 tags:
 - attack.credential-access
@@ -1502,7 +1502,7 @@ description: The account of a cluster node was used by a script program. The nod
 references:
 - https://blog.qualys.com/product-tech/2026/08/26/hugging-face-ai-agent-intrusion-qualys-detection-mapping
 - https://attack.mitre.org/techniques/T1550/001/
-author: Intact.AI
+author: Qualys (condition adapted by Intact.AI)
 date: '2026-12-28'
 tags:
 - attack.credential-access

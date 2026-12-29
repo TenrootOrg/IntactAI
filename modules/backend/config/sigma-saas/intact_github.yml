@@ -873,3 +873,57 @@ detection:
 falsepositives:
 - None is known
 level: high
+---
+title: GitHub Run of a Workflow Deleted
+id: 7f544968-de2f-5ba0-899f-755d7636bc25
+status: experimental
+description: A person deleted the run of a workflow, and its log is lost with it. A run is seldom deleted by hand. Attackers do this after a run showed them the secrets of a repository. Look for the change
+  of the workflow before this moment.
+references:
+- https://www.stepsecurity.io/blog/redis-ci-account-compromise-timeline
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+logsource:
+  product: github
+  service: intact
+detection:
+  s:
+    intact.event: workflows.delete_workflow_run
+  bot:
+    intact.actor|re: (?i)\[bot\]$|^github-actions
+  condition: s and not bot
+falsepositives:
+- An action that cleans old runs with the token of a person
+level: medium
+---
+title: GitHub Workflow Named After the Theft of Secrets
+id: 853f9f9f-3ca8-5589-b3db-9b925a0ac319
+status: experimental
+description: The name or the branch of a workflow speaks of secrets that are read out, for example "secret-audit" or "dump-env". Attackers with a stolen account add such a workflow, and it writes all secrets
+  of the repository to its log. Read the workflow, and replace the secrets if it ran.
+references:
+- https://www.stepsecurity.io/blog/redis-ci-account-compromise-timeline
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552
+- attack.t1195.002
+logsource:
+  product: github
+  service: intact
+detection:
+  s:
+    intact.event|startswith: workflows.
+  b:
+  - saas.headbranch|re: (?i)(?:secret|cred|token|env|key)s?[-_ ]?(?:audit|dump|exfil|steal|leak|extract|grab|print)|(?:dump|exfil|steal|leak|extract|grab|print)[-_ ]?(?:all[-_ ])?(?:secret|cred|token|env|key)s?\b
+  - saas.name|re: (?i)(?:secret|cred|token|env|key)s?[-_ ]?(?:dump|exfil|steal|leak|extract|grab)|(?:dump|exfil|steal|leak|extract|grab)[-_ ]?(?:all[-_ ])?(?:secret|cred|token|env|key)s?\b
+  scan:
+    saas.name|re: (?i)scan|detect|gitleaks|trufflehog|prevent|check
+  condition: s and b and not scan
+falsepositives:
+- A test of the own security team
+level: medium

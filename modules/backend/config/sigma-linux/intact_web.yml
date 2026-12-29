@@ -1997,3 +1997,88 @@ detection:
 falsepositives:
 - The owner of the device uses this page
 level: medium
+---
+title: Docker Took a Command Through an Open Port
+id: 3bff9cb1-dd61-5f6e-bf45-a386d083d4a0
+status: experimental
+description: The service of Docker answered a request that makes a container, runs a command in one or puts a file into one. Whoever can send this controls the whole machine, because a container can get
+  all its disks. Close the port, and look for containers that nobody knows.
+references:
+- https://attack.mitre.org/techniques/T1610/
+- https://github.com/boredchilada/cyfar-detections
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1610
+- attack.t1609
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  s:
+    intact.web|re: (?i)^/(?:v\d\.\d+(?:\.\d+)?(?:/|%2f)(?:libpod(?:/|%2f))?)?(?:containers(?:/|%2f)create|containers(?:/|%2f)[^/?%]+(?:/|%2f)(?:exec|start|archive\?.*path=)|exec(?:/|%2f)[0-9a-f]{12,64}(?:/|%2f)start|volumes(?:/|%2f)create|images(?:/|%2f)create\?)
+  m:
+    cs-method:
+    - POST
+    - PUT
+  ok:
+    intact.web_ok: 'true'
+  condition: s and m and ok
+falsepositives:
+- A server that builds containers for other machines of the company
+level: high
+---
+title: Command Sent to the Control Panel of a Web Host
+id: 292725a6-9709-50c7-b865-01956d4d3255
+status: experimental
+description: A request asked the control panel cPanel/WHM to run a command (scripts/exec). The panel has no such function for customers. The attacker already has a session of the panel or uses a hole in
+  it. Close the session, and read the files that changed.
+references:
+- https://attack.mitre.org/techniques/T1190/
+- https://github.com/boredchilada/cyfar-detections
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059.004
+logsource:
+  product: server
+  service: web
+detection:
+  s:
+    intact.web|re: (?i)^/(?:cpsess\d+/)?(?:json|xml)-api/scripts/exec(?:[/?]|$)
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Message for the Configuration Sent to an Ivanti Sentry
+id: ccc456d3-9f5b-584a-9a64-4e41771d522e
+status: experimental
+description: A request went to the internal address with which an Ivanti Sentry takes its configuration (handleMessage). Attackers send commands of the system there without a sign-in. Look at the programs
+  that the device started after it, and install the newest version.
+references:
+- https://attack.mitre.org/techniques/T1190/
+- https://github.com/boredchilada/cyfar-detections
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  s:
+    intact.web|re: (?i)^/mics/api/v\d/sentry/mics-config/handleMessage
+  m:
+    cs-method: POST
+  condition: s and m
+falsepositives:
+- The management server of the same maker
+level: high

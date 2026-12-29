@@ -9,6 +9,13 @@ use crate::value::Row;
 lazy_re!(WINDOWS, r#"^\s*"?(?:[^"\s]*\\)?cmd(?:\.exe)?"?\s+(?:/[^\s/]+\s*)*?/[ckr]\s*(.+)$"#, I);
 lazy_re!(UNIX, r"^\s*(?:\S*/)?(?:ba|da|z|k|a)?sh\s+(?:-\w+\s+)*?-\w*c\s+(.+)$");
 lazy_re!(WINDIR, r"^%(?:systemroot|windir)%", I);
+lazy_re!(SHORT, r"\\PROGRA~([123])\\", I);
+lazy_re!(SPLIT, r#"([A-Za-z][\w-]*)"(\w+)"(\w*)"#);
+lazy_re!(EMPTY, r#"(\w)""\b"#);
+lazy_re!(TICK, r"`([A-Za-z])");
+lazy_re!(CARET, r"\^([\w/-])");
+lazy_re!(CALLED, r#"[&.]\s*\(\s*['"]([\w-]+)['"]\s*\)"#);
+lazy_re!(JOINED, r#"'\s*\+\s*'|"\s*\+\s*""#);
 /// Words of the shell itself: no program starts
 const BUILT_IN: &[&str] = &["dir", "echo", "copy", "del", "erase", "type", "move", "ren", "rename", "set", "cd", "chdir", "md", "mkdir", "rd", "rmdir", "if", "for", "exit", "ver",
     "pushd", "popd", "title", "cls", "rem", "test", "[", "export", "source", ".", "exec", "eval", "while", "do", "then", "fi", "done", "true", "false", "umask", "trap", "wait"];
@@ -73,22 +80,56 @@ fn program(cmd: &str, windows: bool) -> Option<(String, &str)> {
     Some((if name.contains('\\') { name } else { format!("\\{name}") }, cmd))
 }
 
-/// The rows of the programs that this shell was told to start: the row itself with their name and command
+/// The line as Windows runs it, when it was written so that a search does not find its words: Clear-Event"Log", Cle`ar,
+/// c^md, 'Clear-'+'EventLog', C:\PROGRA~3\. `None`: it was written in the usual way.
+fn as_run(line: &str, powershell: bool) -> Option<String> {
+    if !line.contains(['"', '^', '~', '`', '+']) {
+        return None;
+    }
+    let mut s = SHORT.sub(line, |m| match m.get(1) {
+        Some("1") => r"\Program Files\".into(),
+        Some("2") => r"\Program Files (x86)\".into(),
+        _ => r"\ProgramData\".into(),
+    });
+    s = SPLIT.sub(&s, |m| [1, 2, 3].iter().filter_map(|i| m.get(*i)).collect::<String>());
+    s = EMPTY.sub(&s, |m| m.get(1).unwrap_or("").to_string());
+    if powershell {
+        s = TICK.sub(&s, |m| m.get(1).unwrap_or("").to_string());
+        s = JOINED.sub(&s, |_| String::new());
+        s = CALLED.sub(&s, |m| m.get(1).unwrap_or("").to_string());
+    } else {
+        s = CARET.sub(&s, |m| m.get(1).unwrap_or("").to_string());
+    }
+    (s != line).then_some(s)
+}
+
+/// The rows of the programs that this shell was told to start: the row itself with their name and command. Before them
+/// the row with its own command in the usual spelling, when it had another one.
 pub fn rows(ev: &Event) -> Vec<Row> {
     let image = ev.get(n!("Image"));
     let image = text(image.as_deref());
     let file = image.rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches('"');
     let windows = file.eq_ignore_ascii_case("cmd.exe") || file.eq_ignore_ascii_case("cmd");
-    if !windows && !matches!(file, "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash") {
+    let unix = matches!(file, "sh" | "bash" | "dash" | "zsh" | "ksh" | "ash");
+    let program_of_windows = windows || file.len() > 4 && file.is_char_boundary(file.len() - 4) && file[file.len() - 4..].eq_ignore_ascii_case(".exe");
+    if !program_of_windows && !unix {
         return Vec::new();
     }
     let line = ev.get(n!("CommandLine"));
-    let line = text(line.as_deref());
+    let mut line = text(line.as_deref());
     if line.len() > LONGEST {
         return Vec::new();
     }
-    let Some(m) = (if windows { &WINDOWS } else { &UNIX }).search(&line) else { return Vec::new() };
-    commands(bare(m.get(1).unwrap_or(""))).into_iter().filter_map(|c| program(c, windows)).map(|(exe, cmd)| {
+    let mut out = Vec::new();
+    let powershell = file.len() >= 4 && (file.eq_ignore_ascii_case("powershell.exe") || file.eq_ignore_ascii_case("pwsh.exe"));
+    if let Some(usual) = Some(&line).filter(|_| program_of_windows).and_then(|l| as_run(l, powershell)) {
+        let mut row = ev.row.clone();
+        row.set("CommandLine", usual.as_str().into());
+        out.push(row);
+        line = usual.into();
+    }
+    let Some(m) = (if windows { &WINDOWS } else { &UNIX }).search(&line).filter(|_| windows || unix) else { return out };
+    out.extend(commands(bare(m.get(1).unwrap_or(""))).into_iter().filter_map(|c| program(c, windows)).map(|(exe, cmd)| {
         let mut row = ev.row.clone();
         for (k, v) in [("ParentImage", &*image), ("ParentCommandLine", &*line), ("Image", &*exe), ("CommandLine", cmd)] {
             row.set(k, v.into());
@@ -102,5 +143,6 @@ pub fn rows(ev: &Event) -> Vec<Row> {
         });
         row.set("OriginalFileName", crate::value::Val::Null);
         row
-    }).collect()
+    }));
+    out
 }

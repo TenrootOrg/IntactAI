@@ -114,6 +114,16 @@ IIS2Bleed / NemesIIS detection kit (three web rules adapted to Sigma in modules/
   License: Apache-2.0
   Source:  https://github.com/BLuef0x27/IIS2Bleed-Nemesiis-detection-kit
 
+CYFAR detections (web rules adapted to Sigma in modules/backend/config/sigma-linux/intact_web.yml)
+  Copyright (c) cyfar-detections contributors
+  License: Apache-2.0
+  Source:  https://github.com/boredchilada/cyfar-detections
+
+RASD (forms of commands judged in modules/backend/config/sigma-linux/intact_windows.yml)
+  Copyright (c) 2026 Ziyad
+  License: MIT
+  Source:  https://github.com/engziyad/RASD
+
 Scanner detection rules (Notion, Slack, Duo, Box, Dropbox and Snowflake rules adapted to Sigma in modules/backend/config/sigma-saas)
   Copyright (c) Scanner, Inc.
   License: Apache-2.0

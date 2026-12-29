@@ -247,6 +247,8 @@ class OrdinaryForms(unittest.TestCase):
         "1dd05363": ("mofcomp.exe storagewmi.mof", "mofcomp.exe C:\\Users\\Public\\a.mof"),
         "ce72ef99": ("net stop w3svc /y", "net stop WinDefend /y"),
         "ba3f5c1b": (("logman.exe", "logman create api t -exe c:\\w\\notepad.exe -mods advapi32.dll"), ("powershell.exe", "powershell [Win32]::VirtualAlloc(0, 4096)")),
+        "24c8392b": ('schtasks /create /tn upd /tr "C:\\Program Files\\Acme\\agent.exe" /sc once /st 23:59', 'schtasks /create /tn upd /tr "C:\\Windows\\System32\\cmd.exe /c a.bat" /sc once /st 23:59'),
+        "17a1be64": ('sc create acme binPath= "C:\\Windows\\System32\\svchost.exe -k acme" start= demand', 'sc create acme binPath= "C:\\Users\\Public\\svchost.exe -k acme" start= demand'),
         "c947b146": ("vssadmin resize shadowstorage /For=C: /On=D: /MaxSize=UNBOUNDED", "vssadmin resize shadowstorage /for=c: /on=c: /maxsize=401MB"),
         "0a13e132": ("auditpol /restore /file:c:\\auditpolicy.csv", "auditpol /clear /y"),
         "05b2aa93": ("reg delete \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\ntds\\parameters\" /v \"Search Time Threshold (msecs)\" /f",

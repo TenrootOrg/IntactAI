@@ -115,7 +115,9 @@ ce72ef99-22f1-43d4-8695-419dcb5d9330:
   when: {CommandLine|re: '(?i)\b(stop|config)\s+"?(w3svc|iisadmin|wsearch|bits)"?(\s+(/y|start=\s*(disabled|demand|auto)))?\s*$'}
 ba3f5c1b-6272-4119-9dbd-0bc8d21c2702:
   why: "Potential WinAPI Calls Via CommandLine -- Windows' own tools for traces and system files name a library or a function"
-  when: {Image|endswith: ["\\logman.exe", "\\sfc.exe", "\\tasklist.exe", "\\wpr.exe"]}
+  when:
+    - {Image|endswith: ["\\logman.exe", "\\sfc.exe", "\\tasklist.exe", "\\wpr.exe"]}
+    - {CommandLine|re: '(?i)\brundll32(\.exe)?"?\s+advapi32(\.dll)?,\s*ProcessIdleTasks\s*$'}
 c947b146-0abc-4c87-9c64-b17e9d7274a2:
   why: "Shadow Copies Deletion Using Operating Systems Utilities -- more space for shadow copies (little space deletes them)"
   when: {CommandLine|re: '(?i)resize\s+shadowstorage\s.*maxsize=(unbounded|[1-9]\d%|[1-9]\d+\s*gb|[1-9]\d*\s*tb)'}
@@ -230,3 +232,12 @@ fdd1bfb5-f60b-4a35-910e-f36ed3d0b32f:
   why: "Exploit Framework User Agent -- the short name that many small programs send"
   when: {c-useragent|re: '^Mozilla/5\.0$'}
   level: medium
+24c8392b-aa3c-46b7-a545-43f71657fe98:
+  why: "Suspicious Schtasks Schedule Types -- an installed program or a program of Windows started once or at a sign-in"
+  level: medium
+  when: {CommandLine|re: '(?i)/tr\s+[\\"'']*[a-z]:\\(program files( \(x86\))?\\[^"'']+\.exe|windows\\system32\\\w+\.exe)[\\"'']*(\s+[^"'']*)?["'']*(\s|$)'}
+  unless: {CommandLine|re: '(?i)\b(cmd|powershell|pwsh|mshta|rundll32|regsvr32|wscript|cscript|msiexec|certutil|bitsadmin|curl|msbuild|installutil|wmic|bash|wsl|python\w*|node|java)(\.exe)?\b|\\(temp|appdata|public|downloads|programdata)\\|https?:'}
+17a1be64-8d88-40bf-b5ff-a4f7a50ebcc8:
+  why: "Suspicious New Service Creation -- a service in the shared host of Windows; its library is judged by the registry"
+  level: medium
+  when: {CommandLine|re: '(?i)binpath=?\s*[\\"'']*([a-z]:\\windows|%systemroot%)\\system32\\svchost\.exe\s+-k\s+[\w-]+(\s+-p)?[\\"'']*(\s|$)'}

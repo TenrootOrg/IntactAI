@@ -487,7 +487,7 @@ logsource:
   category: file_event
 detection:
   file:
-    TargetFilename|re: ^(/etc/udev/rules\.d/|/(usr/)?lib/udev/rules\.d/|/etc/update-motd\.d/|/(usr/|etc/|usr/local/)?(lib/)?systemd/(system|user)-generators/|/etc/xdg/autostart/.*\.desktop|/etc/rc\.local|/etc/init\.d/|/etc/ld\.so\.preload|/etc/NetworkManager/dispatcher\.d/|/etc/apt/apt\.conf\.d/)|/\.config/autostart/[^/]*\.desktop
+    TargetFilename|re: ^(/etc/udev/rules\.d/|/(usr/)?lib/udev/rules\.d/|/etc/update-motd\.d/|/(usr/|etc/|usr/local/)?(lib/)?systemd/(system|user)-generators/|/etc/xdg/autostart/.*\.desktop|/etc/rc\.local|/etc/init\.d/|/etc/ld\.so\.preload|/etc/NetworkManager/dispatcher\.d/|/etc/apt/apt\.conf\.d/|/etc/init/[^/]+\.conf$|/usr/lib/yum-plugins/|/etc/dnf/plugins/|/usr/lib/python[\d.]+/site-packages/dnf-plugins/|/(usr/)?lib/dracut/modules\.d/|/etc/dracut\.conf\.d/|/etc/initramfs-tools/(hooks|scripts)/|/etc/default/grub\.d/|/etc/modules-load\.d/|/(etc|usr/share)/polkit-1/rules\.d/|/usr/share/dbus-1/system-services/|/(usr/|usr/local/)?lib/python[\d.]+/(site|dist)-packages/(site|user)customize\.py$)|/\.config/autostart/[^/]*\.desktop|/\.config/systemd/user/[^/]+\.(service|timer)$
   installer:
     Image|endswith:
     - /dpkg
@@ -506,7 +506,9 @@ detection:
     - /tar
     - /rsync
     - /cloud-init
-  condition: file and not installer
+  known:
+    TargetFilename|re: ^/etc/modules-load\.d/(k8s|kubernetes|containerd|cri-?o|docker|podman|calico|cilium|flannel|wireguard|kvm|zfs|vmware|virtualbox|nvidia)[\w-]*\.conf$
+  condition: file and not installer and not known
 falsepositives:
 - An administrator or a configuration tool that adds such a file
 level: medium
@@ -5009,3 +5011,83 @@ detection:
 falsepositives:
 - A quick repair of rights by an administrator
 level: medium
+---
+title: Program That Runs Other Programs Made Setuid
+id: 3143ddea-331d-539d-8267-ca34106e7c1a
+status: experimental
+description: A command gave a shell, an interpreter or a tool such as find the right to run as its owner. If root owns it, every user of the machine can then work as root. No package does this.
+references:
+- https://attack.mitre.org/techniques/T1548/001/
+- https://gtfobins.github.io/
+- https://www.elastic.co/security-labs/threat-command/sequel-on-persistence-mechanisms
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1548.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: \bchmod\s+(?:-\S+\s+)*(?:[2467][0-7]{3}|0[2467][0-7]{3}|[ug]+\+\w*s\w*|\+s)\s+(?:\S+\s+)*\S*/(?:(?:ba|da|z|k|c|a|fi)?sh|busybox|python[\d.]*|perl[\d.]*|ruby[\d.]*|php[\d.]*|node|lua[\d.]*|find|vim?|nano|awk|gawk|nmap|env|cp|tar|less|more|tee|dd|gdb|docker|openssl|xxd|base64|systemctl)(?:\s|$)
+  condition: s
+falsepositives:
+- A lesson or a test of a security team
+level: high
+---
+title: Basic Program of Linux Moved Aside
+id: 046bee7c-0533-5f62-a16a-7f376482cb4b
+status: experimental
+description: A command gave a basic program of Linux a new name. Attackers do this before they put an own program in its place, which hides them or collects passwords and then calls the first one. Compare
+  the program with its package.
+references:
+- https://attack.mitre.org/techniques/T1554/
+- https://www.elastic.co/security-labs/threat-command/sequel-on-persistence-mechanisms
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1554
+- attack.t1036.003
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  s:
+    CommandLine|re: \bmv\s+(?:-\S+\s+)*((?:/usr)?/s?bin/(?:cat|cp|ls|lsof|netstat|ps|ss|top|login|sshd|ssh|sudo|su|passwd|find|grep|id|who|w|last|ifconfig|ip|kill|crontab))\s+\S+
+  back:
+    ParentImage|re: /(?:dpkg|rpm|dpkg-divert)$
+  condition: s and not back
+falsepositives:
+- A repair of the system by an administrator
+level: high
+---
+title: Package Program or Git Started a Shell for a Person
+id: 9ccbc4cb-9f9f-5969-9d55-ab7795d46a12
+status: experimental
+description: A program for packages, or git, started a shell that waits for commands, or one that connects to another machine. A changed plug-in or hook does this each time a person installs or saves something.
+  Read the hooks and plug-ins of this program.
+references:
+- https://attack.mitre.org/techniques/T1546/016/
+- https://www.elastic.co/security-labs/threat-command/sequel-on-persistence-mechanisms
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1546.016
+- attack.t1546
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  p:
+    ParentImage|re: /(?:apt|apt-get|dnf|yum|dpkg|rpm|git|zypper|pacman|udevd|systemd-udevd)$
+  s:
+    CommandLine|re: ^\S*(?:ba|da|z|k)?sh\s+-i\s*$|/dev/tcp/|\bnc\S*\s.*-e\s|\bsetsid\b|import (?:os,)?(?:socket|pty)
+  condition: p and s
+falsepositives:
+- None is known
+level: high

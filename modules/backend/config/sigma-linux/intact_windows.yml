@@ -6067,3 +6067,109 @@ detection:
 falsepositives:
 - A tool for the management of computers that keeps its programs there
 level: medium
+---
+title: Library Started From a Folder of Windows That All Users Can Write
+id: f7289e5a-c210-5ebf-bcfd-49ed59fc7385
+status: experimental
+description: Rundll32 or regsvr32 started a library from a folder inside of Windows where every user can write, for example Tasks or tracing. A search that trusts the Windows folder does not see it, and
+  that is why attackers use these folders. Examine the library.
+references:
+- https://attack.mitre.org/techniques/T1218/011/
+- https://github.com/engziyad/RASD
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1218.011
+- attack.t1574
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  img:
+    Image|re: (?i)\\(?:rundll32|regsvr32|odbcconf|mavinject|regasm|installutil)\.exe$
+  s:
+    CommandLine|re: (?i)\\windows\\(?:tasks|tracing|temp|registration\\crmlog|debug\\wia|system32\\(?:spool\\drivers\\color|spool\\printers|microsoft\\crypto\\rsa\\machinekeys|tasks|com\\dmp|fxstmp)|syswow64\\(?:tasks|com\\dmp|fxstmp))\\[^\s\",]+
+  condition: img and s
+falsepositives:
+- A setup program that unpacks its library in the Temp folder of Windows
+level: high
+---
+title: Service Made for a Program Beside Windows or for a Shell
+id: ee568531-5b9f-5e90-8786-1b16ea527333
+status: experimental
+description: A command made a service that starts a shell, a script host or a program that lies directly in the Windows folder. The programs of Windows and of products have a folder of their own. Tools
+  for remote control by attackers work in this way. Examine the program.
+references:
+- https://attack.mitre.org/techniques/T1543/003/
+- https://github.com/engziyad/RASD
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1543.003
+- attack.t1569.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  sc:
+    CommandLine|re: (?i)(?:\bsc(?:\.exe)?[\"']?\s+(?:\\\\\S+\s+)?(?:create|config)\s.*binpath\s*=|\bnew-service\b.*-b\w*\s)\s*[\\\"']*(?:(?:%systemroot%|%windir%|\$env:windir|[a-z]:\\windows)\\[^\\\"'\s]+\.exe|(?:\S*\\)?(?:cmd|powershell|pwsh|mshta|rundll32|regsvr32|wscript|cscript|bash)(?:\.exe)?[\s\"'])
+  ms:
+    CommandLine|re: (?i)\\rundll32\.exe\s+(?:[a-z]:\\windows\\system32\\|%systemroot%\\system32\\)
+  condition: sc and not ms
+falsepositives:
+- A small service of the company that runs a script
+level: medium
+---
+title: Timed Task Made Through the Task Object of Windows
+id: f7ca86fd-153a-50e5-8ab6-549cf8b6da99
+status: experimental
+description: PowerShell or a script made a timed task with the task object of Windows (Schedule.Service) and not with the usual command. This does not start schtasks.exe, so a search for that program finds
+  nothing. Read the task and the program that it starts.
+references:
+- https://attack.mitre.org/techniques/T1053/005/
+- https://github.com/engziyad/RASD
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1053.005
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|contains: Schedule.Service
+  w:
+    CommandLine|re: (?i)RegisterTask(?:Definition)?\b|\.NewTask\(
+  condition: s and w
+falsepositives:
+- A setup script of the company
+level: medium
+---
+title: Event Log Emptied Through Its Object
+id: 52ccfdcc-5ed5-5e8e-abc4-343b122b00d8
+status: experimental
+description: PowerShell emptied an event log with the object of the log (.Clear or ClearLog) and not with the usual command. The traces before this moment are lost on the computer. Look for a copy in the
+  central log system, and for what happened before.
+references:
+- https://attack.mitre.org/techniques/T1070/001/
+- https://github.com/engziyad/RASD
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)get-(?:event|win)log\b.*\)\s*\.clear\s*\(\s*\)|get-eventlog\b.*\|\s*(?:%|foreach\S*)\s*\{?[^}]*\.clear\s*\(|\bclearlog\s*\(|\[(?:system\.)?diagnostics\.eventlog\]::(?:delete|clear)
+  condition: s
+falsepositives:
+- A test of a program that writes to its own log
+level: high
