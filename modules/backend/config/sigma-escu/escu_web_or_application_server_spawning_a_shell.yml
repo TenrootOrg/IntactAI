@@ -18,7 +18,7 @@ description: 'The following analytic detects instances where Java, or Tomcat
   access, posing a severe threat to the environment.'
 references:
 - https://research.splunk.com/8fdb41ad-091c-4d7a-af1d-9123fe94b539/
-author: Splunk Security Content (Apache-2.0), Michael Haag, Nasreddine Bencherchali, Splunk
+author: Splunk Security Content (Apache-2.0), Michael Haag, Nasreddine Bencherchali, Splunk (condition adapted by Intact.AI)
 tags:
 - attack.t1190
 - attack.t1133
@@ -115,7 +115,9 @@ detection:
     - '*\\WindowsTerminal.exe'
     - '*/mshta.exe'
     - '*\\mshta.exe'
-  condition: ((sel1 and sel2) or (sel3 and sel4))
+  build:
+    ParentCommandLine|re: '(?i)\b(?:npm|npx|yarn|pnpm|bun|corepack|webpack|vite|gulp|grunt|jest|tsc|electron|next|eslint)\b'
+  condition: ((sel1 and sel2) or (sel3 and sel4)) and not build
 level: medium
 x-escu:
   type: TTP

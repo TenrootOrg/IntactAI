@@ -4,6 +4,7 @@ pub mod correlate;
 pub mod edr;
 pub mod engine;
 pub mod event;
+mod inner;
 pub mod parts;
 pub mod pass;
 pub mod pattern;

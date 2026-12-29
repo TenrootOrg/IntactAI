@@ -757,3 +757,26 @@ detection:
 falsepositives:
 - An administrator who became the account of the web server for a repair
 level: high
+---
+title: All Secrets of a Workflow Written to Its Log
+id: 957383c1-8b8f-5623-936e-33b6622543ef
+status: experimental
+description: A build log contains the expression that writes all secrets of the workflow, or the text of a known worm. Replace every secret of this repository.
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: (?i)\btoJSON\(\s*secrets\s*\)|Exiting as russian language detected
+  condition: selection
+falsepositives:
+- None is known
+level: high

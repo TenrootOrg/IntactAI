@@ -789,3 +789,87 @@ detection:
 falsepositives:
 - The hole does not touch the program
 level: low
+---
+title: GitHub Many Repositories Changed by One Account Within 10 Minutes (counted event)
+name: intact_github_many_repositories_changed_by_one_account_within_10_minutes
+id: 0831d7c9-10d2-5a45-bc79-e63d89056b43
+status: experimental
+description: 'Counted by: GitHub Many Repositories Changed by One Account Within 10 Minutes'
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.lateral-movement
+- attack.t1195.002
+- attack.t1072
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event: git.push
+  bot:
+    saas.actorisbot: 'true'
+  app:
+    saas.actor|re: (?i)\[bot\]$|(?:^|-)(?:bot|renovate|dependabot|ci)$
+  condition: selection and not bot and not app
+level: informational
+---
+title: GitHub Many Repositories Changed by One Account Within 10 Minutes
+id: f5bdb5e7-721c-5bb9-a7a7-de19e3b8054b
+status: experimental
+description: 'One account pushed changes to 10 or more repositories within 10 minutes. A person does not work in this way. A worm that has the token of a developer does: it adds its own workflow or package
+  to each repository. Look at the last commits.'
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.lateral-movement
+- attack.t1195.002
+- attack.t1072
+correlation:
+  type: value_count
+  rules:
+  - intact_github_many_repositories_changed_by_one_account_within_10_minutes
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A script of a team that changes all repositories
+level: medium
+---
+title: GitHub Workflow Started From the Branch of a Known Worm
+id: 79ee0282-3cfa-566f-ba7b-14d358a0a526
+status: experimental
+description: A workflow ran on a branch or with a name that worms in software packages use, for example codeql-static-analysis or shai-hulud. The workflow writes all secrets of the repository into a file.
+  Replace the secrets and delete the branch.
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552
+- attack.t1195.002
+logsource:
+  product: github
+  service: intact
+detection:
+  run:
+    intact.event|startswith: workflows.
+  name:
+    saas.headbranch|re: (?i)^(?:refs/heads/)?(?:codeql-static-analysis|shai-hulud.*|add-linter-workflow-.*)$
+  condition: run and name
+falsepositives:
+- None is known
+level: high

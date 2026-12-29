@@ -1395,3 +1395,59 @@ correlation:
 falsepositives:
 - The set-up of an application without its rights
 level: medium
+---
+title: Kubernetes Secrets of Many Namespaces Listed by a Workload (counted event)
+name: intact_kubernetes_secrets_of_many_namespaces_listed_by_a_workload
+id: fa681a82-3b4e-597d-88a0-70d6d256ede9
+status: experimental
+description: 'Counted by: Kubernetes Secrets of Many Namespaces Listed by a Workload'
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1552.007
+- attack.t1613
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: list
+    objectRef.resource: secrets
+    user.username|startswith: 'system:serviceaccount:'
+  own:
+    user.username|re: ^system:serviceaccount:(?:kube-|gke-|gmp-|cert-manager|external-secrets|argocd|flux|openshift-|cattle-|vault|velero|istio-)
+  condition: selection and not own
+level: informational
+---
+title: Kubernetes Secrets of Many Namespaces Listed by a Workload
+id: 63f60952-5567-5475-b298-e39d6efcf662
+status: experimental
+description: The account of one workload listed the secrets of five or more namespaces within 10 minutes. An application needs the secrets of its own namespace only. Replace the secrets that it could read.
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1552.007
+- attack.t1613
+correlation:
+  type: value_count
+  rules:
+  - intact_kubernetes_secrets_of_many_namespaces_listed_by_a_workload
+  group-by:
+  - user.username
+  timespan: 10m
+  condition:
+    gte: 5
+    field: objectRef.namespace
+falsepositives:
+- A controller that manages secrets in all namespaces
+level: medium

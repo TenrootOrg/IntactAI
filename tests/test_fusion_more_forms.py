@@ -446,6 +446,32 @@ class LevelsThatAreNoAlarm(unittest.TestCase):
         self.assertEqual((n["src_ip"], n.get("severity")), ("203.0.113.9", None))
 
 
+class CommandInsideAShell(unittest.TestCase):
+    """An export that has only the shell: the rules ask for the program that it starts"""
+
+    def found(self, command, image=r"C:\Windows\System32\cmd.exe"):
+        return set(rules(rows({"timestamp": "2026-12-01T10:00:00Z", "host": "h1", "EventID": 1, "User": "ann", "Image": image, "CommandLine": command, "ParentImage": r"C:\Windows\explorer.exe",
+                               "Channel": "Microsoft-Windows-Sysmon/Operational" if "\\" in image else "Linux-Sysmon/Operational"})))
+
+    def level(self, *a):
+        out = rows({"timestamp": "2026-12-01T10:00:00Z", "host": "h1", "EventID": 1, "User": "ann", "Image": r"C:\Windows\System32\cmd.exe", "CommandLine": a[0], "ParentImage": r"C:\Windows\explorer.exe",
+                    "Channel": "Microsoft-Windows-Sysmon/Operational"})
+        return out[0]["n"].get("severity")
+
+    def test_each_form_of_the_command(self):
+        for c in ('cmd.exe /c wevtutil cl security', 'cmd.exe /c ""wevtutil.exe cl security""', '"C:\\Windows\\system32\\cmd.exe" /d /s /c "wevtutil cl security"', 'cmd /Q /c echo a & wevtutil cl security',
+                  r'cmd /c %SystemRoot%\System32\wevtutil.exe cl security', 'CMD.EXE /C start wevtutil cl security'):
+            self.assertEqual(self.level(c), "high", c)
+
+    def test_a_word_in_a_text_is_no_program(self):
+        for c in ('cmd.exe /c echo "wevtutil cl security"', 'cmd.exe /c type notes.txt', 'cmd.exe', 'cmd.exe /c "C:\\Program Files\\App\\start.bat"', "cmd.exe /c"):
+            self.assertNotIn(self.level(c), ("medium", "high", "critical"), c)
+
+    def test_a_unix_shell(self):
+        self.assertIn("Home Folder of a Person Deleted by Command", self.found("sh -c rm -rf ~/", "/bin/sh"))
+        self.assertEqual(self.found("sh -c 'cd /srv && ls -l'", "/bin/sh"), set())
+
+
 class PathsAsTheRulesWriteThem(unittest.TestCase):
     def level(self, image, **more):
         return levels(json.dumps({"timestamp": "2026-12-01T10:00:00Z", "host": "h1", "EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Image": image,

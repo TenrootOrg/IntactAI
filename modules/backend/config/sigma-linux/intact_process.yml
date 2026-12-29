@@ -3284,3 +3284,157 @@ detection:
 falsepositives:
 - An application that packs files for its users
 level: medium
+---
+title: Installation of a Package Downloads Another Script Runtime
+id: 05a07002-3f30-5165-86c7-72d30f776d58
+status: experimental
+description: The installation script of a software package downloaded the program Bun. Recent worms in npm packages do this so that their code does not run in Node, where security products look. Make sure
+  that the project itself needs Bun.
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.command-and-control
+- attack.t1195.002
+- attack.t1105
+- attack.t1059.007
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  what:
+    CommandLine|re: (?i)oven-sh/bun/releases|bun\.sh/install
+  by:
+    ParentImage|re: (?:^|[\\/])(?:node|bun|deno|python[\d.]*|npm|npx)(?:\.exe)?$
+  condition: what and by
+falsepositives:
+- A project that uses Bun
+level: medium
+---
+title: GitHub Token Read by a Script
+id: 979c4577-bec9-5722-87a6-f262be8a309f
+status: experimental
+description: A script asked the GitHub command line tool for the token of the person. With it, the script can read and change every repository of this person. Worms in software packages do this.
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+- attack.t1528
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  what:
+    CommandLine|re: \bgh(?:\.exe)?\"?\s+auth\s+(?:token|status\s+(?:-t|--show-token))
+  by:
+    ParentImage|re: (?:^|[\\/])(?:node|bun|deno|python[\d.]*|npm|npx)(?:\.exe)?$
+  condition: what and by
+falsepositives:
+- A tool of the developer that uses the token of gh
+level: medium
+---
+title: Home Folder of a Person Deleted by Command
+id: 620172a1-96d4-5442-8fae-0d96ec2de552
+status: experimental
+description: 'A command deleted the complete home folder. Some worms do this when their stolen token stops to work. Isolate the computer: other computers can have the same program.'
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: (?:^|[\s;&|(/])rm\s+(?:-\S+\s+)*(?:-\w*r\w*f?|-\w*f\w*r|--recursive)\s+(?:-\S+\s+)*(?:~/?\*?|\$HOME/?\*?|\"\$HOME\"/?|/home/[^/\s]+/?\*?|/Users/[^/\s]+/?\*?|/root/?\*?|/home/?\*?)(?:\s|$|;|&|\")
+  condition: selection
+falsepositives:
+- An administrator removes the account of a person who left
+level: high
+---
+title: Memory of Another Program Read Through /proc
+id: cb334a2b-be78-5eae-b866-3a5b72b923de
+status: experimental
+description: A command reads the memory of another program through /proc. Worms in build systems find secrets in the memory of the build program in this way, and attackers find passwords.
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.007
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  selection:
+    CommandLine|re: /proc/(?:\d+|\$\{?\w+\}?|\*|\"?\s*\+)[^\s]*/mem\b
+  own:
+    Image|re: /(?:gdb|gcore|perf|strace|crash|criu)$
+  condition: selection and not own
+falsepositives:
+- A developer who debugs a program
+level: high
+---
+title: Many Files With Access Keys Read Within 5 Minutes (counted event)
+name: intact_many_files_with_access_keys_read_within_5_minutes
+id: 5d4acab2-4701-53ef-a7b7-ff66b9a04b18
+status: experimental
+description: 'Counted by: Many Files With Access Keys Read Within 5 Minutes'
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  read:
+    CommandLine|re: (?i)(?:/\.aws/(?:credentials|config)|/\.azure/(?:accessTokens|msal_token_cache)|/gcloud/(?:credentials\.db|access_tokens\.db|application_default_credentials)|/\.terraform\.d/credentials|/\.kube/config|/\.docker/config\.json|/\.npmrc|/\.pypirc|/\.git-credentials|/\.config/gh/hosts\.yml|/\.vault-token|serviceaccount/token|/\.ssh/id_)
+  tool:
+    Image|re: /(?:cat|cp|tar|zip|head|less|more|base64|xxd|curl|grep|find|scp|rsync|dd|od|strings)$
+  condition: read and tool
+level: informational
+---
+title: Many Files With Access Keys Read Within 5 Minutes
+id: e234e395-00fb-5732-9cc9-92b76b4ee40c
+status: experimental
+description: Commands read four or more different files with access keys (cloud, package registry, cluster, Git, SSH) on one computer within five minutes. A person reads one of them for a purpose. A worm
+  or an attacker reads all of them. Replace all these keys.
+references:
+- https://unit42.paloaltonetworks.com/chaindrop-npm-worm-analysis/
+- https://orca.security/resources/blog/tanstack-npm-supply-chain-worm/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+correlation:
+  type: value_count
+  rules:
+  - intact_many_files_with_access_keys_read_within_5_minutes
+  group-by:
+  - Computer
+  timespan: 5m
+  condition:
+    gte: 4
+    field: CommandLine
+falsepositives:
+- A backup of the settings of a developer
+level: high

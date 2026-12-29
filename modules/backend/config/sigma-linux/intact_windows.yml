@@ -3476,3 +3476,398 @@ correlation:
 falsepositives:
 - A backup or a presentation that somebody takes along
 level: medium
+---
+title: Program in the Profile of a User Started by WMI
+id: 3db5580d-e33e-5567-b32f-f635910d2ae1
+status: experimental
+description: The remote management service of Windows (WMI) started a program that is in the AppData or Public folder of a user. Attackers copy their program there and start it from another computer, or
+  let WMI start it so that the real parent is hidden.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1047
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    ParentImage|endswith: \WmiPrvSE.exe
+    Image|re: (?i)\\Users\\(?:Public\\|[^\\]+\\AppData\\)
+  condition: selection
+falsepositives:
+- A management product that updates a program in the profile of a user
+level: high
+---
+title: Account Added to a Domain Administrator Group by Command
+id: b778cc51-e5bf-5ba3-b8e4-038b8de298ab
+status: experimental
+description: A net command added an account to a group that controls the domain, for example Domain Admins or Enterprise Admins. Ask the person who did it for the change request.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.007
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    CommandLine|re: (?i)\bnet1?(?:\.exe)?\"?\s+group\s+\"?(?:domain admins|enterprise admins|schema admins|administrators|group policy creator owners|dnsadmins)\"?\s.*/add\b
+  condition: selection
+falsepositives:
+- A planned change by an administrator
+level: medium
+---
+title: Remote Desktop Tool Installed as a Service
+id: 7d9c77a7-5a74-53cc-8499-851b01d993ca
+status: experimental
+description: A remote control program that attackers often bring with them (for example RustDesk, MeshAgent, AnyDesk or Supremo) was installed as a service. It gives access without a sign-in through the
+  VPN. Make sure that the IT team uses this product.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.command-and-control
+- attack.t1219
+- attack.t1543.003
+logsource:
+  product: windows
+  service: system
+detection:
+  selection:
+    Provider_Name: Service Control Manager
+    EventID: 7045
+    ImagePath|re: (?i)\b(?:rustdesk|meshagent|anydesk|supremo|ultraviewer|dwagsvc|dwagent|tacticalrmm|simplehelp|remoting_service|getscreen|aeroadmin|ammyy|action1_agent|netbird|tailscaled|pulseway|level-windows)\b
+  condition: selection
+falsepositives:
+- The help desk uses this product
+level: medium
+---
+title: Tunnel to the Internet Installed as a Service
+id: 530ead27-890e-5749-8328-9b4a201e3bfa
+status: experimental
+description: A tunnel program (cloudflared, ngrok, frp, chisel) was installed as a service. It opens a way from the internet into the network that no firewall rule shows, and it starts again after each
+  restart.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.persistence
+- attack.t1572
+- attack.t1543.003
+logsource:
+  product: windows
+  service: system
+detection:
+  selection:
+    Provider_Name: Service Control Manager
+    EventID: 7045
+    ImagePath|re: (?i)\b(?:cloudflared(?:\.exe)?\"?\s.*\btunnel\b|ngrok(?:\.exe)?\"?\s|frpc(?:\.exe)?\b|chisel(?:\.exe)?\"?\s+client|ligolo|pinggy|localtonet)
+  condition: selection
+falsepositives:
+- A web project that is published through a tunnel
+level: medium
+---
+title: List of Domain Accounts or Computers Written to a Shared Folder
+id: 9378ed0d-8bde-5614-914e-e2976d6992ed
+status: experimental
+description: A PowerShell script wrote the accounts or computers of the domain to a file in ProgramData, Temp, Public or PerfLogs. Administrators save such a list in their own folders. Attackers use these
+  folders because everybody can write there.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1087.002
+- attack.t1018
+- attack.t1074.001
+logsource:
+  category: ps_script
+  product: windows
+detection:
+  get:
+    ScriptBlockText|re: (?i)\bGet-AD(?:User|Computer|Group|Object|GroupMember)\b
+  out:
+    ScriptBlockText|re: (?i)(?:Export-Csv|Out-File|Set-Content|>)[^|;\n]*\\(?:ProgramData|Temp|Public|PerfLogs)\\
+  condition: get and out
+falsepositives:
+- A script of the IT team that writes to a shared folder
+level: medium
+---
+title: DNS Zone Exported by PowerShell
+id: 61533bf9-c10b-565e-ab4a-ec90435bf898
+status: experimental
+description: A script exported a complete DNS zone of the domain to a file. The file lists every server with its name and address.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1018
+- attack.t1590.002
+logsource:
+  category: ps_script
+  product: windows
+detection:
+  selection:
+    ScriptBlockText|re: (?i)\bExport-DnsServerZone\s+-
+  condition: selection
+falsepositives:
+- A backup or a move of the DNS server
+level: medium
+---
+title: Sign-in From a Computer With the Name of an Attack System
+id: a1513306-092c-5cc1-b022-4c591e03d9c0
+status: experimental
+description: The computer that signed in has the default name of a Linux distribution for attacks, for example "kali". Company computers do not have such a name.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.initial-access
+- attack.t1078
+- attack.t1021
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID:
+    - 4624
+    - 4625
+    - 4648
+    - 4776
+    WorkstationName|re: (?i)^(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol)(?:[-_.].*)?$
+  condition: selection
+falsepositives:
+- A penetration test that the company ordered
+level: high
+---
+title: File Transfer Program Started From a Shared Folder
+id: 18cc7cd5-abc3-5909-9029-768dfaa904d6
+status: experimental
+description: A program that sends files to servers (FileZilla, WinSCP, MEGAsync, Cyberduck) was started from ProgramData, Temp, Public or PerfLogs. Attackers copy it there to take data out of the network.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1048
+- attack.t1567.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|re: (?i)^(?:C:\\ProgramData\\[^\\]*|.*\\(?:Users\\Public|PerfLogs|Windows\\Temp)\\.*)(?:filezilla|winscp|megasync|megacmd|cyberduck|freefilesync|s5cmd|restic|kopia)[^\\]*\.exe$
+  condition: selection
+falsepositives:
+- An installation by the help desk
+level: medium
+---
+title: Command of a Program That Encrypts Files
+id: 318fdb73-1614-53e4-974b-2ab84cb7199f
+status: experimental
+description: 'The command has the form with which ransomware is started: a drive or share together with the percentage of each file to encrypt, or a long password with an option for the local computer only.
+  Isolate the computer now.'
+references:
+- https://thedfirreport.com/?p=50310
+- https://thedfirreport.com/?p=44656
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  a:
+    CommandLine|re: (?i)\s-{1,2}(?:p|encryption_path)[= ]\"?(?:[a-z]:\\|\\\\)[^\s]*\s.*-{1,2}(?:n|encryption_percent)[= ]\d{1,3}(?:\s|$)|\s-{1,2}(?:n|encryption_percent)[= ]\d{1,3}\s.*-{1,2}(?:p|encryption_path)=\"?(?:[a-z]:\\|\\\\)
+  b:
+    CommandLine|re: (?i)\s-{1,2}pass\s+[0-9a-f]{32,64}(?:\s|$)
+  c:
+    CommandLine|re: (?i)\s--?(?:only-local|safeboot-instance|no-vm-ss|skip-net|encrypt-percent|no-destruct)\b
+  condition: a or b or (c and not a and not b)
+falsepositives:
+- None is known
+level: high
+---
+title: Network Scanner Tested If It Can Write to Shares
+id: 578eb0a1-87f2-5ea6-a63d-3ea5fc0b3cc8
+status: experimental
+description: A file with the name "delete.me" was made on a share. Network scanners write this file to find the shares where they can change files. This often comes before ransomware.
+references:
+- https://thedfirreport.com/?p=50310
+- https://thedfirreport.com/?p=44656
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1135
+- attack.t1046
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection:
+    TargetFilename|endswith: \delete.me
+  condition: selection
+falsepositives:
+- A scan by the network team
+level: medium
+---
+title: Program Copied Over the Network to the Root of the Drive
+id: 0895c510-5f61-52e9-aaf0-c869a6c7e762
+status: experimental
+description: Another computer wrote a program directly into C:\. Installations use their own folders. Attackers copy ransomware and remote control programs in this way to many computers.
+references:
+- https://thedfirreport.com/?p=44656
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1570
+- attack.t1021.002
+logsource:
+  category: file_event
+  product: windows
+detection:
+  selection:
+    Image: System
+    TargetFilename|re: (?i)^[a-z]:\\[^\\]+\.(?:exe|dll|bat|ps1)$
+  condition: selection
+falsepositives:
+- A tool that an administrator copied by hand
+level: medium
+---
+title: Tool That Stops Security Products by Its Name
+id: 6a1d0f2d-b500-51b1-8b0b-ae7046ab2a86
+status: experimental
+description: A program or its folder has a name such as av_kill or edrkiller. Attackers use such tools before they encrypt files.
+references:
+- https://thedfirreport.com/?p=50310
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  selection:
+    Image|re: (?i)(?:\bav|antivirus|edr|defender|defeat)[_-]?kill(?:er)?(?:[_\\.-]|\d|$)|(?:\\|_|-)kill(?:er)?[_-]?(?:av|edr|defender|antivirus)(?:[_\\.-]|\d|$)
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Windows Firewall Opened for Remote Desktop From Every Address
+id: 6619f58f-71d4-54de-9b13-01d8fbe880d5
+status: experimental
+description: A new rule of the Windows firewall accepts connections to port 3389 from every address. It is not one of the rules that Windows itself has.
+references:
+- https://thedfirreport.com/?p=44656
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.lateral-movement
+- attack.t1562.004
+- attack.t1021.001
+logsource:
+  product: windows
+  service: firewall-as
+detection:
+  selection:
+    EventID:
+    - 2004
+    - 2071
+    - 2097
+    LocalPorts: '3389'
+    Direction: '1'
+    Action: '3'
+  own:
+    RuleName|startswith:
+    - Remote Desktop
+    - '@FirewallAPI'
+  from:
+    RemoteAddresses|re: ^\d
+  condition: selection and not own and not from
+falsepositives:
+- An administrator who needs remote desktop on this computer
+level: medium
+---
+title: Copy to a Cloud Storage With the Options of Rclone Under Another Name
+id: 85e1d628-fda1-5004-82fa-f402f7aa9a9c
+status: experimental
+description: The command has the options of rclone, but the program has another name. Attackers rename rclone to hide that they take data out of the network.
+references:
+- https://thedfirreport.com/?p=44656
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.defense-evasion
+- attack.t1567.002
+- attack.t1036.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  do:
+    CommandLine|re: (?i)\s(?:copy|sync|move)\s.*\s?\S+:/?
+  how:
+    CommandLine|re: (?i)\s--(?:include-from|multi-thread-streams|transfers|no-check-certificate|drive-chunk-size|max-age|ignore-existing)\b
+  own:
+    Image|endswith:
+    - \rclone.exe
+    - \robocopy.exe
+    - \cmd.exe
+    - \powershell.exe
+  condition: do and how and not own
+falsepositives:
+- None is known
+level: high
+---
+title: All Virtual Machines of a Host Stopped by Command
+id: 7882a65b-a4e8-5f55-a76c-d2f56220bc46
+status: experimental
+description: A command stopped every virtual machine of a Hyper-V host, or every one except a few. Ransomware does this so that it can encrypt the disks of the machines.
+references:
+- https://thedfirreport.com/?p=44656
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  a:
+    CommandLine|re: (?i)\bGet-VM\b[^\"]*\|.*\bStop-VM\b
+  b:
+    CommandLine|re: (?i)\bStop-VM\b.*-Name\s+['\"]?\*
+  condition: a or b
+falsepositives:
+- Maintenance of the host
+level: medium

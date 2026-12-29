@@ -3,6 +3,7 @@ use super::compile::{rank, Rule};
 use super::correlate::{correlate, seen, Hit, Seen};
 use super::engine::{level_on, lowered, refused, Rules};
 use super::event::Event;
+use super::inner;
 use super::profiles::profiles;
 use crate::ts;
 use crate::value::{Item, Row, Str, Val};
@@ -131,9 +132,16 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
             }
             let ev = Event::new(&row);
             let p = profiles(&ev);
-            let hits = rules.engine.hits(&ev, p);
+            let mut hits = rules.engine.hits(&ev, p);
+            let inside: Vec<u32> = inner::rows(&ev).iter().flat_map(|r| rules.engine.hits(&Event::new(r), p)).collect();
+            for h in inside {
+                if !hits.contains(&h) {
+                    hits.push(h);
+                }
+            }
             // The internet sends attacks all day: one upload of a web application firewall gave 25,000 alerts.
             let to = lowered(&ev, p);
+            hits.sort_by_key(|i| -rank(level_on(&rules.engine.rules[*i as usize], to).0));      // the highest names the row
             if to == 4 && rank(&n.text("severity")) >= 2 {
                 n.set("severity", "low".into());
             }
