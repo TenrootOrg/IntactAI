@@ -474,5 +474,17 @@ class Reading(unittest.TestCase):
             self.assertEqual(lib._facts(row), {}, row)
 
 
+class IntuneFromGraph(unittest.TestCase):
+    def test_many_devices_wiped(self):
+        """deviceManagement/auditEvents names the act displayName and the person actor.userPrincipalName"""
+        def wipe(n, act="wipe ManagedDevice"):
+            return {"displayName": act, "componentName": "ManagedDevices", "activityDateTime": f"2026-12-20T10:00:{n:02}Z", "activityType": act, "activityOperationType": "Action",
+                    "activityResult": "Success", "category": "Device", "actor": {"userPrincipalName": "ann@corp.example", "ipAddress": "203.0.113.9"}, "resources": [{"displayName": f"pc{n}"}]}
+        def found(rows):
+            return [r["n"].get("rule") for r in X._read_piece("c", "r", "\n".join(map(json.dumps, rows)), lambda *a, **k: None, use_model=False)[0]]
+        self.assertIn("Intune Many Devices Wiped or Removed", found([wipe(n) for n in range(6)]))
+        self.assertNotIn("Intune Many Devices Wiped or Removed", found([wipe(n, "syncDevice ManagedDevice") for n in range(6)]))
+
+
 if __name__ == "__main__":
     unittest.main()

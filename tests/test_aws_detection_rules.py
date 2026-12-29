@@ -226,9 +226,10 @@ class EveryRuleFiresAndStaysQuiet(unittest.TestCase):
     def setUpClass(cls):
         loaded = s.load(dirs=(s.AWS_BUNDLED,))
         cls.rules = {r["title"]: r for r in loaded["rules"]}
+        cls.all = loaded["rules"]          # a rule with an ordinary form in sigma_demote.yaml is two rules with one title
 
     def _hits(self, e):
-        return {h["title"] for h in s.evaluate(X.sigma_event(copy.deepcopy(e)), list(self.rules.values()))}
+        return {h["title"] for h in s.evaluate(X.sigma_event(copy.deepcopy(e)), self.all)}
 
     def test_every_case(self):
         for title, hit, miss in CASES:

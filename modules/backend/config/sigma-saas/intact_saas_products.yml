@@ -4492,3 +4492,27 @@ detection:
 falsepositives:
 - A developer who does not select the rights
 level: medium
+---
+title: GitLab Deploy Key That Can Change the Code
+id: c78cdae0-80fb-546b-9569-3178ccb4b393
+status: experimental
+description: A person added a deploy key that can write to a project. The key works without an account and without a second factor, so it stays when the password of the person changes. Make sure that a
+  system of yours needs it.
+references:
+- https://attack.mitre.org/techniques/T1098/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.004
+logsource:
+  product: gitlab
+  service: intact
+detection:
+  s:
+    saas.detailseventname: deploy_key_added
+    saas.detailswithwriteaccess|re: (?i)^true$
+  condition: s
+falsepositives:
+- A new system for releases
+level: medium

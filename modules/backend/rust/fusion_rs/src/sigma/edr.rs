@@ -168,9 +168,20 @@ fn row_os(ev: &Event) -> Option<&'static str> {
 /// `known` of `_v`: what the path tells. /usr/bin/x is on a Mac too: the row may say so.
 fn os_of(ev: &Event, p: &str) -> Option<&'static str> {
     match Some(p).filter(|p| !p.trim_matches(['-', ' ']).is_empty()).map(path_os) {
-        known @ (None | Some("linux")) => row_os(ev).or(known),
+        known @ (None | Some("linux")) => row_os(ev).or_else(|| mac_only(ev, p).then_some("macos")).or(known),
         known => known,
     }
+}
+
+crate::lazy_re!(MAC_FOLDER, r"(?:^|[\s\x22'=:(])/(?:Users/[^/\s]+/|Library/|Applications/|System/Library/|opt/homebrew/|private/(?:var|tmp)/|Volumes/)");
+
+/// Defender's rows name no system, and /usr/bin/security is on a Mac only: its own programs, or a folder of a Mac in the command, tell it.
+fn mac_only(ev: &Event, p: &str) -> bool {
+    const TOOLS: [&str; 24] = ["osascript", "security", "dscl", "dseditgroup", "sysadminctl", "launchctl", "defaults", "ditto", "xattr", "spctl", "csrutil", "tccutil",
+        "PlistBuddy", "plutil", "scutil", "networksetup", "system_profiler", "sw_vers", "screencapture", "pbpaste", "hdiutil", "mdfind", "codesign", "softwareupdate"];
+    let own_tool = ["/usr/bin/", "/usr/sbin/", "/bin/", "/usr/libexec/"].iter().any(|d| p.strip_prefix(d).is_some_and(|n| TOOLS.contains(&n)));
+    own_tool || [own!(ev, "InitiatingProcessFolderPath"), own!(ev, "ProcessCommandLine"), own!(ev, "InitiatingProcessCommandLine")].into_iter()
+        .any(|v| MAC_FOLDER.is_match(&text(v)))
 }
 
 /// A value for a view: a column as it is, or a text made here

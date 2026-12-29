@@ -1881,3 +1881,59 @@ correlation:
 falsepositives:
 - A technician who prepares many new computers
 level: medium
+---
+title: One Session Used on Two Kinds of Systems (counted event)
+name: intact_one_session_used_on_two_kinds_of_systems
+id: c01b7d23-9356-519d-b90e-a1836b2d7293
+status: experimental
+description: 'Counted by: One Session Used on Two Kinds of Systems'
+references:
+- https://attack.mitre.org/techniques/T1539/
+- https://attack.mitre.org/techniques/T1550/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1539
+- attack.t1550.004
+logsource:
+  product: azure
+detection:
+  s:
+    intact.cloud: user-sign-in
+    intact.ok: 'true'
+    intact.client: browser
+    intact.session|re: .
+    intact.os|re: .
+  condition: s
+level: informational
+---
+title: One Session Used on Two Kinds of Systems
+id: 1c0542a2-2c8c-59d4-8cba-d0165aabf575
+status: experimental
+description: The same session of an account was used on two kinds of systems within 24 hours, for example Windows and Linux. A session belongs to one browser on one computer. Somebody stole the cookie of
+  this session and works with it. End all sessions of the account and look at what it did.
+references:
+- https://attack.mitre.org/techniques/T1539/
+- https://attack.mitre.org/techniques/T1550/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1539
+- attack.t1550.004
+correlation:
+  type: value_count
+  rules:
+  - intact_one_session_used_on_two_kinds_of_systems
+  group-by:
+  - intact.session
+  timespan: 24h
+  condition:
+    gte: 2
+    field: intact.os
+falsepositives:
+- A browser that says it is a different system
+level: high

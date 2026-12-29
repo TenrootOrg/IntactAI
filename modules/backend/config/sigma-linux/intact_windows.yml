@@ -7536,3 +7536,156 @@ correlation:
 falsepositives:
 - A new employee whose rights are not set yet
 level: medium
+---
+title: PowerShell Downloaded Hidden Data and Decoded It
+id: 12521cd4-79e8-511f-9d0b-24c99311852e
+status: experimental
+description: A PowerShell script downloaded data and changed each byte with a key (XOR). Attackers hide programs in this way, for example as a picture, so that the web filter does not see them. Isolate
+  the computer and find the file or program that came out of it.
+references:
+- https://attack.mitre.org/techniques/T1105/
+- https://attack.mitre.org/techniques/T1140/
+- https://attack.mitre.org/techniques/T1027/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.defense-evasion
+- attack.t1105
+- attack.t1140
+- attack.t1027
+logsource:
+  product: windows
+  category: ps_script
+detection:
+  get:
+    ScriptBlockText|re: (?i)\.Download(?:Data|String|File)\w*\(|GetByteArrayAsync|\b(?:invoke-webrequest|iwr|invoke-restmethod|irm|curl|wget)\b|GetResponseStream|Start-BitsTransfer
+  key:
+    ScriptBlockText|re: (?i)-bxor\b
+  condition: get and key
+falsepositives:
+- None is known
+level: high
+---
+title: Hidden PowerShell Started a Program From a User Folder
+id: 62474cc5-e3d8-5b0c-86e9-d926e2a03ba6
+status: experimental
+description: A PowerShell that had no window started a program from a folder in which each user can write files. Malware starts in this way after a person opened a bad page or file. Find out where the program
+  came from.
+references:
+- https://attack.mitre.org/techniques/T1059/001/
+- https://attack.mitre.org/techniques/T1564/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.001
+- attack.t1564.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  par:
+    ParentImage|re: (?i)\\(?:powershell|pwsh)\.exe$
+    ParentCommandLine|re: (?i)\s-w(?:in(?:dowstyle)?)?\s+(?:h\w*|1)\b
+  s:
+    Image|re: (?i)^[a-z]:\\(?:users\\[^\\]+\\(?:appdata\\|downloads\\|desktop\\|documents\\)|users\\public\\|programdata\\[^\\]+\.exe$|windows\\temp\\|temp\\|perflogs\\)
+  condition: par and s
+falsepositives:
+- A program that the company installs for one user
+level: medium
+---
+title: Password Safe or Password List Copied to a Temporary Folder
+id: aa7cb4d5-e4d3-52f5-8594-37454f5a8e42
+status: experimental
+description: A program put a password safe (KeePass, 1Password) or a file with a password word in its name into a temporary folder. Programs that steal passwords collect files there before they send them.
+  Change the passwords that these files hold.
+references:
+- https://attack.mitre.org/techniques/T1074/001/
+- https://attack.mitre.org/techniques/T1555/005/
+- https://attack.mitre.org/techniques/T1552/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1074.001
+- attack.t1555.005
+- attack.t1552.001
+logsource:
+  category: file_event
+  product: windows
+detection:
+  s:
+    TargetFilename|re: (?i)\\(?:temp|tmp)\\(?:[^\\]+\\)*(?:[^\\]+\.(?:kdbx?|psafe3|1pif|agilekeychain|opvault)|[^\\]*(?:passw(?:or)?ds?|passwort|kennw|credentials|seed.?phrase)[^\\]*\.(?:txt|docx?|xlsx?|csv|rtf|pdf|md))$
+  own:
+    Image|re: (?i)\\(?:keepass(?:xc)?|1password|winword|excel|outlook|olk|acrobat|acrord32|chrome|msedge|firefox|7z\w*|winrar|explorer)\.exe$
+  condition: s and not own
+falsepositives:
+- A program that makes a copy before it changes the file
+level: medium
+---
+title: One Account Asked Many Computers for Sessions and Groups (counted event)
+name: intact_one_account_asked_many_computers_for_sessions_and_groups
+id: c916d7c0-7a45-57f2-88e6-bba85d4dc100
+status: experimental
+description: 'Counted by: One Account Asked Many Computers for Sessions and Groups'
+references:
+- https://attack.mitre.org/techniques/T1087/002/
+- https://attack.mitre.org/techniques/T1069/001/
+- https://attack.mitre.org/techniques/T1033/
+- https://attack.mitre.org/techniques/T1018/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1087.002
+- attack.t1069.001
+- attack.t1033
+- attack.t1018
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 5145
+    ShareName|re: (?i)\\IPC\$$
+    RelativeTargetName|re: (?i)^\\?(?:srvsvc|samr|wkssvc|winreg)$
+  pc:
+    SubjectUserName|endswith: $
+  condition: s and not pc
+level: informational
+---
+title: One Account Asked Many Computers for Sessions and Groups
+id: 65999d15-554d-5e9a-8b0e-58ddc2e4e89d
+status: experimental
+description: One account asked ten or more computers for their signed-in users or local groups within 10 minutes. Tools that draw a map of the domain (for example SharpHound) do this. Find out which program
+  on the source computer did it.
+references:
+- https://attack.mitre.org/techniques/T1087/002/
+- https://attack.mitre.org/techniques/T1069/001/
+- https://attack.mitre.org/techniques/T1033/
+- https://attack.mitre.org/techniques/T1018/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1087.002
+- attack.t1069.001
+- attack.t1033
+- attack.t1018
+correlation:
+  type: value_count
+  rules:
+  - intact_one_account_asked_many_computers_for_sessions_and_groups
+  group-by:
+  - SubjectUserName
+  - IpAddress
+  timespan: 10m
+  condition:
+    gte: 10
+    field: Computer
+falsepositives:
+- A tool that makes a list of all computers
+level: medium

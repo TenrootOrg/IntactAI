@@ -213,9 +213,13 @@ a520b1fe-cc9e-4f56-b762-18354594c52f:
   why: "AWS Backup Or Recovery Point Deleted -- the backup service removes its own old copies"
   when: {sourceIPAddress: backup.amazonaws.com}
 30bcce26-51c5-49f2-99c8-7b59e3af36c7:
-  why: "Execution Of Script Located In Potentially Suspicious Directory -- the folder in which a configuration tool puts its own modules"
-  when: {CommandLine|re: '/\.ansible/tmp/ansible-tmp-[\d.-]+/AnsiballZ_\w+\.py'}
-  unless: {CommandLine|re: '\s(/var|/dev/shm)?/tmp/'}
+  why: "Execution Of Script Located In Potentially Suspicious Directory -- the folder of a management tool on a Mac, in which only the administrator writes"
+  when: {CommandLine|contains: "/Library/Application Support/"}
+  unless: {CommandLine|re: '[\s\x27"=](/private)?(/var|/dev/shm)?/tmp/|/Users/|curl|wget|\||base64'}
+87e3c4e8-a6a8-4ad9-bb4f-46e7ff99a180:
+  why: "Change PowerShell Policies to an Insecure Level -- a script of an installed program: only administrators write in that folder"
+  when: {CommandLine|re: '(?i)\s-f(ile)?\s+"?[a-z]:\\program files( \(x86\))?\\[^"]+\.ps1"?(\s|$)'}
+  unless: {CommandLine|re: '(?i)\s-(e|ec|enc\w*|c|command)\s|\.\.'}
 5cc90652-4cbd-4241-aa3b-4b462fa5a248:
   why: "Potential Recon Activity Via Nltest.EXE -- which domain controller answers this machine"
   when: {CommandLine|re: '(?i)/(dsgetdc|dnsgetdc):'}

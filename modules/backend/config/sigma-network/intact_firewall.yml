@@ -1,0 +1,56 @@
+---
+title: Configuration of a Firewall Downloaded From the Internet
+id: 54bf5911-eea1-5c35-9672-283d82d4560e
+status: experimental
+description: A person at a public address downloaded the whole configuration of the firewall. The file holds password hashes, VPN keys and the accounts that the firewall uses in the domain. Change all of
+  these passwords, and close the administration page to the internet.
+references:
+- https://www.rapid7.com/blog/post/ve-fortigate-cve-2025-59718-exploitation-incident-response-ir-findings
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1602.002
+- attack.t1552.001
+logsource:
+  product: network_device
+detection:
+  s:
+    logid|endswith: 00032095
+    action: download
+    msg|re: (?i)\((?!10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.|169\.254\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1|f[cd][0-9a-f]{2}:|fe80)[0-9a-f.:]{3,}\)
+  condition: s
+falsepositives:
+- An administrator who works from outside without a VPN
+level: high
+---
+title: Sign-in Server of a Firewall Changed
+id: 0349adc9-8821-55eb-ac68-bc44dcb82d04
+status: experimental
+description: The address of the server that checks passwords for the firewall was changed (LDAP, RADIUS, TACACS+, SAML). An attacker sends the passwords to an own server in this way. Make sure that the
+  new address is yours.
+references:
+- https://www.rapid7.com/blog/post/ve-fortigate-cve-2025-59718-exploitation-incident-response-ir-findings
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1556
+- attack.t1557
+logsource:
+  product: network_device
+detection:
+  s:
+    cfgpath:
+    - user.ldap
+    - user.radius
+    - user.tacacs+
+    - user.saml
+    - system.saml
+    cfgattr|re: (?i)\b(?:server|secondary-server|idp-[\w-]*url|idp-entity-id)\[
+  condition: s
+falsepositives:
+- A new domain controller
+level: medium

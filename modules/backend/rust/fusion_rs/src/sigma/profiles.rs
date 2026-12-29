@@ -214,6 +214,10 @@ pub fn profiles(ev: &Event) -> Profiles {
         // Sysmon's own service name too: Splunk's rules for its categories ask for it.
         for svc in [None, Some("sysmon")].into_iter().take(if v.os == Some("windows") { 2 } else { 1 }) {
             out.add(bit((v.os, Some(v.category), svc)));
+            // curl, ssh, python: a Mac has the same programs, and most rules for them exist for Linux only.
+            if v.os == Some("macos") && v.category == "process_creation" {
+                add!(out, "linux", "process_creation", -);
+            }
             if v.category.starts_with("registry_") {
                 out.add(bit((v.os, Some("registry_event"), svc)));
             }

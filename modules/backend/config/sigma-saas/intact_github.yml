@@ -1098,3 +1098,59 @@ correlation:
 falsepositives:
 - A backup of the code that uses the token of a person
 level: medium
+---
+title: GitHub Several Packages Published With the Token of a Person (counted event)
+name: intact_github_several_packages_published_with_the_token_of_a_person
+id: dde2f0d8-3123-59af-92d3-54212c319a4e
+status: experimental
+description: 'Counted by: GitHub Several Packages Published With the Token of a Person'
+references:
+- https://attack.mitre.org/techniques/T1195/002/
+- https://attack.mitre.org/techniques/T1528/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1195.002
+- attack.t1528
+logsource:
+  product: github
+  service: intact
+detection:
+  s:
+    intact.event|re: ^packages\.package_version_published$|^registry_package\.publish
+    saas.programmaticaccesstype|re: (?i)personal access token|oauth
+  bot:
+    saas.actorisbot: 'true'
+  condition: s and not bot
+level: informational
+---
+title: GitHub Several Packages Published With the Token of a Person
+id: 00fa852e-7535-5b9b-b13c-31dc9ce5e697
+status: experimental
+description: 'The token of a person published new versions of two or more packages within 10 minutes. Worms for packages do this: they put their code into each package that a stolen token can change. Compare
+  the versions with the source code, and stop the token if the person does not know about it.'
+references:
+- https://attack.mitre.org/techniques/T1195/002/
+- https://attack.mitre.org/techniques/T1528/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1195.002
+- attack.t1528
+correlation:
+  type: value_count
+  rules:
+  - intact_github_several_packages_published_with_the_token_of_a_person
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 2
+    field: saas.package
+falsepositives:
+- A release that a person makes by hand
+level: medium

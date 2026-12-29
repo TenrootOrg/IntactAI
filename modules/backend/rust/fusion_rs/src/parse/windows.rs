@@ -621,6 +621,19 @@ fn salesforce(rows: &mut [Row]) {
     });
 }
 
+/// The audit log of Intune as Graph gives it: the names of its table in Log Analytics, which the rules know
+fn intune(rows: &mut [Row]) {
+    if !rows.iter().take(50).any(|r| r.get("activityOperationType").is_some() && r.get("componentName").is_some()) {
+        return;
+    }
+    rows.par_iter_mut().with_min_len(64).filter(|r| r.get("activityOperationType").is_some()).for_each(|r| {
+        let of = |k: &str| text(r.get(k)).into_owned();
+        let who = [of("actor.userPrincipalName"), of("actor.applicationDisplayName")].into_iter().find(|w| !w.is_empty()).unwrap_or_default();
+        let more = [("OperationName", of("displayName")), ("identity", who), ("LoggedByService", "Intune".into())];
+        more.into_iter().filter(|(_, v)| !v.is_empty()).for_each(|(k, v)| r.set_default(k, v.into()));
+    });
+}
+
 /// The list of events of vCenter: saved from its page (Description, Task, Target, User) or by PowerCLI (FullFormattedMessage, UserName)
 fn vcenter(rows: &mut [Row], word: &(dyn Fn(&str) -> String + Sync)) {
     let has = |l: &[&str]| rows.iter().take(50).any(|r| l.iter().all(|n| r.iter().any(|(k, _)| word(k) == *n)));
@@ -666,6 +679,7 @@ pub fn fields(rows: &mut [Row]) {
     table(rows, &word);
     vcenter(rows, &word);
     salesforce(rows);
+    intune(rows);
     if rows.iter().take(50).any(|r| log_of(r).is_some()) {
         rows.par_iter_mut().with_min_len(64).for_each(|r| {
             if let Some((channel, by)) = log_of(r) {
