@@ -118,7 +118,7 @@ lazy_re!(GITHUB_ACTION, r"[a-z0-9_]+\.[a-z0-9_]+");
 
 type Product = (&'static str, &'static [&'static str], &'static [&'static str]);
 /// `_PRODUCTS`: product, all of these fields, one of these
-const PRODUCTS: [Product; 67] = [
+const PRODUCTS: [Product; 68] = [
     ("keycloak", &["type", "realmid"], &["clientid", "userid", "ipaddress", "error", "sessionid"]),
     ("keycloak", &["operationtype", "resourcetype", "resourcepath"], &["realmid", "authdetailsuserid", "authdetailsipaddress", "authipaddress", "authuserid"]),
     ("pingone", &["actiontype", "resultstatus"], &["recordedat", "actorsuserid", "actorsusername", "actorsclientid", "correlationid"]),
@@ -181,7 +181,8 @@ const PRODUCTS: [Product; 67] = [
     ("salesforce", &["action", "display"], &["delegateuser", "createdbyid", "createddate"]),
     ("salesforce", &["logintype", "status"], &["loginurl", "sourceip", "loginid"]),
     ("salesforce", &["eventtype", "organizationid"], &["useridderived", "requestid", "cputime"]),
-    ("salesforce", &["eventidentifier"], &["policyoutcome", "loginkey", "sessionkey", "evaluationtime"]),
+    ("salesforce", &["eventname", "connectedappid"], &["uri", "apiresource", "apitype"]),
+    ("salesforce", &["eventidentifier"], &["queriedentities", "policyoutcome", "loginkey", "sessionkey", "evaluationtime"]),
     ("snowflake", &["querytext"], &["querytype", "executionstatus", "rolename", "warehousename"]),
     ("snowflake", &["sessionid", "clientapplicationid"], &["authenticationmethod", "clientenvironment", "logineventid"]),
     ("snowflake", &["eventtype", "clientip", "issuccess"], &["reportedclienttype", "firstauthenticationfactor", "username"]),

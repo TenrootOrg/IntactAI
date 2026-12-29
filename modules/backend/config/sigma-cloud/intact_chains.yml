@@ -1397,6 +1397,57 @@ falsepositives:
 - A device or a script of the organisation with old passwords of shared mailboxes
 level: medium
 ---
+title: Entra Sign-In With a Known Computer
+name: chain_entra_known_computer
+id: ad062379-be00-5b4b-8dd4-2b4d56e7a146
+status: experimental
+description: 'Joined by: One Registered Computer Seen With Two Operating Systems'
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.credential-access
+- attack.t1550.004
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    intact.cloud: user-sign-in
+    intact.ok: 'true'
+    intact.device_id|re: .
+    intact.os|re: .
+  condition: selection
+level: informational
+---
+title: One Registered Computer Seen With Two Operating Systems
+id: ae2d3335-15f0-5b7f-b96d-c4dd537459ed
+status: experimental
+description: 'The same registered computer signed in with Windows and, within a day, with another operating system. A computer does not change its system. A sign-in token that was stolen from the computer and used
+  on another machine gives this picture. End all sessions of the person, and register the computer again.'
+references:
+- https://attack.mitre.org/techniques/T1528/
+- https://attack.mitre.org/techniques/T1550/001/
+author: Intact.AI
+date: '2026-12-29'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1528
+- attack.t1550.001
+correlation:
+  type: value_count
+  rules:
+  - chain_entra_known_computer
+  group-by:
+  - intact.device_id
+  timespan: 1d
+  condition:
+    gte: 2
+    field: intact.os
+falsepositives:
+- A developer who lets the browser show the name of another system
+level: medium
+---
 title: Entra Sign-In With a Session
 name: chain_entra_session
 id: e58666ab-128c-5efe-ad0b-d280949d7eba

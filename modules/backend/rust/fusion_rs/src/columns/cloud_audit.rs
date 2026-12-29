@@ -32,6 +32,7 @@ lazy_re!(SHAREPOINT_ACT, r"^(?:(?:File|Folder)(?:Accessed|Downloaded|Uploaded|De
 lazy_re!(DATA_PERM, concat!(r"(?i)(?<![\w.])(mail\.(read|readwrite|send)(\.shared)?|mailboxsettings\.readwrite|files\.(read|readwrite)",
     r"(\.all|\.selected)?|sites\.(read|readwrite|fullcontrol|manage)\.all|directory\.readwrite\.all|",
     r"ews\.accessasuser\.all|exchange\.manageasapp)(?![\w.])"));
+lazy_re!(KEY_ID, r"(?i)keyidentifier=[0-9a-f-]{36}");
 lazy_re!(GUID, r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 lazy_re!(CIDR, r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b");
 lazy_re!(ARM, r"(?i)^microsoft\.[\w.]+/[\w./ -]+$");
@@ -484,9 +485,14 @@ fn app_sign_in(r: &Fields) -> Row {
     if !person.is_empty() && r.has(&["appdisplayname"]) && r.has(&["risklevelduringsignin", "clientappused", "authenticationprotocol"]) {
         // What joins it with the audit log (config/sigma-cloud/intact_chains.yml). The act itself belongs to the sign-in rules.
         let code = r.text(&["status.errorcode", "errorcode", "resulttype"]);
+        // Only the family: an iPad in desktop mode says that it is a Mac, and an Android phone that it is Linux.
+        let os = lower(&r.text(&["devicedetail.operatingsystem", "deviceoperatingsystem", "operatingsystem"]));
+        let os = [("windows", "windows"), ("mac", "apple"), ("ios", "apple"), ("ipad", "apple"), ("linux", "linux"), ("android", "linux")]
+            .iter().find(|(k, _)| os.contains(k)).map_or("", |(_, f)| f);
         return row(vec![("intact.cloud", "user-sign-in".into()), ("intact.actor", person.into()), ("intact.ip", r.text(&["ipaddress", "calleripaddress"]).into()),
                         ("intact.ok", truth(matches!(strip(&code), "" | "0"))), ("intact.risk", lower(&r.text(&["risklevelduringsignin"])).into()),
                         ("intact.code", strip(&code).into()), ("intact.session", r.text(&["sessionid"]).into()),
+                        ("intact.device_id", r.text(&["devicedetail.deviceid", "deviceid"]).into()), ("intact.os", os.into()),
                         ("intact.country", r.text(&["location.countryorregion", "locationdetails.countryorregion", "location"]).into()),
                         ("intact.client", lower(&r.text(&["clientappused"])).into()), ("intact.flow", lower(&r.text(&["authenticationprotocol"])).into())]);
     }
@@ -632,8 +638,15 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
         set("intact.permission_tier", if TOP_PERMS.contains(&lower(perm).as_str()) { "top" } else if DATA_PERM.is_match(perm) { "data" } else { "other" }.into());
         set("intact.stage", "access".into());
     } else if !auto && (low == "add service principal credentials" || low.contains("certificates and secrets management")) {
-        act = "credential-added";
-        set("intact.stage", "credential".into());
+        // The entry of a removal has the same name. Only the lists of the keys say what was done.
+        let removed = change("keydescription").is_some_and(|(n, o)| {
+            let old = lower(o);
+            KEY_ID.is_match(o) && KEY_ID.find_all(&lower(n)).into_iter().all(|k| old.contains(k))
+        });
+        act = if removed { "credential-removed" } else { "credential-added" };
+        if !removed {
+            set("intact.stage", "credential".into());
+        }
     } else if change("federatedidentitycredentials").is_some_and(|(n, o)| !n.is_empty() && n != o) {
         act = "federated-credential-added";
         set("intact.stage", "credential".into());
@@ -701,7 +714,8 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
     let lists: Val = text.into();
     let done = out.text("intact.ok") == "true";
     let to_app = is_app || out.text("intact.to_app") == "true";
-    let said: Val = said.trim_end_matches('.').into();
+    // As with the activation above: SigmaHQ's high rule about an added secret must not read a removal as one
+    let said: Val = if act == "credential-removed" { format!("{} (removed)", said.trim_end_matches('.').trim_end()).into() } else { said.trim_end_matches('.').into() };
     out.set("operationName", said.clone());
     out.set("OperationName", said);
     out.set("category", "AuditLogs".into());

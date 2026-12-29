@@ -6388,3 +6388,270 @@ detection:
 falsepositives:
 - A script of the IT team that hides an old entry
 level: medium
+---
+title: Passwords Taken From a Copy of the Memory
+id: 4c9301c7-5832-5906-8cad-bc13d169e975
+status: experimental
+description: A program for memory analysis read the password hashes, the cached sign-ins or the secrets of Windows from a copy of the memory. Investigators use this program, and ransomware groups do too.
+  If no investigation ran on this computer, all accounts that signed in to it are stolen.
+references:
+- https://attack.mitre.org/techniques/T1003/002/
+- https://www.sophos.com/en-us/blog/2608-volatility-interlock
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.001
+- attack.t1003.002
+- attack.t1003.005
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\bwindows\.(?:registry\.)?(?:hashdump|cachedump|lsadump)\b|\bvol(?:atility)?3?(?:\.py|\.exe)?\"?\s.*\b(?:hashdump|cachedump|lsadump|mimikatz)\b
+  condition: s
+falsepositives:
+- An investigation of the own team
+level: high
+---
+title: Whole Memory of a Computer Copied to a File
+id: 69d2e813-8810-5a01-aff4-a8bf9d698d38
+status: experimental
+description: A program copied the whole memory of the computer to a file. The memory holds passwords and keys. Investigators do this, and attackers do it to read the passwords on another computer. Ask if
+  an investigation ran at this time.
+references:
+- https://attack.mitre.org/techniques/T1003/
+- https://www.sophos.com/en-us/blog/2608-volatility-interlock
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+  - Image|re: (?i)\\(?:winpmem\w*|go-winpmem\w*|dumpit|ramcapture(?:64)?|magnetramcapture\w*|mrcv\d*|belkasoftlivecapture|osforensics_memory)[^\\]*\.exe$
+  - CommandLine|re: (?i)\b(?:go-)?winpmem\S*\s+(?:acquire\s+)?\S+\.(?:raw|mem|dmp|bin|aff4)\b
+  condition: s
+falsepositives:
+- An investigation of the own team
+level: medium
+---
+title: SSH Program Got the Password in the Command
+id: bbd66856-39c6-5b13-94bb-46bf2ef3df03
+status: experimental
+description: 'A program for SSH (PuTTY, plink, pscp) got the password in its command. Attackers go from Windows to Linux servers and to VMware ESXi hosts in this way, and then start the encryption there.
+  The password is in the log: change it. Look at the target computer at this time.'
+references:
+- https://attack.mitre.org/techniques/T1021/004/
+- https://www.forescout.com/?p=108944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.credential-access
+- attack.t1021.004
+- attack.t1552.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\b(?:putty\w*|plink|pscp|psftp|kitty\w*)(?:\.exe)?\"?\s.*(?:\s-pw(?:file)?\s+\S|\s-pass\s+\S)
+  condition: s
+falsepositives:
+- An old script of the company that copies files
+level: medium
+---
+title: Files of a Computer Copied to Azure Storage
+id: c72ccf22-82f1-5395-9185-5bd19f09f134
+status: experimental
+description: A command copied local files or a network share to a storage account in Azure. Ransomware groups do this one to four days before they encrypt. A migration or a backup does it too. Compare the
+  name of the storage account with those of the company.
+references:
+- https://attack.mitre.org/techniques/T1567/002/
+- https://www.forescout.com/?p=108944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\s(?:copy|cp|sync|/source:)\s*[\"']?(?:[a-z]:|\\\\)[^\s\"']*[\"']?\s.*https://[\w-]+\.(?:blob|file|dfs)\.core\.windows\.net
+  condition: s
+falsepositives:
+- A migration or a backup to Azure
+level: medium
+---
+title: Node.js in an Open Folder Runs a File With a False Ending
+id: 8ca269fc-5cf9-5296-9245-347966df967e
+status: experimental
+description: Node.js ran from the folder of a person or from a data folder and started a file that is not named as a script, for example debug.log. Malware brings its own Node.js in this way, so that the
+  code does not look like a program. Read the file, and find the task or the start entry that starts it.
+references:
+- https://attack.mitre.org/techniques/T1059/007/
+- https://www.sophos.com/en-us/blog/2608-volatility-interlock
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.007
+- attack.t1036.008
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|re: (?i)\\(?:appdata|programdata|temp|public|downloads)\\.*\\?node\.exe$
+    CommandLine|re: (?i)node(?:\.exe)?[\"']?\s+(?:--?\S+\s+)*[\"']?[^\"'\s]+\.(?:log|txt|dat|tmp|bin|ini|cfg|png|jpg|ico|xml)[\"']?(?:\s|$)
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Timed Task Starts Node.js or PHP From an Open Folder
+id: df8a62eb-7413-5728-9c71-86b7fe389037
+status: experimental
+description: A command made a timed task that starts Node.js, PHP or Python from the folder of a person, of the system account or from a data folder. Malware brings such a program with it, and the task
+  starts it again each day. Read the file that the task gives to it.
+references:
+- https://attack.mitre.org/techniques/T1053/005/
+- https://www.sophos.com/en-us/blog/2608-volatility-interlock
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1053.005
+- attack.t1059
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\bschtasks(?:\.exe)?\"?\s.*/create\b.*\\(?:appdata\\roaming|appdata\\local\\temp|systemprofile|programdata|users\\public)\\.*\b(?:node|php|php-cgi|pythonw?|bun|deno)\.exe\b
+  dev:
+    CommandLine|re: (?i)\\(?:nvm|npm|fnm|volta|miniconda\d?|anaconda\d?)\\
+  condition: s and not dev
+falsepositives:
+- A developer who tests a program
+level: high
+---
+title: Node.js in an Open Folder Looks Around in the Network
+id: 8ca9ed9f-869d-5b42-83e6-66307bd1073c
+status: experimental
+description: Node.js from the folder of a person started commands that ask for the domain, its administrators, the users on the computer or the state of the virus protection. A program for the web does
+  not need this. It is the sign of malware that brings its own Node.js.
+references:
+- https://attack.mitre.org/techniques/T1087/002/
+- https://www.forescout.com/?p=108944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.execution
+- attack.t1059.007
+- attack.t1087.002
+- attack.t1518.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  par:
+    ParentImage|re: (?i)\\(?:appdata|programdata|temp|public|downloads)\\.*\\?node\.exe$
+  s:
+    CommandLine|re: (?i)\bnet1?(?:\.exe)?\"?\s+(?:group|user|localgroup)\b.*(?:/dom|admin)|\bnltest\b|\bquser\b|\bquery\s+user\b|\bsc(?:\.exe)?\"?\s+query\s+(?:sense|windefend)|\bwhoami(?:\.exe)?\"?\s+/(?:all|priv|groups)|\bsysteminfo\b.*(?:domain|>)|\bdsquery\b
+  condition: par and s
+falsepositives:
+- None is known
+level: high
+---
+title: PowerShell Searched With a Pattern in Place of Its Name
+id: af988663-c502-567b-9c39-a61960eed99d
+status: experimental
+description: A command found PowerShell with a pattern (for example p*ell.exe) and did not write its name. The only purpose is to hide from a search for the name. False repair pages on the web tell people
+  to paste such a command. Look at what it downloaded.
+references:
+- https://attack.mitre.org/techniques/T1027/
+- https://www.sophos.com/en-us/blog/2608-volatility-interlock
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.execution
+- attack.t1027
+- attack.t1059.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\\v1\.0\\[a-z]*[*?][a-z*?]*(?:\.\w*[*?]?\w*)?|\bp[a-z]*[*?][a-z*?]*(?:l|sh)\.e(?:xe|\*|\?)|\\(?:w[a-z]*[*?]\w*\\)(?:s[a-z]*[*?]\w*\\)[^\s]*p[a-z]*[*?]
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: Computer Account Signed In With the Oldest Network Password Form
+id: 99ee464d-87ab-5f76-999b-7f2dbdb72f0b
+status: experimental
+description: A computer account signed in with NTLM version 1. Windows computers do not do this today. An attacker forces a server or a domain controller to connect and to use the old form, because its
+  answer can be broken fast and gives the account of the computer. Look at who else used this address.
+references:
+- https://attack.mitre.org/techniques/T1187/
+- https://www.sophos.com/en-us/blog/2608-volatility-interlock
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1187
+- attack.t1557.001
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4624
+    LogonType: '3'
+    TargetUserName|endswith: $
+    LmPackageName: NTLM V1
+  condition: s
+falsepositives:
+- A very old computer or device in the domain
+level: medium
+---
+title: Remote Desktop Connection From the Internet
+id: f34d0cb6-fa17-5207-9657-467e7f14cfcc
+status: experimental
+description: A computer on the internet made a remote desktop connection to this one. Attackers try passwords on each such computer day and night. Close the port, use a VPN, and look at the sign-ins after
+  this moment.
+references:
+- https://attack.mitre.org/techniques/T1133/
+- https://www.forescout.com/?p=108944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1133
+- attack.t1021.001
+logsource:
+  product: windows
+detection:
+  s:
+    EventID: 1149
+    Channel|contains: RemoteConnectionManager
+    Param3|re: ^\d{1,3}(?:\.\d{1,3}){3}$
+  own:
+    Param3|re: ^(?:10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)
+  condition: s and not own
+falsepositives:
+- 'A server for remote work without a VPN: this is a risk too'
+level: medium

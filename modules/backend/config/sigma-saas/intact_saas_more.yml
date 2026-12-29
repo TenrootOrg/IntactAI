@@ -1035,3 +1035,96 @@ detection:
 falsepositives:
 - The team of the integration works on the rules
 level: medium
+---
+title: Salesforce Many Kinds of Records Read by a Script (counted event)
+name: intact_salesforce_many_kinds_of_records_read_by_a_script
+id: b47bcbe5-bb38-5c77-96eb-1ce6e561c3e6
+status: experimental
+description: 'Counted by: Salesforce Many Kinds of Records Read by a Script'
+references:
+- https://securitylabs.datadoghq.com/articles/detecting-the-klue-supply-chain-attack-in-salesforce
+- https://reliaquest.com/blog/threat-spotlight-integration-abused-in-crm-data-theft
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.004
+- attack.t1567
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  s:
+    intact.object:
+    - Opportunity
+    - Case
+    - Task
+    - Lead
+    - Contact
+    - Account
+    - User
+    - Contract
+    - Event
+    - Campaign
+    - Order
+    - Quote
+    - EmailMessage
+    - Attachment
+    - ContentVersion
+    saas.useragent|re: (?i)^(?:python|aiohttp|curl|wget|go-http|okhttp|axios|node-fetch|ruby|java/|libwww|\d+$)
+  condition: s
+level: informational
+---
+title: Salesforce Many Kinds of Records Read by a Script
+id: fa9cc593-62cf-5617-a771-12ac4481b668
+status: experimental
+description: 'A program for scripts read five or more kinds of customer records (for example contacts, cases and accounts) through the API within one hour. Attackers with a stolen token of a connected application
+  copy a whole Salesforce in this way. An own integration can do it too: compare its address and its client with the days before. If they are new, cancel the token.'
+references:
+- https://securitylabs.datadoghq.com/articles/detecting-the-klue-supply-chain-attack-in-salesforce
+- https://reliaquest.com/blog/threat-spotlight-integration-abused-in-crm-data-theft
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.004
+- attack.t1567
+correlation:
+  type: value_count
+  rules:
+  - intact_salesforce_many_kinds_of_records_read_by_a_script
+  group-by:
+  - intact.ip
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- An own integration or a data warehouse of the company
+level: medium
+---
+title: Salesforce All Fields of a Record Asked For
+id: 738a20bd-3601-5138-a67e-5da0994377cf
+status: experimental
+description: A program asked for all fields of a kind of record (SELECT FIELDS) through the API. An integration knows the fields that it needs. A person who copies data does not know them and asks for all.
+  Look at who sent it, from where, and how many records it got.
+references:
+- https://securitylabs.datadoghq.com/articles/detecting-the-klue-supply-chain-attack-in-salesforce
+- https://reliaquest.com/blog/threat-spotlight-integration-abused-in-crm-data-theft
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213.004
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  s:
+    saas.query|re: (?i)\bselect\s+fields\s*\(\s*(?:all|standard|custom)\s*\)
+  condition: s
+falsepositives:
+- A developer who tries the API
+level: medium

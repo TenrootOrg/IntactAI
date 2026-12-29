@@ -119,6 +119,10 @@ def session(country, at="10:00", sid="s-1", code="0"):
     return {**user_in(at=at, risk="none", code=code), "SessionId": sid, "Location": country}
 
 
+def on_device(system, at="10:00", device="d-1", code="0"):
+    return {**user_in(at=at, risk="none", code=code), "DeviceDetail": json.dumps({"deviceId": device, "operatingSystem": system})}
+
+
 def reset(who, at="10:00", ip=IP):
     return {**audit("Self-service password reset flow activity progress", who, at, ip, who), "LoggedByService": "Self-service Password Management", "Category": "UserManagement"}
 
@@ -266,6 +270,10 @@ RULES = {
     "One Session Used From Two Countries": (
         [session("DE"), session("BR", "10:30")],
         [[session("DE"), session("DE", "10:30")], [session("DE"), session("BR", "10:30", "s-2")], [session("DE"), session("BR", "10:30", code="50074")], [session("DE"), session("BR", "14:00")]]),
+    "One Registered Computer Seen With Two Operating Systems": (
+        [on_device("Windows 10"), on_device("Linux", "10:30")],
+        [[on_device("Windows"), on_device("Windows 10", "10:30")], [on_device("Ios"), on_device("MacOs", "10:30")],     # an iPad in desktop mode
+         [on_device("Windows"), on_device("Linux", "10:30", "d-2")], [on_device("Windows"), on_device("Linux", "10:30", code="50074")]]),
     "One Address Started Password Resets for Several Users": (
         [reset(ANN), reset(BOB, "10:03"), reset(DAN, "10:06")],
         [[reset(ANN), reset(ANN, "10:03"), reset(BOB, "10:06")], [reset(ANN), reset(BOB, ip=OFFICE), reset(DAN, ip="192.0.2.4")], [reset(ANN), reset(BOB, "11:00"), reset(DAN, "12:00")]]),

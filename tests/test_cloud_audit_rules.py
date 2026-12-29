@@ -259,6 +259,19 @@ level: high
     def test_an_activation_is_no_new_administrator(self):
         self.assertEqual(self.hits(audit("sentinel", "Add member to role", role("Global Administrator", GA), who="MS-PIM", app="p")), [])
 
+    def test_a_removed_secret_is_no_added_secret(self):
+        def keys(*ids):
+            return json.dumps([f"[KeyIdentifier=0000000{i}-aaaa-4bbb-8ccc-000000000000,KeyType=Password,KeyUsage=Verify,DisplayName=k{i}]" for i in ids])
+
+        def row(old, new):
+            return {"activityDateTime": "2026-12-03T18:32:25Z", "activityDisplayName": "Update application \u2013 Certificates and secrets management", "category": "ApplicationManagement",
+                    "result": "success", "initiatedBy": {"user": {"userPrincipalName": "ann@corp.example"}}, "targetResources": [{"type": "Application", "id": "a1", "displayName": "app",
+                        "modifiedProperties": [{"displayName": "KeyDescription", "oldValue": old, "newValue": new}]}]}
+        for old, new, act in ((keys(1), keys(1, 2), "credential-added"), (keys(1, 2), keys(2), "credential-removed"), (keys(1), "[]", "credential-removed"), ("[]", keys(1), "credential-added"),
+                              (keys(1), keys(2), "credential-added")):
+            with self.subTest(new):
+                self.assertEqual(X.sigma_event(X._flat(row(old, new)))["intact.act"], act)
+
     def test_the_row_itself_is_not_changed(self):
         row = X._flat(audit("sentinel", "Add member to role", role("Global Administrator", GA)))
         before = dict(row)
