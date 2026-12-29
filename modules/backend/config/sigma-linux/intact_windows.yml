@@ -7341,3 +7341,111 @@ detection:
 falsepositives:
 - A tool of the developer that uses the token of gh
 level: medium
+---
+title: Remote Control Program Set Up or Read Out by Command
+id: 714d0beb-d0a3-523f-929f-e9c102a3be5c
+status: experimental
+description: A command installed a remote control program without a window, or asked it for its own number. With this number, a person outside can take over the screen. Attackers do both after they got
+  into a server. Make sure that the IT team uses this program.
+references:
+- https://asec.ahnlab.com/en/92003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.persistence
+- attack.t1219.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\s--?(?:get-id|get-alias|set-password)\b|\s--install\s+[\"']?[^\"]*(?:\\ProgramData|\\Users\\|\\Temp)[^\"]*[\"']?.*\s--silent\b
+  n:
+    CommandLine|re: (?i)anydesk|rustdesk|[\\/](?:programdata|users)[\\/]
+  condition: s and n
+falsepositives:
+- An IT team that distributes this program
+level: medium
+---
+title: Administrator of SQL Server Signed In From the Internet
+id: ea967c32-9982-5ee2-9594-2604ee4a14c7
+status: experimental
+description: The account sa signed in to SQL Server from a public address. This account can start programs on the server. If you see many refused sign-ins before it, somebody found the password. Isolate
+  the server and change the password.
+references:
+- https://asec.ahnlab.com/en/92003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1078.001
+- attack.t1110.001
+logsource:
+  product: windows
+  service: application
+detection:
+  s:
+    EventID:
+    - 18453
+    - 18454
+    Data|re: '(?i)''sa''.{0,200}\[CLIENT: (?!10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.|169\.254\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1|f[cd][0-9a-f]{2}:|fe80|<)[0-9a-f.:]+\]'
+  condition: s
+falsepositives:
+- A supplier who works from outside without a VPN
+level: high
+---
+title: Database Tool Told to Run a Command of Windows
+id: ab7e5512-8413-562b-acd3-e586cc5e212f
+status: experimental
+description: A person started a command line tool of SQL Server with a statement that runs commands of Windows (xp_cmdshell, OLE or program code). Attackers go from the database to the server in this way.
+  Look at what ran after it on the database server.
+references:
+- https://asec.ahnlab.com/en/92003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1059
+- attack.t1505.001
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    Image|re: (?i)\\(?:sqlcmd|osql|isql|sqlps|powershell|pwsh|cmd)\.exe$
+    CommandLine|re: (?i)\bxp_cmdshell\b|\bsp_oacreate\b|\bcreate\s+assembly\b
+  condition: s
+falsepositives:
+- Old maintenance scripts of the database
+level: medium
+---
+title: SQL Server Wrote a Program to the Disk
+id: c07cae27-7d04-503a-9c1a-441c2fbbd596
+status: experimental
+description: The program of SQL Server wrote a program or script file. A database writes only its own data. An attacker who has the database puts tools on the server in this way. Save the file and isolate
+  the server.
+references:
+- https://asec.ahnlab.com/en/92003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.persistence
+- attack.t1105
+- attack.t1505.001
+logsource:
+  category: file_event
+  product: windows
+detection:
+  s:
+    Image|endswith: \sqlservr.exe
+    TargetFilename|re: (?i)\.(?:exe|dll|bat|cmd|ps1|vbs|js|hta|scr|aspx|asp|jsp|php)$
+  own:
+    TargetFilename|re: (?i)\\Microsoft SQL Server\\
+  condition: s and not own
+falsepositives:
+- None is known
+level: high

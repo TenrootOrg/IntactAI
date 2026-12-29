@@ -547,6 +547,16 @@ class Reading(unittest.TestCase):
                     {"type": "http", "client_id": "c", "status": 200}):
             self.assertEqual(lib._saas_facts(row), {}, row)
 
+    def test_salesforce_seen_by_defender(self):
+        """Its own record lies in RawEventData: an object in JSON, a text in the CSV of a hunt"""
+        kinds = ("Account", "Contact", "Lead", "Case", "Opportunity", "Task")
+        rows = [{"Timestamp": at(n), "Application": "Salesforce", "ActionType": "UniqueQuery", "AccountId": "ann@corp.example", "IPAddress": "203.0.113.9", "UserAgent": "python-requests/2.31",
+                 "RawEventData": {"USER_ID": "005A", "QUERY_IDENTIFIER": f"SELECT Id FROM {k}"}} for n, k in enumerate(kinds)]
+        text = [{**r, "RawEventData": json.dumps(r["RawEventData"])} for r in rows]
+        other = [{**r, "Application": "Box"} for r in rows]
+        found = [any("Many Kinds of Records" in str(r["n"].get("rule")) for r in X._read_piece("c", "r", "\n".join(map(json.dumps, t)), lambda *a, **k: None, use_model=False)[0]) for t in (rows, text, other)]
+        self.assertEqual(found, [True, True, False])
+
     def test_the_row_stays_as_it_is(self):
         flat = X._flat(p1("ROLE_ASSIGNMENT.CREATED", 0, ("USER", "eve")))
         before = dict(flat)

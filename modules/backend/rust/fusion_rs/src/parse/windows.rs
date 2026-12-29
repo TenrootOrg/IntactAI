@@ -583,6 +583,44 @@ fn table(rows: &mut [Row], word: &(dyn Fn(&str) -> String + Sync)) {
     });
 }
 
+lazy_re!(SOQL_FROM, r"(?i)\bfrom\s+(\w+)");
+
+/// Salesforce's own record inside a row of Microsoft Defender (CloudAppEvents): its fields under Salesforce's names
+fn salesforce(rows: &mut [Row]) {
+    const RAW: &str = "RawEventData";
+    let has = |k: &str| rows.iter().take(50).any(|r| r.iter().any(|(n, _)| n.starts_with(k)));
+    if !["ActionType", RAW, "Application"].iter().all(|k| has(k)) {
+        return;
+    }
+    let told = |r: &&mut Row| r.get("Application").and_then(Val::as_str).is_some_and(|a| lower(a).starts_with("salesforce"));
+    rows.par_iter_mut().with_min_len(64).filter(told).for_each(|r| {
+        // JSON: "RawEventData.USER_ID", already flat. CSV: one cell with JSON text
+        let mut raw: Vec<(Str, Val)> = r.iter().filter_map(|(k, v)| Some((k.strip_prefix(RAW)?.strip_prefix('.')?.into(), v.clone()))).collect();
+        if let Some(Ok(Val::Dict(d))) = r.get(RAW).and_then(Val::as_str).map(|s| json::loads(s, &mut Names::default())) {
+            raw.extend(d.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        if raw.is_empty() {
+            return;
+        }
+        let of = |k: &str| text(r.get(k)).into_owned();
+        let more = [("EVENT_TYPE", of("ActionType").replace(' ', "")), ("CLIENT_IP", of("IPAddress")), ("USER_AGENT", of("UserAgent")), ("USER_NAME", of("AccountId")), ("ORGANIZATION_ID", "-".into()), ("REQUEST_ID", "-".into())];
+        for (k, v) in raw {
+            match &*k {
+                "QUERY_IDENTIFIER" => {
+                    if let Some(of) = SOQL_FROM.search(&text(Some(&v))).and_then(|m| m.get(1).map(String::from)) {
+                        r.set_default("QUERIED_ENTITIES", of.into());
+                    }
+                    r.set_default("QUERY", v.clone());
+                }
+                "LOGIN_SUB_TYPE" => r.set_default("LOGIN_TYPE", v.clone()),
+                _ => {}
+            }
+            r.set_default(k, v);
+        }
+        more.into_iter().filter(|(_, v)| !v.is_empty()).for_each(|(k, v)| r.set_default(k, v.into()));
+    });
+}
+
 /// The list of events of vCenter: saved from its page (Description, Task, Target, User) or by PowerCLI (FullFormattedMessage, UserName)
 fn vcenter(rows: &mut [Row], word: &(dyn Fn(&str) -> String + Sync)) {
     let has = |l: &[&str]| rows.iter().take(50).any(|r| l.iter().all(|n| r.iter().any(|(k, _)| word(k) == *n)));
@@ -627,6 +665,7 @@ pub fn fields(rows: &mut [Row]) {
     }
     table(rows, &word);
     vcenter(rows, &word);
+    salesforce(rows);
     if rows.iter().take(50).any(|r| log_of(r).is_some()) {
         rows.par_iter_mut().with_min_len(64).for_each(|r| {
             if let Some((channel, by)) = log_of(r) {
