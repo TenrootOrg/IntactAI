@@ -1302,10 +1302,8 @@ def _scan_docker_deep():
         bytes_ += _parse_size_string(row.get("Reclaimable", "0B"))
     bytes_ = max(0, bytes_ - sum(_on_demand_images().values()))
     detail = (
-        "All unused images + build cache + stopped-container layers. Does NOT "
-        "touch volumes (data is preserved — use the Docker Volumes section for "
-        "that). Active services keep running; images re-pull on next "
-        "`docker compose up`. Often frees more than the individual rows report."
+        "Deletes unused images, the build cache and stopped containers. Keeps all "
+        "modules, also the stopped ones, and all volumes."
     )
     return bytes_, detail
 
@@ -1692,8 +1690,11 @@ def _purge_docker_deep(_):
     # is handled safely (allow-listed) by the dedicated docker_volumes section.
     # The four steps of `docker system prune -a`, one by one: it deletes stopped
     # containers first, and with them the holds on the on-demand images.
-    run_command("docker container prune -f", logger=None)
-    run_command("docker network prune -f", logger=None)
+    # A stopped module (Timesketch, VolWeb) keeps its containers, and they keep its
+    # images: without internet nothing could bring the module back.
+    keep_modules = "--filter label!=com.docker.compose.project"
+    run_command(f"docker container prune -f {keep_modules}", logger=None)
+    run_command(f"docker network prune -f {keep_modules}", logger=None)
     with _keep_on_demand_images():
         run_command("docker image prune -a -f", logger=None)
     run_command("docker builder prune -af", logger=None)

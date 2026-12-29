@@ -21,12 +21,13 @@ ON_DEMAND = {"intact-presidio:1": 3000, "log2timeline/plaso:1": 500, "anssi/dfir
 
 
 class FakeDocker:
-    """An image goes with `image prune` unless a container uses it; `system prune` and
-    `container prune` delete stopped containers first, as Docker does."""
+    """An image goes with `image prune` unless a container uses it. `system prune` and
+    `container prune` delete stopped containers, as Docker does; the filter keeps those
+    of a compose project (a stopped module)."""
 
     def __init__(self, create_works=True):
-        self.images = {**ON_DEMAND, "old/unused:1": 100}
-        self.held, self.create_works = {}, create_works
+        self.images = {**ON_DEMAND, "old/unused:1": 100, "timesketch:1": 700, "by/hand:1": 50}
+        self.held, self.create_works = {"module": "timesketch:1", "by_hand": "by/hand:1"}, create_works
 
     def run(self, cmd, logger=None, **_):
         a, ok, out = shlex.split(cmd)[1:], True, ""
@@ -41,7 +42,8 @@ class FakeDocker:
             for i in a[1:]:
                 del self.held[i]
         elif a[:2] == ["container", "prune"]:
-            self.held.clear()
+            keep = "label!=com.docker.compose.project" in a
+            self.held = {k: v for k, v in self.held.items() if keep and k == "module"}
         elif a[:2] in (["image", "prune"], ["system", "prune"]):
             if a[0] == "system":
                 self.held.clear()
@@ -72,14 +74,17 @@ class PurgeKeepsOnDemandImages(unittest.TestCase):
         for name in ("_purge_docker_images", "_purge_docker_deep"):
             d = FakeDocker()
             self.purge(name, d)
-            self.assertEqual(set(ON_DEMAND), set(d.images), name)
-            self.assertEqual({}, d.held, name)
+            deep = name == "_purge_docker_deep"
+            left = {"timesketch:1"} | (set() if deep else {"by/hand:1"})
+            self.assertEqual(set(ON_DEMAND) | left, set(d.images), name)
+            self.assertEqual({"module"} | (set() if deep else {"by_hand"}), set(d.held), name)
 
     def test_an_image_the_server_does_not_have_is_no_error(self):
         d = FakeDocker()
         del d.images["anssi/dfir-o365rc:latest"]
         self.purge("_purge_docker_images", d)
-        self.assertEqual({"intact-presidio:1", "log2timeline/plaso:1"}, set(d.images))
+        self.assertLess({"intact-presidio:1", "log2timeline/plaso:1"}, set(d.images))
+        self.assertNotIn("old/unused:1", d.images)
 
     def test_nothing_is_deleted_when_an_image_cannot_be_held(self):
         d = FakeDocker(create_works=False)
