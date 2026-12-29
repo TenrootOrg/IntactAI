@@ -75,7 +75,7 @@ verify_installation() {
 
     echo ""
     echo "Container Status:"
-    docker ps --filter "name=intact_*" --format "table {{.Names}}\t{{.Status}}" | head -20
+    docker ps --filter "name=intact_*" --format "table {{.Names}}\t{{.Status}}"
 
     echo ""
     log_info "Testing services..."
