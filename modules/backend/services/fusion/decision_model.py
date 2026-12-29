@@ -25,6 +25,8 @@ import threading
 
 import requests
 
+from services import outbound
+
 from .budget import approx_tokens
 
 log = logging.getLogger(__name__)
@@ -561,7 +563,8 @@ def _call(state, questions, *, run_id=None, cfg=None):
         _warn("decision model: %s", e)
         return None, False
     try:
-        headers = _headers(cfg, key)
+        # A typed address (a local server) may name this backend; see services/outbound.py.
+        headers = {**_headers(cfg, key), **({} if row["cloud"] else outbound.HEADERS)}
     except Exception as e:  # noqa: BLE001 -- Entra ID refused or is unreachable, in its own words
         _trip(str(e))
         return None, False

@@ -39,7 +39,7 @@ from typing import Optional, Tuple
 import yaml
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from services import access_policy, api_tokens, directory_auth, users
+from services import access_policy, api_tokens, directory_auth, outbound, users
 from services.storage.base import STORAGE_BASE
 from services.storage.secret_store import get_secret, set_secret
 
@@ -1576,7 +1576,7 @@ def gate_decision(path: str, method: str, remote_addr: str, session,
     raw = bearer_token(headers)
     if raw is not None:
         return _token_decision(path, method, remote_addr, session, endpoint, headers, raw)
-    if remote_addr in LOOPBACK_ADDRS:
+    if remote_addr in LOOPBACK_ADDRS and not (headers is not None and headers.get(outbound.HEADER)):
         return None
     # Before the exemptions: login and setup are state changes too (login CSRF).
     if headers is not None and csrf_problem(method, headers):

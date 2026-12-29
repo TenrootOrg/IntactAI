@@ -171,7 +171,7 @@ class ApiProviders(unittest.TestCase):
 
                 def json(self):
                     return {"response": "ok"}
-            with mock.patch.object(_llm.requests, "post", lambda url, json, timeout: sent.setdefault("ollama", json) and Resp()), \
+            with mock.patch.object(_llm.requests, "post", lambda url, json, timeout, headers: sent.setdefault("ollama", json) and Resp()), \
                     mock.patch.object(_llm, "_record_llm_usage", lambda *a, **k: None):
                 _llm._call_llm_offline("describe", "sys", {"provider": "ollama", "model": "llava"}, 4096, 30)
             self.assertEqual(len(sent["ollama"]["images"]), 1)

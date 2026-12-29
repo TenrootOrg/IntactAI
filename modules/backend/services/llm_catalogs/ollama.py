@@ -31,6 +31,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from services import outbound
+
 # Ollama's hosted API. OpenAI-shaped, so listing and calling both go through
 # the code below rather than through a catalog module of its own — see
 # list_cloud_models().
@@ -108,7 +110,7 @@ def openai_base(url, api_key=None, timeout=5):
               root + '/v1', root + '/api', root):
         if c and c not in cands:
             cands.append(c)
-    headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
+    headers = {**outbound.HEADERS, **({'Authorization': f'Bearer {api_key}'} if api_key else {})}
     needs_key = None
     for c in cands:
         try:
@@ -152,7 +154,7 @@ def list_models(url, kind='ollama', api_key=None, timeout=LIST_TIMEOUT):
         # (see openai_base); the LLM call uses the same answer.
         base = openai_base(base, api_key)
         path = '/models'
-    headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
+    headers = {**outbound.HEADERS, **({'Authorization': f'Bearer {api_key}'} if api_key else {})}
     try:
         resp = requests.get(base + path, headers=headers, timeout=timeout)
     except requests.exceptions.ConnectTimeout:

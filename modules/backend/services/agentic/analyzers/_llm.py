@@ -10,6 +10,7 @@ import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import quote
 
+from services import outbound
 from services.agentic.constants import (
     TRUNCATE_TOKEN_LIMIT, MAX_LLM_TOKENS,
     OLLAMA_CONTEXT_SIZE, OLLAMA_TIMEOUT_SECONDS,
@@ -226,6 +227,7 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
               'max_retries': 1}
     if base_url:
         kwargs['base_url'] = base_url
+        kwargs['default_headers'] = outbound.HEADERS
     client = openai.OpenAI(**kwargs)
     messages = []
     if system_prompt:
@@ -995,6 +997,7 @@ def _call_llm_offline(prompt, system_prompt, provider_config, context_size, time
         full_prompt = f"{system_prompt}\n\n{prompt}"
         response = requests.post(
             f"{url}/api/generate",
+            headers=outbound.HEADERS,
             json={
                 "model": model,
                 "prompt": full_prompt,
