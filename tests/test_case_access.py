@@ -422,8 +422,7 @@ class AccessForm(unittest.TestCase):
         checked = re.findall(r'value="(\w+)" (checked)? ?(disabled)?', rw)
         self.assertEqual({u: (bool(c), bool(d)) for u, c, d in checked},
                          {"boss": (True, True), "olga": (True, True), "otto": (False, False), "rita": (True, False)})
-        self.assertIn("saveCaseAccess('case_1')", rw)
-        self.assertNotIn("saveCaseAccess", ro)
+        self.assertNotIn("<button", rw)                # the form's one Save sends the access list too
         self.assertIn('id="cdf-restricted" checked disabled', ro)
 
     def test_export_and_import_are_operator_buttons_on_the_workflows_page(self):
