@@ -573,3 +573,84 @@ detection:
 falsepositives:
 - A user who dislikes these mails
 level: high
+---
+title: Google Workspace Add-on Got the Right to Delete Mail in Bulk
+id: e9d295b0-7ecb-5bf8-aa20-4fd4bf15a712
+status: experimental
+description: A user let an add-on into the mailbox that finds and removes many mails at once. A thief uses it to remove the warnings about the new sign-in method.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+author: Google (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.008
+- attack.t1528
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: token
+    intact.event: authorize
+  n:
+    intact.ws.appname|re: (?i)\brecall\b|(mass|bulk).{0,12}(delete|remov|clean)|mail(box)? ?(clean|purg|wip)
+  condition: selection and n
+falsepositives:
+- A support team that takes back a mail that was sent by mistake
+level: medium
+---
+title: Google Workspace Whole Mailbox Opened to an Unknown Application
+id: 54f531b4-2ed8-58b7-8f4c-6522a7d3f8f8
+status: experimental
+description: A user gave an application the right to read, send and delete all mail. The right stays after a new password. Find out who makes the application and what it did.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.collection
+- attack.t1528
+- attack.t1114.002
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: token
+    intact.event: authorize
+    intact.ws.scope|contains:
+    - https://mail.google.com/
+    - auth/gmail.modify
+    - auth/gmail.settings.sharing
+  known:
+    intact.ws.appname|re: (?i)^(ios( account manager)?|macos|apple.*|android.*|microsoft (outlook|apps.*)|outlook.*|thunderbird|mozilla thunderbird.*|gmail.*|google.*|samsung (e?mail|account)|mailbird|spark.*|em
+      client|windows mail|gnome.*)$
+  condition: selection and not known
+falsepositives:
+- A mail program that the company permits
+level: medium
+---
+title: Google Workspace User Took a Copy of All Own Data
+id: 0d2689c8-b70e-53a9-a3f3-7a768aadc6c9
+status: experimental
+description: A user, or somebody with the account, asked Google for a file with all mail, files and contacts.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1114.002
+- attack.t1567
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - user_takeout_initiated
+    - user_takeout_downloaded
+    - user_takeout_scheduled
+  condition: selection
+falsepositives:
+- A person who leaves and takes private photos along
+level: medium

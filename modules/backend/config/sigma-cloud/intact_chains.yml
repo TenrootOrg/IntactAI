@@ -1703,3 +1703,118 @@ correlation:
 falsepositives:
 - A user with a new telephone who also forgot the password
 level: high
+---
+title: Okta Second Factor Refused by the User
+name: chain_okta_refused
+id: b510786f-f154-5f44-913b-83157a07a730
+status: experimental
+description: A user refused a prompt, or did not answer it.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: okta
+  service: intact
+detection:
+  deny:
+    intact.event: user.mfa.okta_verify.deny_push
+  fail:
+    intact.event: user.authentication.auth_via_mfa
+    intact.ok: 'false'
+    saas.outcomereason|re: (?i)reject|denied|deny|timeout|timed out|no response|abandon
+  condition: deny or fail
+level: informational
+---
+title: Okta Sign-in Method Set Up
+name: chain_okta_method
+id: 208af29c-c5f9-5757-b6da-16953d9a28be
+status: experimental
+description: A sign-in method of a user was set up.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.mfa.factor.activate
+    - device.enrollment.create
+    intact.ok: 'true'
+  condition: selection
+level: informational
+---
+title: Okta Session Started From a New Place on a New Computer
+name: chain_okta_new_place
+id: 4e57bd2a-3ee6-54a4-bb9a-e324d5d2350d
+status: experimental
+description: Okta saw this user at this place and with this computer for the first time.
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.session.start
+    - user.authentication.auth_via_mfa
+    - policy.evaluate_sign_on
+    intact.ok: 'true'
+  d:
+    saas.debugcontextdebugdatabehaviors|re: (?i)new device=positive
+  p:
+    saas.debugcontextdebugdatabehaviors|re: (?i)(new country|new geo-location|velocity)=positive
+  condition: selection and d and p
+level: informational
+---
+title: Okta Sign-in Method Added After a Refused Second Factor
+id: 45e83fc8-784f-54fd-a9a5-a6e849866910
+status: experimental
+description: A user refused a prompt or let it pass, and within an hour a new sign-in method was set up for the same account. A caller who has the password sends prompts until one is approved, then adds
+  an own telephone.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/unc6671-targets-financial-services-and-enterprise-cloud-environments
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1621
+- attack.t1098.005
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_okta_refused
+  - chain_okta_method
+  group-by:
+  - intact.actor
+  timespan: 1h
+falsepositives:
+- A user with a new telephone, whose old one did not answer
+level: medium
+---
+title: Okta Sign-in Method Added From a New Place on a New Computer
+id: 7c48a29d-f7ba-573e-b9dc-7fb51e5f4154
+status: experimental
+description: Somebody signed in from a place and a computer that Okta did not know for this user, and set up a new sign-in method within an hour. Ask the user over a known number.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+- https://cloud.google.com/blog/topics/threat-intelligence/unc6671-targets-financial-services-and-enterprise-cloud-environments
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.005
+- attack.t1556.006
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_okta_new_place
+  - chain_okta_method
+  group-by:
+  - intact.actor
+  timespan: 1h
+falsepositives:
+- An employee on a journey with a new computer and a new telephone
+level: high

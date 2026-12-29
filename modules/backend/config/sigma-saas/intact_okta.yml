@@ -935,3 +935,69 @@ detection:
 falsepositives:
 - A user with a new telephone
 level: low
+---
+title: Okta Sign-in Method Added From an Emulated Telephone
+id: 529f0c22-37fe-5e61-a682-153634937849
+status: experimental
+description: The second factor of a user was set up on a telephone that is only a program on a computer. Callers who take over accounts use such a telephone, because it needs no SIM card and can be copied.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.005
+- attack.t1556.006
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.mfa.factor.activate
+    - user.mfa.factor.update
+    - device.enrollment.create
+    - user.authentication.auth_via_mfa
+  ua:
+    saas.clientuseragentrawuseragent|re: (?i)geny\s?mo(bile|tion)|bluestacks|\bnox\b|ldplayer|android sdk built for|sdk_gphone|emulator
+  condition: selection and ua
+falsepositives:
+- A developer who tests an application on a computer
+level: high
+---
+title: Okta Administration Through an Anonymous Network
+id: 3b9f10f6-48ce-5785-92e6-c7a77a83051c
+status: experimental
+description: Rights, users, rules or applications were changed from an address that Okta knows as an exit of a VPN or a proxy that hides people.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1098
+- attack.t1090.003
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event|re: \.(add|create|register|activate|deactivate|grant|reset_all|update)$|\.update_|(policy\.rule|zone)\.update$|^user\.session\.access_admin_app$
+    intact.ok: 'true'
+  own:
+    intact.event|startswith:
+    - user.mfa.factor.
+    - user.account.update_
+    - device.
+    - user.authentication
+    - app.oauth2
+  t:
+    saas.debugcontextdebugdatatunnels|re: (?i)"anonymous"\s*:\s*true
+  t2:
+    saas.debugcontextdebugdatatunnelsanonymous|re: (?i)^true$
+  condition: selection and not own and (t or t2)
+falsepositives:
+- An administrator with a private VPN
+level: medium

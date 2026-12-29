@@ -2079,9 +2079,9 @@ detection:
     Operation: HardDelete
     intact.ok: 'true'
   s:
-    AffectedItems.Subject|re: (?i)(password (was |has been )?(reset|changed)|new sign-?in|unusual sign-?in|security info was (added|updated|deleted)|verification code|multi-?factor)
+    AffectedItems.Subject|re: (?i)(password (was |has been )?(reset|changed)|new sign-?in|unusual sign-?in|security info was (added|updated|deleted)|security method (enrolled|added|removed)|(new )?(passkey|authenticator|device|sign-?in method) (was |has been )?(added|registered|enrolled)|security (alert|notification)|reset your password|verification code|multi-?factor)
   s2:
-    AffectedItems|re: (?i)(password (was |has been )?(reset|changed)|new sign-?in|unusual sign-?in|security info was (added|updated|deleted)|verification code|multi-?factor)
+    AffectedItems|re: (?i)(password (was |has been )?(reset|changed)|new sign-?in|unusual sign-?in|security info was (added|updated|deleted)|security method (enrolled|added|removed)|(new )?(passkey|authenticator|device|sign-?in method) (was |has been )?(added|registered|enrolled)|security (alert|notification)|reset your password|verification code|multi-?factor)
   condition: selection and (s or s2)
 falsepositives:
 - A person who tidies up the folder with deleted mail
@@ -2280,4 +2280,162 @@ detection:
   condition: selection
 falsepositives:
 - A test mail of the company's own training
+level: medium
+---
+title: M365 Searches for Several Kinds of Sensitive Files (counted event)
+name: intact_m365_searches_for_several_kinds_of_sensitive_files
+id: 1ce640ae-c1ec-55f6-9439-b4a8d5282c12
+status: experimental
+description: 'Counted by: M365 Searches for Several Kinds of Sensitive Files'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1213.002
+- attack.t1083
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation|startswith: SearchQuery
+  a:
+    SearchQueryText|re: (?i)\b(password|passwort|credential|vpn|confidential|internal only|poc|proposal|salesforce|nda|salary|payroll|passport|ssn|private key|api key|secret|merger|acquisition|board minutes|network
+      diagram|incident response)s?\b
+  b:
+    QueryText|re: (?i)\b(password|passwort|credential|vpn|confidential|internal only|poc|proposal|salesforce|nda|salary|payroll|passport|ssn|private key|api key|secret|merger|acquisition|board minutes|network
+      diagram|incident response)s?\b
+  condition: selection and (a or b)
+level: informational
+---
+title: M365 Searches for Several Kinds of Sensitive Files
+id: a97ffb7e-46a6-5633-aea1-67ea7ee8e11a
+status: experimental
+description: One person searched SharePoint within an hour with three or more words such as password, VPN, confidential or proposal. A thief looks for what is worth taking; look at the downloads after these
+  searches.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1213.002
+- attack.t1083
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_searches_for_several_kinds_of_sensitive_files
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 3
+    field: SearchQueryText
+falsepositives:
+- A person of the legal or security team
+level: medium
+---
+title: M365 Very Many Documents Opened in Five Minutes (counted event)
+name: intact_m365_very_many_documents_opened_in_five_minutes
+id: 02d998ac-1ecc-5bb5-8257-77f76b9ca21a
+status: experimental
+description: 'Counted by: M365 Very Many Documents Opened in Five Minutes'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+- https://cloud.google.com/blog/topics/threat-intelligence/unc6671-targets-financial-services-and-enterprise-cloud-environments
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213.002
+- attack.t1530
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation|startswith: FileAccessed
+  d:
+    ObjectId|re: (?i)\.(docx?|docm|xls[xbm]?|pptx?|pdf|csv|rtf|one|vsdx?|msg|zip|kdbx)$
+  own:
+    UserId|re: (?i)^(app@sharepoint|sharepoint\\\\system|s-1-0-0$)
+  condition: selection and d and not own
+level: informational
+---
+title: M365 Very Many Documents Opened in Five Minutes
+id: e83b245a-b01c-5464-a936-31007281afd7
+status: experimental
+description: 'One person opened 50 or more different documents within five minutes. Nobody reads so fast: a program goes through the files, or somebody looks for what is worth taking.'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+- https://cloud.google.com/blog/topics/threat-intelligence/unc6671-targets-financial-services-and-enterprise-cloud-environments
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213.002
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_very_many_documents_opened_in_five_minutes
+  group-by:
+  - UserId
+  timespan: 5m
+  condition:
+    gte: 50
+    field: ObjectId
+falsepositives:
+- A backup or a search product with an account of its own
+level: medium
+---
+title: M365 Many Sent Mails Deleted for Good (counted event)
+name: intact_m365_many_sent_mails_deleted_for_good
+id: a2191abe-6960-5064-91f6-4daf68ee2fc6
+status: experimental
+description: 'Counted by: M365 Many Sent Mails Deleted for Good'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: HardDelete
+    intact.ok: 'true'
+    Folder.Path|re: (?i)\\+(sent items|gesendete elemente|gesendete objekte|.l.ments envoy.s|elementos enviados)$
+  condition: selection
+level: informational
+---
+title: M365 Many Sent Mails Deleted for Good
+id: 39cdfd39-7d54-502b-9033-2cb7da0d4cfc
+status: experimental
+description: Fifteen or more sent mails were deleted for good within an hour. After a wave of phishing from a stolen mailbox, the sender hides it from the owner in this way.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/expansion-shinyhunters-saas-data-theft
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.008
+correlation:
+  type: event_count
+  rules:
+  - intact_m365_many_sent_mails_deleted_for_good
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 15
+falsepositives:
+- A person who cleans the mailbox
 level: medium

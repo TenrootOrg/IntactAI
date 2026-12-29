@@ -105,6 +105,12 @@ def door(who, at="10:00", ip=IP, client="IMAP4", code="50126", flow="none"):
     return {**user_in(who, at, "none", code), "IPAddress": ip, "ClientAppUsed": client, "AuthenticationProtocol": flow}
 
 
+def okta(op, at="10:00", who="ann@example.org", ok=True, known=True, why=""):
+    seen = "{New Geo-Location=%s, New Device=%s, New Country=%s, Velocity=NEGATIVE}" % (("NEGATIVE",) * 3 if known else ("POSITIVE",) * 3)
+    return {"uuid": op + at, "published": f"2026-12-20T{at}:00.000Z", "eventType": op, "actor": {"type": "User", "alternateId": who}, "client": {"ipAddress": IP, "userAgent": {"rawUserAgent": "Mozilla/5.0"}},
+            "outcome": {"result": "SUCCESS" if ok else "FAILURE", "reason": why}, "debugContext": {"debugData": {"behaviors": seen}}}
+
+
 def session(country, at="10:00", sid="s-1", code="0"):
     return {**user_in(at=at, risk="none", code=code), "SessionId": sid, "Location": country}
 
@@ -188,6 +194,16 @@ RULES = {
         [audit("Register device", "PC-1"), audit("Unregister device", "PC-1", "10:05")],
         [[audit("Register device", "PC-1"), audit("Unregister device", "PC-2", "10:05")],
          [audit("Register device", "PC-1"), audit("Unregister device", "PC-1", "15:05")]]),
+    "Okta Sign-in Method Added After a Refused Second Factor": (
+        [okta("user.authentication.auth_via_mfa", ok=False, why="User rejected Okta push verify"), okta("user.mfa.factor.activate", "10:10")],
+        [[okta("user.authentication.auth_via_mfa"), okta("user.mfa.factor.activate", "10:10")],
+         [okta("user.mfa.factor.activate"), okta("user.authentication.auth_via_mfa", "10:10", ok=False, why="User rejected Okta push verify")],      # the new telephone is tried
+         [okta("user.authentication.auth_via_mfa", ok=False, why="User rejected Okta push verify"), okta("user.mfa.factor.activate", "10:10", who="eve@example.org")]]),
+    "Okta Sign-in Method Added From a New Place on a New Computer": (
+        [okta("user.session.start", known=False), okta("user.mfa.factor.activate", "10:10")],
+        [[okta("user.session.start"), okta("user.mfa.factor.activate", "10:10")],
+         [okta("user.session.start", known=False), okta("user.mfa.factor.activate", "14:10")],
+         [okta("user.session.start", known=False), okta("user.authentication.sso", "10:10")]]),
     "Entra Account Taken Over: New Password, Old Sign-in Methods Out, New One In": (
         [audit("Reset password (self-service)", "ann@example.org"), audit("User deleted security info", "ann@example.org", "10:10"), audit("User registered security info", "ann@example.org", "10:15")],
         [[audit("User registered security info", "ann@example.org"), audit("User deleted security info", "ann@example.org", "10:10")],                    # a new telephone

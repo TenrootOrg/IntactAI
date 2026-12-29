@@ -2005,3 +2005,28 @@ detection:
 falsepositives:
 - An administrator repairs a machine
 level: low
+---
+title: GCP New Key or Restart of a Service Account Refused
+id: 045afaa5-a9fa-5e36-83d6-87332dd7c8ec
+status: experimental
+description: An account tried to make a key for a service account, or to switch one on again, and had no right to do it. The holder of a stolen key tries this to stay.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - .CreateServiceAccountKey
+    - .UploadServiceAccountKey
+    - .EnableServiceAccount
+    - .serviceAccounts.keys.create
+    intact.ok: 'false'
+  condition: selection
+falsepositives:
+- A script of a developer with too few rights
+level: medium
