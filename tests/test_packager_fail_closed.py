@@ -74,6 +74,17 @@ class FailClosed(unittest.TestCase):
         self.assertFalse(r["success"])
         self.assertIn("Linux server binary", r["error"])
 
+    def test_velociraptor_without_the_collector_template_fails(self):
+        r = self._velo(r"velociraptor-collector$")
+        self.assertFalse(r["success"])
+        self.assertIn("velociraptor-collector", r["error"])
+
+    def test_the_collector_template_of_an_older_release_is_enough(self):
+        r = self._velo(r"v0\.77\.3/velociraptor-collector$")
+        # The stubbed tree has no tool list, so the packaging stops later, for that.
+        self.assertNotIn("velociraptor-collector", r.get("error") or "")
+        self.assertTrue(os.path.isfile(os.path.join(self.pkg, "binaries", "velociraptor-collector")))
+
     def test_velociraptor_image_build_failure_fails(self):
         r = self._velo(r"compose .* build")
         self.assertFalse(r["success"])

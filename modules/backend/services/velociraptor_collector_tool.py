@@ -17,12 +17,18 @@ from typing import Callable, Dict, Optional
 
 from services.proc import WORKDIR, run_command
 
-def _velociraptor_collector_url(clean_version: str) -> str:
-    """Build the upstream URL for the velociraptor-collector binary
-    matching the operator's pinned velociraptor version. Velociraptor
-    publishes this as a per-release asset since at least v0.6 (verified
-    on 2026-06-16: 0.1 MB asset at every recent v0.76.x release)."""
-    return f"https://github.com/Velocidex/velociraptor/releases/download/v{clean_version}/velociraptor-collector"
+# Velociraptor 0.77.6 was published without its velociraptor-collector (2026-12-22),
+# and "latest" was that same release. The file is a small shell template that does
+# not change with each version: 0.77.1 to 0.77.5 carry the same bytes. The installer
+# has the same version in lib/docker.sh (create_velociraptor_collector).
+COLLECTOR_FALLBACK_VERSION = "0.77.5"
+
+
+def velociraptor_collector_urls(clean_version: str) -> list:
+    """Where to get velociraptor-collector: the release of the pinned version, then
+    the last release known to carry it. The release packager uses this list too."""
+    return [f"https://github.com/Velocidex/velociraptor/releases/download/v{v}/velociraptor-collector"
+            for v in dict.fromkeys((clean_version, COLLECTOR_FALLBACK_VERSION))]
 
 def _ensure_velociraptor_collector_tool(
     clean_version: str,
@@ -96,13 +102,15 @@ def _ensure_velociraptor_collector_tool(
                 "fails until it is there.", "warning")
             return {"success": False, "error": "air-gapped: not downloading velociraptor-collector"}
         else:  # source == "github"
-            url = _velociraptor_collector_url(clean_version)
-            log(f"  Downloading velociraptor-collector from {url}...", "info")
-            cp = run_command(
-                f"curl -fL --retry 3 --retry-delay 5 --max-time 300 "
-                f"--connect-timeout 30 -o {dest} {url}",
-                logger=None, timeout=600,
-            )
+            for url in velociraptor_collector_urls(clean_version):
+                log(f"  Downloading velociraptor-collector from {url}...", "info")
+                cp = run_command(
+                    f"curl -fL --retry 3 --retry-delay 5 --max-time 300 "
+                    f"--connect-timeout 30 -o {dest} {url}",
+                    logger=None, timeout=600,
+                )
+                if cp.get('success'):
+                    break
             if not cp.get('success') or not os.path.exists(dest) or os.path.getsize(dest) < min_size:
                 sz = os.path.getsize(dest) if os.path.exists(dest) else 0
                 try: os.remove(dest)
@@ -150,8 +158,10 @@ def _register_collector_serve_locally(dest: str, logger: Optional[Callable] = No
     try:
         r = subprocess.run(
             ["docker", "exec", "intact_velociraptor",
-             "/velociraptor/velociraptor", "--config",
-             "/velociraptor/server.config.yaml", "query", vql, "--format", "jsonl"],
+             # Through the running server: `--config server.config.yaml` starts a second,
+             # local copy, and the server never sees what that one registers.
+             "/velociraptor/velociraptor", "--api_config",
+             "/velociraptor/api.config.yaml", "query", vql, "--format", "jsonl"],
             capture_output=True, text=True, timeout=120)
     except Exception as e:                      # noqa: BLE001
         log(f"  could not register the collector tool: {e}", "warning")

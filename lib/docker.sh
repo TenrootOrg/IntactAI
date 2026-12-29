@@ -983,24 +983,21 @@ create_velociraptor_collector() {
 
     log_info "Downloading Velociraptor collector template..."
 
-    # Download the collector template from GitHub.
-    #
-    # The version-pinned URL is a best-effort: Velocidex does NOT cut a GitHub
-    # release for every version we pin. `versions.velociraptor: 0.76.1` has no
-    # upstream release at all, so this 404'd on the 2026-07-22 install and the
-    # box silently ended up with no collector — which per the rationale above
-    # makes Hunt-collector generation fail at runtime with "lookup github.com".
-    # Fall back to the latest release, which always exists and ships the asset.
-    local latest_url="https://github.com/Velocidex/velociraptor/releases/latest/download/velociraptor-collector"
+    # Not every Velociraptor release carries the file: 0.76.1 has no upstream
+    # release at all, and 0.77.6 was published without it (2026-12-22) while it
+    # was also "latest". So the second try is the last release known to carry it.
+    # The backend and the packager have the same version in
+    # services/velociraptor_collector_tool.py (COLLECTOR_FALLBACK_VERSION).
+    local fallback_version="0.77.5"
     local url_label="v${velo_version}"
 
     log_info "  Downloading from: $collector_url"
     if ! _curl_with_throughput "velociraptor-collector" "$collector_url" "$dest_path"; then
-        log_warn "  No collector published for v${velo_version} — falling back to latest release"
+        log_info "  v${velo_version} was published without it — using the one of v${fallback_version}"
         rm -f "$dest_path"
-        url_label="latest"
-        if ! _curl_with_throughput "velociraptor-collector" "$latest_url" "$dest_path"; then
-            log_warn "  Failed to download velociraptor-collector (pinned and latest)"
+        url_label="v${fallback_version}"
+        if ! _curl_with_throughput "velociraptor-collector" "${collector_url/v${velo_version}/v${fallback_version}}" "$dest_path"; then
+            log_warn "  Failed to download velociraptor-collector (v${velo_version} and v${fallback_version})"
             return 1
         fi
     fi
