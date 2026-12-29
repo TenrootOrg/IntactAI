@@ -149,11 +149,12 @@ class Page(unittest.TestCase):
             self.skipTest("no node on this host")
         src = _read(_ROOT, "modules/nginx/html/cases.html")
         self.assertNotIn("Proactive — routine check", src)
-        self.assertIn('<select id="cmode"><option value="ir" selected>', src)          # New Case: IR by default
+        self.assertIn('with calm words."><option value="ir" selected>', src)          # New Case: IR by default
         self.assertIn('<option value="threat_hunting">Threat Hunting — routine check</option>', src)
         self.assertIn("case_mode:v('cmode')||'ir'", src)
         self.assertIn("case_mode:v('cdf-mode')||'ir',", src)                            # Case Management
-        self.assertIn("case_mode:$('#cf-mode')?.value||'ir',", src)                     # Configuration
+        self.assertNotIn('id="cf-mode"', src)          # one place to change it: Configuration shows the value and a link
+        self.assertIn("Mode: <b>${info.case_mode==='threat_hunting'?", src)
         parts = [re.search(r"const CASE_STATUS_LABEL=\{.*?\};", src).group(0),
                  "let _cdEdit=null, _cdDraft={};",
                  # the versions a form loaded at (multi-user edit conflicts); caseEditForm sets _cdBase
@@ -162,7 +163,7 @@ class Page(unittest.TestCase):
                  re.search(r"function orgLabel\([^\n]*", src).group(0),
                  re.search(r"function _usd\([^\n]*", src).group(0)] + \
                 [re.search(r"function %s\(.*?\n\}" % n, src, re.S).group(0)
-                 for n in ("orgOptionsHtml", "_aiCostChip", "caseMetaHtml", "caseEditForm", "_reportModeBadge")]
+                 for n in ("orgOptionsHtml", "_aiCostChip", "_caseStatus", "_caseStatusColor", "caseBadgesHtml", "caseMetaHtml", "caseEditForm", "_reportModeBadge")]
         js = ("const esc=s=>String(s);\nlet _orgOpts=[{id:'root',name:'root'}];\n" + "\n".join(parts) + """
 console.log(JSON.stringify([caseMetaHtml({}), caseMetaHtml({case_mode:'threat_hunting'}),
   caseEditForm({case_id:'c1', name:'a'}), caseEditForm({case_id:'c2', name:'b', case_mode:'threat_hunting'}),
@@ -174,7 +175,7 @@ console.log(JSON.stringify([caseMetaHtml({}), caseMetaHtml({case_mode:'threat_hu
             out = json.loads(subprocess.run([node, t.name], capture_output=True, text=True, check=True).stdout)
         finally:
             os.unlink(t.name)
-        self.assertIn(">IR</span>", out[0])          # the 2026-12-02 page (phases.engine "stories")
+        self.assertNotIn("Threat Hunting", out[0])   # IR is the default: only the exception has a badge
         self.assertIn(">Threat Hunting</span>", out[1])
         self.assertIn('<option value="ir" selected>IR — incident response</option>', out[2])
         self.assertIn('<option value="threat_hunting" selected>Threat Hunting — routine check</option>', out[3])

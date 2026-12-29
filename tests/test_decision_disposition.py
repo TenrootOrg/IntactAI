@@ -257,9 +257,9 @@ console.log(JSON.stringify(out));""")
             os.unlink(t.name)
         import json
         chip, none, bad, gchip, gnone = json.loads(out)
-        self.assertIn("2 likely Known · 1 likely True Positive", gchip)
+        self.assertIn("2 likely Known, 1 likely True Positive", gchip)
         self.assertEqual(gnone, "")
-        self.assertIn("likely Known · 91% (decision model)", chip)
+        self.assertIn(">Likely Known, 91%</span>", chip)
         self.assertIn("event.stopPropagation();tlValidate('f1','known')", chip)
         self.assertEqual((none, bad), ("", ""))
 

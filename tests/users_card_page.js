@@ -9,7 +9,7 @@
 //   - a 403 forbidden on a change becomes a toast;
 //   - only the Super-admin sees Transfer Super-admin;
 //   - the MFA column (On/Off, "required" for an Admin row that is off) and
-//     Reset 2-step only on rows you may manage that have it on.
+//     Reset two-step sign-in only on rows you may manage that have it on.
 // `node <file> <root>`; exit 77 = no jsdom.
 const fs = require('fs'), path = require('path'), assert = require('assert');
 let JSDOM;
@@ -67,13 +67,13 @@ async function page(me, role) {
   w.confirm = () => true;
   w.addEventListener('show-toast', e => toasts.push(e.detail));
   // The page's 401 redirect must never fire here (a wrong re-auth password is a 401).
-  for (const f of ['js/active-case.js', 'js/access.js', 'js/components/users-card.js', 'js/alpine.min.js'])
+  for (const f of ['js/active-case.js', 'js/access.js', 'js/components/dialogs.js', 'js/components/users-card.js', 'js/alpine.min.js'])
     w.eval(read(f));
-  await sleep(150);
+  await sleep(500);   // x-show inside x-transition needs some frames
   const d = w.document;
   const card = d.getElementById('users-card');
   const row = name => d.querySelector(`tr[data-user="${name}"]`);
-  const buttons = name => [...row(name).querySelectorAll('button')].map(b => b.textContent.trim());
+  const buttons = name => [...row(name).querySelectorAll('button')].filter(shown).map(b => b.textContent.trim());   // Reject is x-show
   const shown = el => w.getComputedStyle(el).display !== 'none';
   // The MFA cell: the visible text only (the "required" hint is x-show).
   const mfa = name => [...row(name).querySelectorAll('td')[3].querySelectorAll('span')]
@@ -82,6 +82,9 @@ async function page(me, role) {
 }
 
 const type = (w, el, value) => { el.value = value; el.dispatchEvent(new w.Event('input', { bubbles: true })); };
+
+// By its title: the Sign-in locks block has an h4 too.
+const transfer = p => [...p.d.querySelectorAll('#users-card h4')].find(h => h.textContent === 'Transfer Super-admin').parentNode;
 
 (async () => {
   // --- Operator: no card, no call -----------------------------------------
@@ -97,19 +100,19 @@ const type = (w, el, value) => { el.value = value; el.dispatchEvent(new w.Event(
   for (const name of ['root', 'alice', 'bob'])
     assert.deepStrictEqual(ad.buttons(name), [], `${name}: no actions on this row`);
   assert.ok(!ad.row('root').querySelector('select') && !ad.row('alice').querySelector('select'), 'no role select on own/Super-admin rows');
-  assert.deepStrictEqual(ad.buttons('carol'), ['Disable', 'Reset password', 'Reset 2-step'], 'Reset 2-step: managed and on');
+  assert.deepStrictEqual(ad.buttons('carol'), ['Disable', 'Reset password', 'Reset two-step sign-in'], 'Reset: managed and on');
   assert.deepStrictEqual(ad.buttons('dave'), ['Enable', 'Reset password']);
   assert.deepStrictEqual([...ad.row('carol').querySelectorAll('select option')].map(o => o.value), ['readonly', 'operator'],
                          'role change offers only grantable roles');
   assert.ok(/one-time password pending/.test(ad.row('carol').textContent));
-  assert.deepStrictEqual([...ad.card.querySelectorAll('thead th')].map(t => t.textContent.trim()),
-                         ['Name', 'Role', 'Status', 'MFA', 'Tool accounts', 'Last sign-in', '']);
+  assert.deepStrictEqual([...ad.card.querySelector('thead').querySelectorAll('th')].map(t => t.textContent.trim()),
+                         ['Name', 'Role', 'Status', 'Two-step sign-in', 'Last sign-in', '']);
   assert.strictEqual(ad.mfa('root'), 'On');
-  assert.strictEqual(ad.mfa('bob'), 'Off · must be on', 'an Admin without two-step login: required');
+  assert.strictEqual(ad.mfa('bob'), 'Off (must be on)', 'an Admin without two-step sign-in: required');
   assert.strictEqual(ad.mfa('carol'), 'On');
   assert.strictEqual(ad.mfa('dave'), 'Off', 'a Read-only user: no hint');
   assert.ok(/Disabled/.test(ad.row('dave').textContent));
-  assert.ok(!ad.shown(ad.d.querySelector('#users-card h4').parentNode), 'an Admin sees no Transfer Super-admin');
+  assert.ok(!ad.shown(transfer(ad)), 'an Admin sees no Transfer Super-admin');
   assert.deepStrictEqual([...ad.card.querySelector('form select').options].map(o => o.value), ['readonly', 'operator'],
                          'Add user offers only grantable roles');
   assert.ok(!/delete/i.test(ad.card.textContent.replace(/deleted/g, '')), 'there is no delete button');
@@ -147,21 +150,21 @@ const type = (w, el, value) => { el.value = value; el.dispatchEvent(new w.Event(
   await sleep(80);
   assert.deepStrictEqual(ad.toasts.map(t => t.message), ['You can only change users with a role below your own.']);
 
-  // Reset 2-step: a confirm that says what happens, then the POST.
+  // Reset two-step sign-in: a confirm that says what happens, then the POST.
   let asked = '';
   ad.w.confirm = m => { asked = m; return true; };
-  [...ad.row('carol').querySelectorAll('button')].find(b => b.textContent.trim() === 'Reset 2-step').click();
+  [...ad.row('carol').querySelectorAll('button')].find(b => b.textContent.trim() === 'Reset two-step sign-in').click();
   await sleep(80);
   assert.ok(/set it up again at their next sign-in/.test(asked), asked);
   assert.ok(ad.calls.includes('POST /api/users/carol/reset-mfa'), ad.calls);
 
   // --- Super-admin ----------------------------------------------------------
   const sa = await page('root', 'superadmin');
-  assert.ok(sa.shown(sa.d.querySelector('#users-card h4').parentNode), 'the Super-admin sees Transfer Super-admin');
+  assert.ok(sa.shown(transfer(sa)), 'the Super-admin sees Transfer Super-admin');
   assert.deepStrictEqual(sa.buttons('root'), [], 'no actions on your own row');
-  assert.deepStrictEqual(sa.buttons('alice'), ['Disable', 'Reset password', 'Reset 2-step'], 'a Super-admin manages Admins');
-  assert.deepStrictEqual(sa.buttons('bob'), ['Disable', 'Reset password'], 'no Reset 2-step while it is off');
-  assert.deepStrictEqual([...sa.d.querySelectorAll('#users-card h4 ~ form select option')].map(o => o.value).filter(Boolean),
+  assert.deepStrictEqual(sa.buttons('alice'), ['Disable', 'Reset password', 'Reset two-step sign-in'], 'a Super-admin manages Admins');
+  assert.deepStrictEqual(sa.buttons('bob'), ['Disable', 'Reset password'], 'no Reset two-step sign-in while it is off');
+  assert.deepStrictEqual([...transfer(sa).querySelectorAll('form select option')].map(o => o.value).filter(Boolean),
                          ['alice', 'bob'], 'transfer targets: enabled Admins only');
   console.log('ok');
 })().catch(e => { console.error(e.stack || e.message); process.exit(1); });

@@ -267,11 +267,12 @@ class Page(unittest.TestCase):
         with open(os.path.join(_ROOT, "modules/nginx/html/cases.html"), encoding="utf-8") as fh:
             src = fh.read()
         parts = [re.search(r"const %s=.*?;\n" % c, src).group(0)
-                 for c in ("EV_LOGTYPES", "EV_VIA", "EV_SOURCES", "EV_NOTES", "EV_VELO", "DT_KINDS", "_dtOpened")] + \
+                 for c in ("EV_LOGTYPES", "EV_VIA", "EV_SOURCES", "EV_NOTES", "EV_VELO", "EV_TYPE_TIP", "DT_KINDS", "_dtOpened", "LIST_PAGE")] + \
                 [re.search(r"function %s\(.*?\n\}" % n, src, re.S).group(0)
                  for n in ("_evFields", "_evThumb", "_evItem", "renderEvidence", "renderData", "_dtFactsHtml",
                            "_evHostList", "_evPickers", "_evLog", "_evFollow", "_dtWindow", "_dtUpHtml", "_isVeloZip", "_evBigWarning",
-                           "_evNotRead", "_byReason", "_dtFold", "_evInside", "_dtInsideRow", "_dtLogs", "_dtFolderHtml")] + \
+                           "_evNotRead", "_byReason", "_dtFold", "_evInside", "_dtInsideRow", "_dtLogs", "_dtFolderHtml", "_evDetails",
+                           "_evEventLink", "_evMoreEvents", "_evIncludeBox", "listPage", "whoAt")] + \
                 [re.search(r"function %s\(.*?\}\n" % n, src).group(0) for n in ("_evSize", "_evSrc", "_evList", "_evOnly",
                                                                                   "_dataList", "_evLinks", "_dtFolderOf")]
         js = ("const esc=s=>String(s); const window={}; let OUT=''; const $=()=>({set innerHTML(v){OUT=v}});"
@@ -321,16 +322,19 @@ curInfo={case_id:'c1', model_window:{model:'gpt-test', context_tokens:128000, bu
   log:{status:'completed',rows:90,alerts:0,via:'indicators',description:desc}}]};
 renderData(curInfo); const page=OUT;
 window._ddOpen='0123456789c1'; renderData(curInfo); const open=OUT;
+window._dtAdd=true; renderData(curInfo); const form=OUT;
 curInfo.model_window=null; window._ddOpen=null; renderData(curInfo); const nomodel=OUT;
-console.log(JSON.stringify([page, open, nomodel]));""")
-        page, opened, nomodel = out
-        self.assertIn("Model <b>gpt-test</b> · context window <b>128,000 tokens</b>", page)
-        self.assertIn("up to 380,000 characters", page)
-        self.assertIn("show model description", page)
-        self.assertIn("(read 40 of 90 lines)", page)                   # did not fit the window
+console.log(JSON.stringify([page, open, form, nomodel]));""")
+        page, opened, form, nomodel = out
+        self.assertNotIn("gpt-test", page)                             # the add form has the model and its limit
+        self.assertIn("Model: gpt-test. Context window: 128,000 tokens.", form)
+        self.assertIn("a maximum of 380,000 characters", form)
+        self.assertIn("the AI model gets a part of it", form)
+        self.assertIn("Show model description", page)
+        self.assertIn("it read 40 of 90 lines", page)                   # did not fit the window
         self.assertNotIn("Staging activity", page)                     # shown on click
         self.assertIn("Staging activity (L1-L40)", opened)
-        self.assertIn("hide model description", opened)
+        self.assertIn("Hide model description", opened)
         self.assertIn("No model is configured", nomodel)
 
     def test_a_velociraptor_collection_shows_as_one(self):
@@ -340,10 +344,11 @@ curInfo={case_id:'c1', case_files:[it('0123456789c1',{status:'completed',rows:12
   it('0123456789c2',{status:'running'}), it('0123456789c3',{status:'failed',error:'not a collection'})]};
 renderData(curInfo); console.log(JSON.stringify(OUT));""")
         self.assertEqual(3, out.count("Velociraptor offline collection</span>"))
-        self.assertIn("1,200 row(s) from 7 artifact(s) · imported into Velociraptor", out)
+        self.assertIn("Imported into Velociraptor", out)
+        self.assertIn("1,200 row(s) from 7 artifact(s)", out)
         self.assertIn("import into Velociraptor in progress…", out)
         self.assertIn("import failed: not a collection", out)
-        self.assertNotIn("Log data ·", out)
+        self.assertNotIn("Log data:", out)
 
     def test_an_uploaded_collection_has_no_file_link_and_shows_its_upload(self):
         out = self.run_js("""
@@ -353,7 +358,7 @@ renderData(curInfo); console.log(JSON.stringify(OUT));""")
         self.assertIn("Intact keeps no copy here", out)
         self.assertNotIn("/api/cases/c1/files/0123456789d1", out)
         self.assertNotIn("SHA-256", out)
-        self.assertIn("42.5% · 1.2 GB of 3 GB", out)
+        self.assertIn("42.5%, 1.2 GB of 3 GB", out)
 
     def test_a_collection_is_recognised_in_the_browser_from_the_zips_end(self):
         out = self.run_js("""
@@ -395,16 +400,16 @@ renderEvidence(curInfo); const ev=OUT;
 window._dtAdd=true; renderData(curInfo); const form=OUT;
 console.log(JSON.stringify([page, form, _evFields('evn',{},true,false), ev]));""")
         page, form, evform, ev = out
-        self.assertIn("Log data · Firewall", page)
+        self.assertIn("Log data: Firewall", page)
         self.assertIn("1,200 row(s)", page)
         self.assertIn("<b>3 alert(s)</b>", page)
         self.assertIn("each value checked against its line", page)
         self.assertIn("Intact reads the file…", page)
         self.assertIn("Intact could not read the file: empty file", page)
         self.assertEqual(4, page.count("Use in analysis</label>"))
-        self.assertIn("Log data · Identity provider (Okta, Entra…)", page, "an auto item shows the type found")
+        self.assertIn("Log data: Identity provider (Okta, Entra…)", page, "an auto item shows the type found")
         self.assertIn("2 other line(s) kept", page)
-        self.assertIn("1 unreadable row(s) kept as text", page)
+        self.assertIn("could not read some values in 1 row(s). Intact kept these rows as text", page)
         self.assertIn("evUseInAnalysis('0123456789b1',this.checked)", page)
         self.assertIn('id="dtn-dtype"', form)
         self.assertIn('<option value="edr">Log data — EDR alerts', form)
@@ -427,7 +432,7 @@ renderData(curInfo); console.log(JSON.stringify([OUT]));""")
         self.assertIn("Incident notes</span>", page)
         self.assertIn("<b>2 fact(s)</b> from 9 line(s)", page)
         self.assertLess(page.index(">Impact<"), page.index(">What the customer did<"))
-        self.assertIn("• IT reimaged WS-FIN-07", page)
+        self.assertIn(">IT reimaged WS-FIN-07 ", page)
         self.assertIn("line 3, 7", page)
 
     def test_a_deleted_pictures_link_is_named_not_requested(self):
@@ -444,10 +449,9 @@ renderData(curInfo); console.log(JSON.stringify([OUT]));""")
     def test_the_timeline_row_shows_its_evidence_count(self):
         with open(os.path.join(_ROOT, "modules/nginx/html/cases.html"), encoding="utf-8") as fh:
             src = fh.read()
-        self.assertIn("evShowFor('${esc(r.finding_id)}')\">📎 ${r.evidence}", src)
-        self.assertIn("📎 Attach evidence", src)
+        self.assertIn("evShowFor('${esc(r.finding_id)}')\">${ICON.clip}${r.evidence}", src)
         # one click: the button IS the file picker — no second "choose file" form
-        self.assertIn("📎 Attach evidence<input type=\"file\" multiple", src)
+        self.assertIn("${ICON.clip}Attach evidence<input type=\"file\" multiple", src)
         self.assertIn("fd.append('finding_id',fid)", src)
         self.assertNotIn("evAttachForm", src)
 

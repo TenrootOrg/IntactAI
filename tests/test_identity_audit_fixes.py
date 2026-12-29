@@ -198,8 +198,8 @@ console.log(idCard("c1",{key:"k",decision_compromise:0.9,verdict:"compromised",n
         html = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modules/nginx/html/cases.html")
         out = subprocess.run([node, "-e", js, html], capture_output=True, text=True, check=True).stdout
         for want in (">service</span>", 'class="chip c-critical"', "openFindingDetail('f1')",
-                     ">1</b></div>", "worst 1 of 3", 'class="prow v-compromised"',     # detections only, no rows
-                     "90%</b> <span style=\"color:var(--crit);font-size:11px\">· Likely</span>",  # not cut: no "(decision model)"
+                     ">1</b></div>", "the 1 most severe of 3", 'class="prow v-compromised"',     # detections only, no rows
+                     "90%</b> <span style=\"color:var(--crit);font-size:12px\">Likely</span>",  # not cut: no "(decision model)"
                      '<option value="compromised" selected>',
                      "entOpenHost('WS1')", 'class="chip c-high"'):        # person -> host and its severity
             self.assertIn(want, out)
@@ -214,7 +214,7 @@ class RiskSaysIdentities(unittest.TestCase):
                                "modules/nginx/html/cases.html"), encoding="utf-8") as fh:
             src = fh.read()
         for want in ("<span>Lead finding</span><span>Identities</span>", "Identities on this host",
-                     "filter hosts or identities…", 'title="Open this identity"'):
+                     "Filter hosts or identities…", 'title="Open this identity'):
             self.assertIn(want, src)
         for gone in ("<span>People</span>", "People on this host", "filter hosts or people", "and who.</p>"):
             self.assertNotIn(gone, src)

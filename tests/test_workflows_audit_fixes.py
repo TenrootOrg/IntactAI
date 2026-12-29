@@ -26,7 +26,7 @@ eval(fs.readFileSync(process.env.WF_JS, 'utf8'));
 handlers['alpine:init']();
 const w = stores.workflows;
 console.log(JSON.stringify([w.formatTime('2026-11-17T12:37:58.856641'), w.formatTime('2026-11-17T12:37:58Z'),
-                            w.formatTime(''), new Date(Date.UTC(2026, 10, 17, 12, 37, 58)).toLocaleString()]));
+                            w.formatTime('')]));
 """
 
 
@@ -37,21 +37,22 @@ def _read(p):
 
 class StartedTime(unittest.TestCase):
     @unittest.skipIf(shutil.which("node") is None, "node is not installed")
-    def test_naive_utc_shows_as_local_time_in_a_utc_plus_2_browser(self):
+    def test_started_is_utc_in_a_utc_plus_2_browser(self):
         out = subprocess.run(["node", "-e", PAGE], capture_output=True, text=True, timeout=60,
                              env={**os.environ, "WF_JS": WF_JS, "TZ": "Asia/Jerusalem"})
         self.assertEqual(out.returncode, 0, out.stderr[-2000:])
-        naive, zoned, empty, want = __import__("json").loads(out.stdout.strip().splitlines()[-1])
-        self.assertEqual(naive, want)
-        self.assertEqual(zoned, want)
+        naive, zoned, empty = __import__("json").loads(out.stdout.strip().splitlines()[-1])
+        self.assertEqual(naive, "2026-11-17 12:37")
+        self.assertEqual(zoned, "2026-11-17 12:37")
         self.assertEqual(empty, "Unknown")
-        self.assertIn("2:37:58", want)          # 12:37 UTC is 14:37 in Jerusalem
+        self.assertIn(">Started (UTC)<", _read(WF_HTML))     # the column names the time zone
 
 
 class TypeFilterAndRerun(unittest.TestCase):
     def test_the_filter_offers_every_case_run_type(self):
-        opts = set(re.findall(r'<option value="([a-z_]+)"', _read(WF_HTML).split('id="workflows-type-filter"')[1]
-                              .split("</select>")[0]))
+        self.assertIn("in $store.workflows.FILTER_TYPES", _read(WF_HTML).split('id="workflows-type-filter"')[1]
+                      .split("</select>")[0])
+        opts = set(re.findall(r"^            ([a-z_]+): '", _read(WF_JS).split("FILTER_TYPES: {")[1].split("}")[0], re.M))
         for t in ("velociraptor_collection", "velociraptor_upload", "memory", "timesketch_upload",
                   "velociraptor_hunt", "aws_scan", "azure_scan"):
             self.assertIn(t, opts)

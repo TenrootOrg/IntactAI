@@ -90,7 +90,7 @@ document.addEventListener('alpine:init', () => {
         veloPilot: null,
         veloShowUnknown: false,
         veloAction: null,
-        veloRefreshMsg: null,           // the last Prepare / Upgrade result, shown next to the buttons (the top banner is off-screen there)     // clients with no version (usually offline collections) start collapsed
+        veloRefreshMsg: null,           // the last Prepare / Upgrade result, shown next to the buttons     // clients with no version (usually offline collections) start collapsed
         veloPilotQ: '',
         veloPilotHits: [],
         veloFilter: { state: '', os: '', version: null, online: '', q: '', reason: '', page: 1, sort: '', dir: '' },
@@ -99,8 +99,6 @@ document.addEventListener('alpine:init', () => {
         decisionCatalog: { providers: {}, models: [] },
         updatingDecisionCatalog: false,
         updatingCatalog: false,
-        message: '',
-        messageType: '',
 
         // Settings → Actions tab: system-operation run history (maintenance,
         // upgrades, package prepare/import, purge, support bundle, settings saves).
@@ -374,7 +372,7 @@ document.addEventListener('alpine:init', () => {
             const n = this.veloUpgrade.eligible || 0;
             if (!n) return 'There is no client to upgrade from here now.';
             const min = Math.round((this.veloUpgrade.spread_seconds || Math.min(4 * 3600, Math.max(60, 2 * n))) / 60);
-            return n.toLocaleString() + ' client(s). Intact divides the downloads over ~' + min + ' min.';
+            return 'Intact divides the downloads over approximately ' + min + ' min.';
         },
 
 
@@ -391,12 +389,13 @@ document.addEventListener('alpine:init', () => {
                 // The pilot is optional: it is the cheap way to catch a bad package on
                 // one machine, not a lock on the fleet. Without one, say so once.
                 if (!this.veloUpgrade.pilot_passed) {
-                    if (!confirm('No pilot completed correctly for ' + ver + ' yet. Without a pilot, a bad package goes to every client at the same time. Upgrade all ' + who + ' without a pilot?')) return;
+                    if (!await uiAsk('Upgrade ' + who + ' without a pilot?\n\nNo pilot completed correctly for ' + ver + '. Without a pilot, a bad package goes to every client at the same time.',
+                                     { ok: 'Upgrade without a pilot', danger: true })) return;
                     body.without_pilot = true;
                 }
             }
-            if (!confirm('Upgrade the Velociraptor client on ' + who + ' to ' + ver + '? Each client restarts during the upgrade.'
-                         + (stage === 'rest' ? ' Intact follows it in Settings → Actions for 24 hours.' : ''))) return;
+            if (!await uiAsk('Upgrade the Velociraptor client on ' + who + ' to ' + ver + '?\n\nEach client restarts during the upgrade.'
+                + (stage === 'rest' ? ' Intact follows it in Settings → Actions for 24 hours.' : ''), { ok: 'Upgrade' })) return;
             const r = await fetch('/api/velociraptor/clients/upgrade', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
             });
@@ -409,8 +408,8 @@ document.addEventListener('alpine:init', () => {
 
         async refreshVeloClientInfo() {
             // A hunt on the whole fleet from one small link (QA C-093 / F-067): ask first.
-            if (!confirm('Ask every Velociraptor client to report again?\n\nThis starts a Generic.Client.Info hunt on the ENTIRE FLEET. ' +
-                         'It only reads data, and stays open for days for the offline clients.')) return;
+            if (!await uiAsk('Ask every Velociraptor client to report again?\n\nThis starts a Generic.Client.Info hunt on the entire fleet. ' +
+                'It only reads data, and stays open for days for the offline clients.', { ok: 'Start the hunt' })) return;
             this.veloRefreshing = true;
             try {
                 const r = await fetch('/api/velociraptor/clients/refresh-info', { method: 'POST' });
@@ -431,11 +430,17 @@ document.addEventListener('alpine:init', () => {
             } catch (e) { /* suggestions only: typing a model still works */ }
         },
 
-        // The last catalog test of an OpenRouter model, for the AI model pickers.
+        // The last catalog test of an OpenRouter model, in words, for the AI model pickers.
         decisionProbeMark(m) {
             const p = m && m.probe;
             if (!p) return '';
-            return p.ok ? '✅ ' : (p.kind === 'policy' ? '⚠️ ' : '⛔ ');
+            return p.ok ? 'tested' : (p.kind === 'policy' ? 'blocked by policy' : 'failed');
+        },
+        // The check boxes that the page shows; the store also has "relevance" and "scopes".
+        DECISION_USES: ['disposition', 'identity', 'chat_intent', 'chat_confidence', 'compromise', 'report', 'grounding', 'injection'],
+        decisionUsesText() {
+            const all = this.DECISION_USES.length, on = this.DECISION_USES.filter(u => this.config.agentic.decision_model.uses[u]).length;
+            return on === all ? 'all ' + all + ' functions' : on ? on + ' of ' + all + ' functions' : 'no functions';
         },
         decisionModels() {
             const prov = this.config.agentic.decision_model.provider;
@@ -540,7 +545,10 @@ document.addEventListener('alpine:init', () => {
             // The input's min/max are not applied on Save (QA F-072): a 5 hid every suggestion.
             const mc = this.config.agentic.decision_model.min_confidence;
             if (mc != null && !(typeof mc === 'number' && mc >= 0.1 && mc <= 0.99)) {
-                this.showMessage('Not saved: "Show suggestions from" must be between 0.1 and 0.99', 'error');
+                const text = 'Enter a minimum confidence between 0.1 and 0.99. Intact did not save the settings.';
+                // The field is on the page only while the decision model is on.
+                if (this.config.agentic.decision_model.enabled) uiFieldError(document.getElementById('decision-min-confidence'), text);
+                else this.showMessage(text, 'error');
                 return;
             }
             this.decisionTestResult = null;
@@ -634,6 +642,12 @@ document.addEventListener('alpine:init', () => {
             return a;
         },
 
+        // The reason that the server gives for a refused save, as a sentence, or ''.
+        async _why(response) {
+            const d = await response.json().catch(() => ({})), why = String(d.error || d.message || '').trim();
+            return why ? why.replace(/[.\s]*$/, '. ') : '';
+        },
+
         // -> true when the settings were stored.
         async saveAgentic() {
             let saved = false;
@@ -668,10 +682,10 @@ document.addEventListener('alpine:init', () => {
                     // done whether or not this works.
                     if (this._CATALOGS[provider]) await this._refreshCatalog(provider);
                 } else {
-                    this.showMessage('Intact could not save the Agentic configuration', 'error');
+                    this.showMessage('Intact could not save the Agentic settings. ' + await this._why(response) + 'Try again.', 'error');
                 }
             } catch (e) {
-                this.showMessage('Error: ' + e.message, 'error');
+                this.showMessage('Intact could not save the Agentic settings: ' + e.message + '. Try again.', 'error');
             }
             this.saving = false;
             return saved;
@@ -743,16 +757,16 @@ document.addEventListener('alpine:init', () => {
             let testing = '';
             // Paid: one call per model on the OpenRouter key, so ask (QA F-056, decision 6).
             if (provider === 'openrouter' &&
-                confirm('Also test the OpenRouter models of the large vendors now?\n\nIntact makes one paid 1-token call for each model with your OpenRouter key ' +
-                        '(see Settings → Actions). Then the model list shows which models answer.')) {
+                await uiAsk('Also test the OpenRouter models of the large vendors now?\n\nIntact makes one paid 1-token call for each model with your OpenRouter key ' +
+                        '(see Settings → Actions). Then the model list shows which models answer.', { ok: 'Test the models', cancel: 'Do not test' })) {
                 try {
                     const t = await fetch('/api/maintenance/test-openrouter-models', { method: 'POST' });
                     const td = await t.json().catch(() => ({}));
-                    testing = td.success ? '  ·  test of ' + td.models + ' models started, see Settings → Actions'
-                                         : '  ·  models not tested: ' + (td.error || 'HTTP ' + t.status);
-                } catch (e) { testing = '  ·  models not tested: ' + e.message; }
+                    testing = td.success ? ' The test of ' + td.models + ' models started. See Settings → Actions.'
+                        : ' Intact did not test the models: ' + (td.error || 'HTTP ' + t.status);
+                } catch (e) { testing = ' Intact did not test the models: ' + e.message; }
             }
-            this.showMessage(entry[0] + ' catalog updated: ' + res.count + ' models' + testing, 'success');
+            this.showMessage(entry[0] + ' catalog updated: ' + res.count + ' models.' + testing, 'success');
             this._refreshCaseAnalysis();
             this.updatingCatalog = false;
         },
@@ -866,10 +880,10 @@ document.addEventListener('alpine:init', () => {
                         window.ActiveCase.gotoSystemWorkflows();
                     }, 1000);
                 } else {
-                    this.showMessage('Intact could not save the Timesketch configuration', 'error');
+                    this.showMessage('Intact could not save the Timesketch settings. ' + await this._why(response) + 'Try again.', 'error');
                 }
             } catch (e) {
-                this.showMessage('Error: ' + e.message, 'error');
+                this.showMessage('Intact could not save the Timesketch settings: ' + e.message + '. Try again.', 'error');
             }
             this.saving = false;
         },
@@ -918,21 +932,28 @@ document.addEventListener('alpine:init', () => {
                     try { const r = await fetch('/api/config/cloud');
                           if (r.ok) Object.assign(this.config.cloud, this._cloudDates(await r.json())); } catch (e) { /* dates only */ }
                 } else {
-                    this.showMessage('Intact could not save the Cloud configuration', 'error');
+                    this.showMessage('Intact could not save the cloud keys. ' + await this._why(response) + 'Try again.', 'error');
                 }
             } catch (e) {
-                this.showMessage('Error: ' + e.message, 'error');
+                this.showMessage('Intact could not save the cloud keys: ' + e.message + '. Try again.', 'error');
             }
             this.saving = false;
         },
 
-        showMessage(msg, type) {
-            this.message = msg;
-            this.messageType = type;
-            setTimeout(() => { this.message = ''; }, 3000);
-        },
+        // The one message box of the dashboard (js/components/dialogs.js): above open windows,
+        // and an error stays until the user closes it.
+        showMessage(msg, type) { uiNotice(msg, type); },
 
         // --- Settings → Actions (system-operation run history) ----------------
+        ACTION_TYPES: { upgrade: 'Upgrade', online_upgrade: 'Online upgrade', prepare_package: 'Upgrade package', upgrade_package_upload: 'Package import',
+            maintenance: 'Maintenance', system_purge: 'Purge', support_bundle: 'Support bundle', settings: 'Settings',
+            case_import: 'Case import', case_export: 'Case export', decision_relevance: 'Decision-model scores', jev_relevance: 'Decision-model scores',
+            memory_symbols_upload: 'Symbol tables', velociraptor_client_package: 'Client packages', velociraptor_client_upgrade: 'Client upgrade' },
+        ACTION_STATUS: { running: 'In progress', pending: 'Waiting', completed: 'Completed', failed: 'Failed', cancelled: 'Stopped' },
+        // A value that is not in the list: its own name, readable.
+        _words(v) { const s = String(v || 'unknown').replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); },
+        actionType(t) { return this.ACTION_TYPES[t] || this._words(t || 'system'); },
+        actionStatus(s) { return this.ACTION_STATUS[s] || this._words(s); },
         actionsInitialLoad: true,
         async loadActions() {
             // The 5 s tick doesn't wait for a slow reply; don't stack them.
@@ -1008,8 +1029,19 @@ document.addEventListener('alpine:init', () => {
         // Two-step UX: (1) operator clicks "Purge…" → modal opens,
         // we GET /api/maintenance/purge/sections to populate per-section
         // sizes + counts. Operator ticks the sections they want gone.
-        // (2) operator clicks "Purge selected" → POST with the chosen IDs.
+        // (2) operator clicks "Purge selected" → the window asks (purgeAsk);
+            // "Delete the data" → POST with the chosen IDs.
         purgeModalOpen: false,
+        purgeAsk: false,            // the window shows the question
+        _purgeAskAt: 0,
+        // One button asks and then deletes. A double click (or Enter two times) must not
+        // answer the question: the focus goes to "Back", and a click in the first second is ignored.
+        purgeClick() {
+            const asked = this.purgeAsk && Date.now() - this._purgeAskAt;  // local-clock-ok: time between two clicks in this browser
+            if (asked > 1000) return this.runPurgeSelected();
+            if (!this.purgeAsk) { this.purgeAsk = true; this._purgeAskAt = Date.now(); }
+            document.getElementById('purge-back')?.focus();
+        },
         purgeSections: [],
         purgeSelected: {},          // {section_id: bool}
         purgeScanning: false,
@@ -1019,6 +1051,7 @@ document.addEventListener('alpine:init', () => {
         /** Open the modal and scan sizes. */
         async openPurgeModal() {
             this.purgeModalOpen = true;
+                this.purgeAsk = false;
             this.purgeError = '';
             this.purgeSelected = {};
             await this.refreshPurgeSizes();
@@ -1111,8 +1144,6 @@ document.addEventListener('alpine:init', () => {
                 this.purgeError = 'Select at least one section.';
                 return;
             }
-            const total = this.purgeSelectedTotalLabel();
-            if (!confirm(`Purge ${ids.length} section(s)? This deletes the data and frees ~${total}. You cannot undo this.`)) return;
 
             this.purgeRunning = true;
             this.purgeError = '';
@@ -1556,27 +1587,8 @@ document.addEventListener('alpine:init', () => {
         // and the warning when the quota is low enough that the next
         // workflow might 429.  Shape mirrors /api/upgrade/quota.
         githubQuota: null,
-        // Persistent top-of-screen toast (separate from the bottom
-        // ephemeral `message`). Used for errors that the operator MUST
-        // see even when the upgrade modal is open and scrolled.
-        topToast: { msg: '', type: 'info', show: false },
-        _topToastTimer: null,
 
-        // ─── Top-of-screen toast ─────────────────────────────────────
-        // Fixed-position notification that floats over modals. Used
-        // when the user MUST see an error even while the upgrade modal
-        // is open and scrolled mid-list. Errors stay 8s; success 4s.
-        showTopToast(msg, type = 'info') {
-            if (this._topToastTimer) {
-                clearTimeout(this._topToastTimer);
-                this._topToastTimer = null;
-            }
-            this.topToast = { msg, type, show: true };
-            const ms = type === 'error' ? 8000 : 4000;
-            this._topToastTimer = setTimeout(() => {
-                this.topToast = { ...this.topToast, show: false };
-            }, ms);
-        },
+        showTopToast(msg, type = 'info') { this.showMessage(msg, type); },
 
         // ─── Fetch with timeout ──────────────────────────────────────
         // Default 60 s — matches GitHub's worst-case response time on
@@ -1721,6 +1733,13 @@ document.addEventListener('alpine:init', () => {
             const undated = this.upgradeRefs.filter(
                 r => !dateOf(r) && this.classifyUpgradeRef(r) !== 'older');
             return [...newer, ...same, ...undated];
+        },
+
+        quotaTip() {
+            const q = this.githubQuota;
+            return 'Get the list of releases from GitHub again.' + (q && q.success
+                ? ' ' + q.remaining + ' of ' + (q.limit || 60) + ' GitHub calls are available until ' + (q.reset_hm || 'the next reset') + '.'
+                  + (q.authed ? '' : ' Without a token, the maximum is 60 calls each hour.') : '');
         },
 
         async fetchGithubQuota() {
@@ -1934,7 +1953,7 @@ document.addEventListener('alpine:init', () => {
             const endpoint = isOnline ? '/api/upgrade/online' : '/api/upgrade/prepare';
             const successMsg = isOnline
                 ? 'Online upgrade started. See Settings → Actions.'
-                : 'Package preparation started. See Settings → Actions.';
+                : 'The package download started. See Settings → Actions.';
             const body = isOnline
                 ? {target: this.selectedRef, opted_in_optional: this.optedInOptional,
                    opted_in_reinstall: this.optedInReinstall}
@@ -1953,10 +1972,10 @@ document.addEventListener('alpine:init', () => {
                     this.showMessage(successMsg, 'success');
                     setTimeout(() => { window.ActiveCase.gotoSystemWorkflows(); }, 500);
                 } else {
-                    this.showMessage('Upgrade request failed: ' + (d.error || 'unknown'), 'error');
+                    this.showMessage((isOnline ? 'The online upgrade' : 'The package download') + ' did not start: ' + (d.error || 'unknown error'), 'error');
                 }
             } catch (e) {
-                this.showMessage('Upgrade request failed: ' + e.message, 'error');
+                this.showMessage((isOnline ? 'The online upgrade' : 'The package download') + ' did not start: ' + e.message, 'error');
             }
             this.prepareLoading = false;
         },
@@ -2065,15 +2084,11 @@ document.addEventListener('alpine:init', () => {
                               + stale.map(l => `${l.name} — ${gb(l.size_bytes)} (${l.kind})`).join('\n  ')
                             : 'Make free disk space on the Intact server and try again.';
                         this.showMessage(
-                            `Not enough space: this ${gb(totalBytes)} package needs approximately `
-                            + `${gb(pf.needed_bytes)} free, `
-                            + `but only ${gb(pf.free_bytes)} is available.`, 'error');
-                        alert(
-                            `Not enough disk space on the Intact server\n\n`
-                            + `Package        ${gb(totalBytes)}\n`
-                            + `Needs about    ${gb(pf.needed_bytes)}  (upload + unpack)\n`
-                            + `Free now       ${gb(pf.free_bytes)}\n\n`
-                            + advice);
+                                `Not enough disk space on the Intact server.\n`
+                                + `Package: ${gb(totalBytes)}\n`
+                                + `Necessary: approximately ${gb(pf.needed_bytes)} (upload and unpack)\n`
+                                + `Free now: ${gb(pf.free_bytes)}\n\n`
+                                + advice, 'error');
                         return;
                     }
                     if (stale.length) {
@@ -2120,11 +2135,8 @@ document.addEventListener('alpine:init', () => {
                 // Older tarballs (manifest at end) land here. Operator
                 // can still upload + review post-upload, but warn them
                 // the upload will run with no preview.
-                if (!confirm(
-                    'Intact could not read the manifest from the start of this package ' +
-                    '(possibly an older package). Upload the FULL file ' +
-                    'now and review it after the upload?'
-                )) return;
+                if (!await uiAsk('Upload the full package before you examine it?\n\nIntact could not read the manifest from the start of ' + file.name +
+                    '. It is possibly an older package. Intact shows the modules after the upload.', { ok: 'Upload' })) return;
                 return this._legacyUploadThenReview(file);
             }
 
@@ -2266,6 +2278,24 @@ document.addEventListener('alpine:init', () => {
                 this.config?.agentic?.online_llm?.provider);
         },
 
+        // The size of a model in a picker row: "1M context, 128K output" (exact: full numbers).
+        modelSize(m, exact) {
+            const n = v => exact ? Number(v).toLocaleString() + ' tokens' : this.fmtTokens(v);
+            return [m.context_length && n(m.context_length) + ' context', m.max_output_tokens && n(m.max_output_tokens) + ' output'].filter(Boolean).join(', ');
+        },
+
+        // Where the user finds the value of a field: the tooltip of its label.
+        modelIdTip() {
+            return { 'claude-subscription': 'sonnet, opus and haiku are always the latest versions. You can also type a full model ID.',
+                     vertex: 'Find it in Vertex AI, in Model Garden (publisher/model).',
+                     bedrock: 'Find it in Amazon Bedrock, in Cross-region inference.' }[this.config.agentic.online_llm.provider] || '';
+        },
+        apiKeyTip() {
+            const p = this.config.agentic.online_llm.provider;
+            if (p === 'bedrock-openai') return 'Find it in the Amazon Bedrock console, in API keys. For Claude, select "Amazon Bedrock – Claude" and use an IAM access key.';
+            return ['openrouter', 'gemini'].includes(p) ? 'Settings → Timesketch uses the same key.' : '';
+        },
+
         // Compact a token count so a dropdown row can carry the context window
         // AND the output cap without wrapping: 1000000 -> 1M, 128000 -> 128K.
         //
@@ -2285,7 +2315,7 @@ document.addEventListener('alpine:init', () => {
         cliStatusText() {
             if (!this.cli.installed) return 'Not found on the Intact server';
             if (this.cli.expired) return 'Sign-in expired';
-            if (this.cli.authenticated) return 'Ready' + (this.cli.version ? ' · ' + this.cli.version : '');
+            if (this.cli.authenticated) return 'Ready' + (this.cli.version ? ', ' + this.cli.version : '');
             return 'Found, not signed in';
         },
 
@@ -2433,7 +2463,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         async cliForgetToken() {
-            if (!confirm('Remove the saved Claude token? Then Case Analysis does not use the Claude subscription.')) return;
+            if (!await uiAsk('Remove the saved Claude token?\n\nThen Case Analysis does not use the Claude subscription.', { ok: 'Remove', danger: true })) return;
             this.cliBusy = true;
             try {
                 const r = await fetch('/api/agentic/cli/token', { method: 'DELETE' });

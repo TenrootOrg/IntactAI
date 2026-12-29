@@ -67,14 +67,14 @@ function makePage(parts) {           // a fresh page load = a refresh
     }
     return { ok: r.status < 400, status: r.status, json: async () => JSON.parse(text), text: async () => text };
   };
-  w.alert = m => alerts.push(String(m));
-  w.confirm = () => false;
   w.document.addEventListener('alpine:init', () => {
-    w.Alpine.store('app', { currentTab: 'cloud-aws', switchTab(t) { this.currentTab = t; } });
+    w.Alpine.store('app', { currentTab: 'cloud-aws', switchTab(t) { this.currentTab = t; }, sub: () => '', setSub() {} });
   });
-  for (const f of ['vendor/flatpickr/flatpickr.min.js', 'js/components/tab-reset.js',
+  for (const f of ['vendor/flatpickr/flatpickr.min.js', 'js/components/dialogs.js', 'js/upload.js', 'js/components/tab-reset.js',
                    'js/components/cloud-datepickers.js', 'js/alpine.min.js'])
     w.eval(fs.readFileSync(path.join(HTML, f), 'utf8'));
+  w.uiNotice = m => alerts.push(String(m));
+  w.uiFieldError = w.uiFormError = (el, m) => alerts.push(String(m));
   return w;
 }
 const w = makePage(['aws', 'azure']);

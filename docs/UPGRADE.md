@@ -12,7 +12,7 @@ sudo bash scripts/upgrade.sh --package /media/usb/pkg.tar   # air-gapped
 `--list` and `--plan` are read-only and do not need root.
 
 The dashboard can also drive all three of these, from **Settings → Actions**
-(Online Upgrade, Prepare Upgrade Package, Import Upgrade Package). It does not
+(Online upgrade, Download upgrade package, Import upgrade package). It does not
 reimplement any of the above: the backend runs *this* script and streams its
 log into the run history, so there is one engine and one set of decisions no
 matter which way an upgrade is started. The shell remains the path that works

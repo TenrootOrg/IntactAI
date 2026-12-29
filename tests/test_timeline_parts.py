@@ -203,7 +203,7 @@ class RowDisplay(unittest.TestCase):
             self.assertTrue(m, name + " missing from cases.html")
             fns.append(m.group(0))
         js = ("const esc=s=>String(s); const TL_STATES=[['pending','Pending'],['true_positive','True Positive'],"
-              "['false_positive','False Positive'],['known','Known']]; window={};\n" + "\n".join(fns) + """
+              "['false_positive','False Positive'],['known','Known']]; window={}; const TL_TIPS={};\n" + "\n".join(fns) + """
 const row={finding_id:'grp1', title:'SIGMA: A (+1 related) on H', host:'H', ts:'t', severity:'high',
   parts:[{finding_id:'p1', title:'SIGMA: A', ts:'t', severity:'high', validation:'true_positive'},
          {finding_id:'p2', title:'SIGMA: B', ts:'t', severity:'high', validation:'false_positive'}]};
@@ -223,7 +223,7 @@ console.log(JSON.stringify([closed, open, files, burst, single]));""")
                                                        check=True).stdout)
         finally:
             os.unlink(t.name)
-        self.assertIn("2 rules · 2 of 2 reviewed", closed)
+        self.assertIn("2 rules, 2 of 2 reviewed", closed)
         self.assertIn("tlValidateMany([&quot;p1&quot;,&quot;p2&quot;],'known')", closed)   # the row sets every part
         self.assertNotIn(" on\"", closed.split('class="seg"')[1])                          # mixed: nothing lit
         self.assertNotIn("tlgkids", closed)
@@ -235,7 +235,7 @@ console.log(JSON.stringify([closed, open, files, burst, single]));""")
         self.assertIn("event.stopPropagation();openFindingDetail('grp1')", closed)
         self.assertIn("title=\"Click to hide its 2 parts", opened)
         self.assertIn('onclick="openFindingDetail(\'s\')"', single)                       # a plain row: as before
-        self.assertIn("2 files · 0 of 2 reviewed", files)                                   # files found on disk
+        self.assertIn("2 files, 0 of 2 reviewed", files)                                   # files found on disk
         # a bundled row's severity says what it is: its worst part, or rated as a whole
         self.assertIn('class="chip agg c-high"', closed)
         self.assertIn("The highest severity among its 2 parts", closed)

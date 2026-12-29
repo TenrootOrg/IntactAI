@@ -168,8 +168,8 @@ tar -xzf intact-20261229-checkout.tar.gz
 cd ~ && sudo bash intact-20261229/scripts/upgrade.sh --package intact-20261229-package.tar --root ./intact
 ```
 
-Or push-button in the dashboard: **Settings → Online Upgrade / Prepare Package /
-Import Package** — the same engine, no shell.
+Or push-button in the dashboard: **Settings → Online upgrade / Download upgrade package /
+Import upgrade package** — the same engine, no shell.
 
 ### Upgrading only some modules
 

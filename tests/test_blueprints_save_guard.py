@@ -37,7 +37,8 @@ function context(values) {
       querySelectorAll: s => s === '.blueprint-artifact-cb:checked' ? [{ value: 'A' }] : [],
       querySelector: () => null, addEventListener() {},
     },
-    alert: m => ctx.alerts.push(m), confirm: () => true, escapeHtml: s => String(s ?? ''),
+    uiNotice: m => ctx.alerts.push(m), uiFieldError: (f, m) => ctx.alerts.push(m), uiFormError: (r, m) => ctx.alerts.push(m),
+    uiClearErrors() {}, uiAsk: async () => true, escapeHtml: s => String(s ?? ''),
     initForensicsTab() {}, addEventListener() {},
     ClientManager: class { constructor() { this.totalClients = 0; } getSelected() { return []; }
                            confirmMany() { return true; } load() {} },

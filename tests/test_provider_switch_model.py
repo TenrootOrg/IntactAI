@@ -45,7 +45,7 @@ global.window = { dispatchEvent() {} }; global.CustomEvent = function () {};
 global.localStorage = { getItem: () => null, setItem() {} };
 eval(fs.readFileSync(process.argv[1], 'utf8')); init();
 let calls = [], asked = 0, answer = {}, msg = null;
-global.confirm = () => { asked++; return false; };              // the paid model test: declined
+global.confirm = () => { asked++; return false; }; global.uiAsk = async m => confirm(m);              // the paid model test: declined
 global.fetch = async (url, o = {}) => {
   calls.push([url, o.body ? JSON.parse(o.body) : null, o.headers || {}]);
   const k = Object.keys(answer).find(x => url.includes(x));
@@ -133,14 +133,14 @@ class SettingsPage(unittest.TestCase):
         self.assertEqual([x[0].rsplit("/", 1)[1] for x in c["calls"]],
                          ["refresh-openrouter-models", "refresh-anthropic-models"])      # prices, then its list
         self.assertEqual([x[1] for x in c["calls"]], [{}, {"api_key": "sk-typed"}], "its key goes to it alone")
-        self.assertEqual(c["msg"], ["success", "Anthropic catalog updated: 16 models"])
+        self.assertEqual(c["msg"], ["success", "Anthropic catalog updated: 16 models."])
         self.assertEqual((c["asked"], self.out["openrouter"]["asked"]), (0, 1), "the paid test is OpenRouter's")
         self.assertEqual(len(self.out["openrouter"]["calls"]), 1)
 
     def test_a_failed_update_says_why(self):
         self.assertEqual(self.out["nokey"]["msg"][0], "error")
         self.assertIn("enter the API key first", self.out["nokey"]["msg"][1])
-        self.assertEqual(self.out["cloud"]["msg"], ["success", "Ollama Cloud catalog updated: 25 models"])
+        self.assertEqual(self.out["cloud"]["msg"], ["success", "Ollama Cloud catalog updated: 25 models."])
         self.assertEqual(self.out["cloud"]["calls"][0][2], {"X-LLM-Api-Key": "typed"})
         self.assertIn("Enter the key", self.out["cloudErr"]["msg"][1])
         self.assertIn("no model list", self.out["azure"]["msg"][1])

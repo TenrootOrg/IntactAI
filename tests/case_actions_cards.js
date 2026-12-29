@@ -38,11 +38,12 @@ globalThis.fetch = (url, o) => {
 };
 let apiImpl = () => Promise.resolve({actions: []});
 const api = (p) => apiImpl(p);
-globalThis.confirm = () => true;
+const uiAsk = () => Promise.resolve(true), ICON = {clip: ''};
 let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
 for (const f of ['esc', 'jsa', '_hhmm', '_chatThread', 'drawMsgs', 'loadActs', '_actCanWrite', '_actState',
-                 '_actCard', '_actCards', '_actPost', 'actDecide', 'actUndo', 'actApplyAll', 'actAskAbout'])
+                 '_actCard', '_actCards', '_actPost', 'actDecide', 'actApplyAll', 'actAskAbout'])
   eval(grab(f));
+eval(grab('actUndo').replace(/^(async )?/, 'async '));
 
 let fail = 0;
 const check = (label, got, want) => {
@@ -111,7 +112,7 @@ const mine = (canWrite) => { _chatThreads = [{user: 'ana', can_write: canWrite, 
   await actDecide('a3', 'apply');
   await new Promise(r => setTimeout(r, 0));
   check('a refused Apply says why and reloads the cards', [toasts[toasts.length - 1], reloaded],
-        ['Not applied: this action is already applied', 1]);
+        ['Intact could not apply the change: this action is already applied', 1]);
 
   // Undo
   replies.push({ok: true, d: {action: card('a1', {status: 'undone', undone_by: 'ana'})}});

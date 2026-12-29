@@ -46,7 +46,7 @@ class TestThePanelOnlyBindsWhatTheStoreHas(unittest.TestCase):
         """Named explicitly so deleting a control fails here rather than
         quietly shrinking the panel."""
         for name in ("keepDump", "dumps", "selectedDump", "startReuse",
-                     "loadDumps", "dumpLabel", "adoptId", "adoptRun"):
+                     "loadDumps", "dumpSize", "dumpDate", "dumpMachine", "dumpNote", "adoptId", "adoptRun"):
             self.assertIn(name, self.declared, f"{name} is missing from the store")
             self.assertIn(f"$store.memory.{name}", self.panel, f"{name} is not used by the panel")
 

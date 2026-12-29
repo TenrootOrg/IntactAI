@@ -43,13 +43,13 @@ for (const k of cases) {
   // No route to any model is normal on an air-gapped appliance: ONE quiet line.
   const noRoute = (k.ls && k.ls.code === 'no_internet') || (k.wantProblem && /cannot reach the AI provider/.test(k.wantProblem));
   if (noRoute) {
-    check(lines.length === 1 && lines[0].startsWith('📝 Offline report'), 'no route: one quiet offline line');
+    check(lines.length === 1 && lines[0].startsWith('Offline report'), 'no route: one quiet offline line');
     check((all.match(/Regenerate report/g) || []).length === 1, 'says how to retry exactly once');
     check(!/connected now|check the appliance/i.test(all), 'no warning, no "connected"');
     continue;
   }
   check(lines.length === 3, 'banner must be exactly title, problem, fix');
-  check(lines[0] === '📝 Offline report — written from the case evidence, without an AI model', 'one title for every case');
+  check(lines[0] === 'Offline report — written from the case evidence, without an AI model', 'one title for every case');
   check((all.match(/Regenerate report/g) || []).length === 1, 'says how to retry exactly once');
   check(!/undefined|null|\.\.|narrat|deterministic/i.test(all) && (k.legacy || !/LLM/.test(all)), 'no broken or internal wording');
   check((all.match(/try again/gi) || []).length <= 1, 'says "try again" at most once');

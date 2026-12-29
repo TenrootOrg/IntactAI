@@ -23,7 +23,7 @@ global.Alpine = { store: (n, o) => (o === undefined ? stores[n] : (stores[n] = o
 global.document = { hidden: false, addEventListener: (ev, fn) => { if (ev === 'alpine:init') init = fn; } };
 let redirected = 0;
 global.window = { dispatchEvent: () => {}, ActiveCase: { gotoSystemWorkflows: () => { redirected++; } } };
-global.CustomEvent = function () {};
+global.CustomEvent = function () {}; global.uiNotice = () => {};
 global.localStorage = { getItem: () => null, setItem: () => {} };
 global.console.error = () => {}; global.console.log = () => {};
 global.setInterval = () => 1; global.clearInterval = () => {};

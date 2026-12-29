@@ -116,7 +116,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
     els['offline-import-btn'].disabled = true;
     new Function('document', 'let selectedImportFile = {};' + fnSrc(read('js/velociraptor.js'), 'resetOfflineImport') + '; resetOfflineImport();')
       ({ getElementById: id => els[id] || null });
-    assert.strictEqual(els['offline-import-label'].textContent, 'Import Results');
+    assert.strictEqual(els['offline-import-label'].textContent, 'Import results');
     assert.strictEqual(els['offline-import-btn'].disabled, false);
   }
   // 6. Forensics Start: mode comes from the argument, double-click sends one request
@@ -137,11 +137,13 @@ const tick = () => new Promise(r => setTimeout(r, 0));
     const gate = new Promise(r => { release = r; });
     const blueprint = { id: 'bp1', name: 'Q', artifacts: ['A.B'], settings: { hunt_expiry: 720, timeout: 3600, cpu_limit: 50 } };
     const ctx = {
-      document: { getElementById: id => els[id] || null, querySelectorAll: () => [], addEventListener() {}, querySelector: () => null },
+      document: { getElementById: id => els[id] || null, querySelectorAll: () => [], addEventListener() {},
+                  querySelector: s => (/forensics-hunt-scope/.test(s) ? { value: 'fleet' } : null) },   // the user selected Entire fleet
+      uiAsk: async () => true, uiNotice() {}, uiFieldError() {}, uiFormError() {}, uiSettingError() {}, uiClearErrors() {},
       ClientManager: class { getSelected() { return ['C.1']; } confirmMany() { return true; } load() { return Promise.resolve(); } },
       getBlueprintById: async () => blueprint, loadBlueprints: async () => [blueprint],
       fetch: async (url) => { sent.push(url); await gate; return { ok: true, json: async () => ({ run_id: 'r1' }) }; },
-      alert: () => {}, setTimeout: () => 0, window: { addEventListener() {}, confirm: () => true }, Alpine: undefined, console,
+      setTimeout: () => 0, window: { addEventListener() {} }, Alpine: undefined, console,
       escapeHtml: s => String(s),   // the page's global from js/stores/app.js (loaded first by index.html)
     };
     const names = Object.keys(ctx);

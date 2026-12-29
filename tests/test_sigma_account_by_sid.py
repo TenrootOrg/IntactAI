@@ -143,9 +143,9 @@ console.log(idCard("c1",{key:"k",name:"attacked-win11",detections:0,finding_rows
         out = subprocess.run([node, "-e", js, html], capture_output=True, text=True, check=True).stdout
         self.assertIn("8 detections, none part of a finding", out)
         self.assertNotIn(">no findings<", out)
-        self.assertIn("Detections by these accounts — not part of any finding · worst 1 of 8", out)
+        self.assertIn("Detections by these accounts, not part of any finding (the 1 most severe of 8)", out)
         self.assertIn('class="chip c-medium"', out)
-        self.assertIn("Potentially Malicious PwSh <span style=\"font-size:11px\">×6</span>", out)
+        self.assertIn("Potentially Malicious PwSh <span style=\"font-size:12px\">×6</span>", out)
 
 
 if __name__ == "__main__":

@@ -37,20 +37,20 @@ check(/it starts now/.test(genStatusHtml(null, 'narrative', null)),
   'with no elapsed figure yet the banner should say "it starts now"');
 check(/less than 1 min/.test(genStatusHtml(20, 'narrative', 20)),
   '20s in, the banner should say "less than 1 min"');
-check(/— 10 min/.test(genStatusHtml(600, 'narrative', 600)),
+check(/\(10 min\)/.test(genStatusHtml(600, 'narrative', 600)),
   '600s in, the banner should say "10 min"');
 check(/Report ready/.test(genStatusHtml(600, 'checklist', 30)),
   'the checklist phase means the report is already readable — say so');
 check(!/NaN|undefined|Infinity/.test(genStatusHtml(NaN, 'narrative', NaN)),
   'a missing figure must never reach the screen as NaN/undefined');
 
-// Force regenerate (2026-10-05): the analyst's way out of a report that looks
+// Start a new report (2026-10-05): the analyst's way out of a report that looks
 // stuck, on the banner they are looking at — only while it is still generating.
-check(/onclick="regenReport\('case_1',true\)"[^>]*>Force regenerate</.test(genStatusHtml(600, 'narrative', 600, 'case_1')),
-  'a generating report offers Force regenerate for its case');
-check(!/Force regenerate/.test(genStatusHtml(600, 'checklist', 30, 'case_1')),
+check(/onclick="regenReport\('case_1',true\)"[^>]*>Start a new report</.test(genStatusHtml(600, 'narrative', 600, 'case_1')),
+  'a generating report offers Start a new report for its case');
+check(!/Start a new report/.test(genStatusHtml(600, 'checklist', 30, 'case_1')),
   'once the report is ready (checklist phase) there is nothing to force');
-check(!/Force regenerate/.test(genStatusHtml(600, 'narrative', 600)),
+check(!/Start a new report/.test(genStatusHtml(600, 'narrative', 600)),
   'no case id, no button');
 
 if (failures.length) {

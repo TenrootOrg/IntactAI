@@ -28,7 +28,7 @@ const stores = {}; let init = null;
 global.Alpine = { store: (n, o) => (o === undefined ? stores[n] : (stores[n] = o)) };
 global.document = { hidden: false, addEventListener: (ev, fn) => { if (ev === 'alpine:init') init = fn; } };
 global.window = { dispatchEvent: () => {}, ActiveCase: { gotoSystemWorkflows: () => {} } };
-global.CustomEvent = function () {};
+global.CustomEvent = function () {}; global.uiNotice = () => {};
 global.localStorage = { getItem: () => null, setItem: () => {} };
 global.console.error = () => {}; global.console.log = () => {};
 global.setInterval = () => 1; global.clearInterval = () => {};
@@ -179,10 +179,13 @@ class PageSource(unittest.TestCase):
             self.assertIn("$store.app.currentTab === 'settings'", tick.group(0), tab)
             self.assertIn("!document.hidden", tick.group(0), tab)
 
-    def test_g6_every_status_dot_has_a_colour(self):
-        css = self.read("css/styles.css")
-        for cls in ("online", "offline", "checking"):
-            self.assertRegex(css, r"\.status-%s\s*\{[^}]*background" % cls)
+    def test_g6_a_stopped_module_says_so_in_words(self):
+        """No status dots since 2026-12-29: a red "Stopped" beside the name, and no Open."""
+        html = self.read("partials/dashboard.html")
+        for mod in ("velociraptor", "timesketch", "kibana", "iris", "portainer", "volweb"):
+            stopped = r"\$store\.services\.statuses\['%s'\] === 'stopped'" % mod
+            self.assertRegex(html, r'x-show="%s"[^>]*text-red-400[^>]*>Stopped<' % stopped)
+            self.assertRegex(html, r':disabled="%s"' % stopped)
 
 
 if __name__ == "__main__":

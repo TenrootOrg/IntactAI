@@ -61,14 +61,11 @@
     title.id = 'api-tokens-title';
     card.appendChild(title);
     card.appendChild(el('div', 'color:#9ca3af;font-size:13px;margin-bottom:12px',
-      'With a token, a script uses the dashboard API as you. Send it as "Authorization: Bearer <token>". ' +
-      'A write token can do what your role can, but it cannot manage users, ' +
-      'passwords, two-step login or tokens. A token stops when it expires, when you revoke it, ' +
-      'or when your role or password changes.'));
+      'A token has your rights, but it cannot manage users, passwords, two-step sign-in or tokens. ' +
+      'It stops when it expires, when you revoke it, or when your role or password changes.'));
 
     var err = el('div', 'display:none;color:#f87171;font-size:13px;margin-bottom:8px');
     var shown = el('div', 'display:none;border:1px solid #b45309;background:#2a1f0a;border-radius:8px;padding:10px;margin-bottom:12px');
-    card.appendChild(err);
     card.appendChild(shown);
 
     // Whose tokens: yourself, or (Admin and up) a user below you.
@@ -87,27 +84,29 @@
 
     var list = el('div', 'margin-bottom:14px');
     card.appendChild(list);
+    card.appendChild(err);        // above the form, where the user looks after a click
 
     // Create (your own only).
-    var form = el('form', 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid #374151;padding-top:12px');
-    var nameIn = el('input', FIELD + ';flex:1;min-width:160px');
-    nameIn.placeholder = 'Name, e.g. nightly export';
+    var form = el('form', 'display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;border-top:1px solid #374151;padding-top:12px');
+    var labelled = function (text, field, css) {
+      var l = el('label', 'display:flex;flex-direction:column;gap:3px;color:#9ca3af;font-size:12px;' + (css || ''), text);
+      l.appendChild(field);
+      return l;
+    };
+    var nameIn = el('input', FIELD);
+    nameIn.placeholder = 'e.g. nightly export';
     nameIn.maxLength = 64;
-    nameIn.setAttribute('aria-label', 'Token name');
     var scopeIn = el('select', FIELD);
-    scopeIn.setAttribute('aria-label', 'Scope');
     [['read', 'Read only'], ['write', 'Read and write']].forEach(function (o) {
       var op = el('option', null, o[1]); op.value = o[0]; scopeIn.appendChild(op);
     });
-    var daysIn = el('input', FIELD + ';width:80px');
+    var daysIn = el('input', FIELD);
     daysIn.type = 'number'; daysIn.min = '1'; daysIn.max = '365'; daysIn.value = '30';
-    daysIn.setAttribute('aria-label', 'Expires after this many days (1 to 365)');
     var createBtn = el('button', BTN + 'background:#2563eb;font-weight:600', 'Create token');
     createBtn.type = 'submit';
-    form.appendChild(nameIn);
-    form.appendChild(scopeIn);
-    form.appendChild(daysIn);
-    form.appendChild(el('span', 'color:#9ca3af;font-size:13px', 'days'));
+    form.appendChild(labelled('Name', nameIn, 'flex:1;min-width:160px'));
+    form.appendChild(labelled('Scope', scopeIn));
+    form.appendChild(labelled('Expires after (days)', daysIn));
     form.appendChild(createBtn);
     card.appendChild(form);
 
@@ -161,11 +160,27 @@
         var rv = el('button', BTN + 'background:#7f1d1d', 'Revoke');
         rv.type = 'button';
         rv.setAttribute('aria-label', 'Revoke token ' + k.name);
-        rv.addEventListener('click', async function () {
-          if (!confirm('Revoke "' + k.name + '"? Scripts that use it stop immediately.')) return;
-          var r = await call('/api/tokens/' + encodeURIComponent(k.id), 'DELETE');
-          if (!r.ok) { fail(r.msg); return; }
-          load();
+        // The question takes the place of the row: a second window on top hid the list.
+        rv.addEventListener('click', function () {
+          tr.textContent = '';
+          var ask = el('td', td + ';overflow-wrap:anywhere');
+          ask.colSpan = 7;
+          ask.appendChild(el('div', 'font-weight:600', 'Revoke the token "' + k.name + '"?'));
+          ask.appendChild(el('div', 'color:#9ca3af;margin:2px 0 8px', 'Scripts that use it stop immediately.'));
+          var no = el('button', BTN + 'background:#374151;margin-right:8px', 'Cancel');
+          var yes = el('button', BTN + 'background:#dc2626', 'Revoke');
+          no.type = yes.type = 'button';
+          no.addEventListener('click', load);
+          yes.addEventListener('click', async function () {
+            yes.disabled = true;
+            var r = await call('/api/tokens/' + encodeURIComponent(k.id), 'DELETE');
+            if (r.ok) { load(); return; }
+            yes.disabled = false;
+            fail(r.msg);
+          });
+          ask.appendChild(no); ask.appendChild(yes);
+          tr.appendChild(ask);
+          no.focus();
         });
         act.appendChild(rv);
         tr.appendChild(act);
@@ -193,6 +208,8 @@
       row.appendChild(out);
       row.appendChild(cp);
       shown.appendChild(row);
+      shown.appendChild(el('div', 'color:#9ca3af;font-size:13px;margin-top:8px', 'Send it in this header of each request:'));
+      shown.appendChild(el('code', 'display:block;font-size:13px;overflow-wrap:anywhere', 'Authorization: Bearer <token>'));
       shown.style.display = 'block';
       out.select();
     }

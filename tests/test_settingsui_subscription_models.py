@@ -52,7 +52,7 @@ global.CustomEvent = function (name, init) { this.name = name; this.detail = (in
     const ok = !(opt && opt.method === 'POST' && JSON.parse(opt.body).token === 'bad');
     return { ok, status: ok ? 200 : 400, json: async () => (ok ? { success: true } : { success: false, error: 'not a setup-token' }) };
   };
-  global.confirm = () => true;
+  global.confirm = () => true; global.uiAsk = async m => confirm(m);
   s.showMessage = (m, kind) => { (out.messages = out.messages || []).push(kind); };
   s.cliTokenInput = '  sk-ant-oat01-FAKE-xyz  '; await s.cliSaveToken();
   out.afterGood = s.cliTokenInput; out.postedToken = posted[0] && posted[0].token;
