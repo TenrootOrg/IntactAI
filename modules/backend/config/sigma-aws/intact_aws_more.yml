@@ -2480,3 +2480,152 @@ correlation:
 falsepositives:
 - A tool for the rollout of servers that tests its rights before the start
 level: medium
+---
+title: AWS State File of the Infrastructure Read by Hand
+id: 8a4ad93d-5fb0-5f8c-994d-8d36d818723a
+status: experimental
+description: A person or a script read a state file of Terraform from a storage bucket, but not with Terraform. The file holds the plan of the whole cloud and often passwords and keys. Change the keys that
+  are in it.
+references:
+- https://attack.mitre.org/techniques/T1552/001/
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1552.001
+- attack.t1530
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventName: GetObject
+    requestParameters.key|re: (?i)(?:^|/)[^/]*\.tfstate(?:\.backup|\.d/.*)?$
+  own:
+    userAgent|re: (?i)terraform|opentofu|terragrunt|pulumi|atlantis|spacelift|env0
+  svc:
+    userAgent|endswith: .amazonaws.com
+  failed:
+    errorCode|exists: true
+  condition: s and not own and not svc and not failed
+falsepositives:
+- An administrator who repairs the state file
+level: medium
+---
+title: AWS One Identity Took Many Roles by Command (counted event)
+name: intact_aws_one_identity_took_many_roles_by_command
+id: b08fd039-c5b3-528d-bebc-51778c60e9e4
+status: experimental
+description: 'Counted by: AWS One Identity Took Many Roles by Command'
+references:
+- https://attack.mitre.org/techniques/T1078/004/
+- https://attack.mitre.org/techniques/T1550/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.privilege-escalation
+- attack.t1078.004
+- attack.t1550.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventName: AssumeRole
+    userAgent|re: (?i)aws-cli|curl|powershell
+  failed:
+    errorCode|exists: true
+  condition: s and not failed
+level: informational
+---
+title: AWS One Identity Took Many Roles by Command
+id: a87e4d2c-6e77-5bf1-90ea-e230472ae219
+status: experimental
+description: One identity took 10 or more different roles within 10 minutes with the command line. An attacker with a stolen key tries in this way which accounts it opens. Look at what each role did afterwards.
+references:
+- https://attack.mitre.org/techniques/T1078/004/
+- https://attack.mitre.org/techniques/T1550/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.privilege-escalation
+- attack.t1078.004
+- attack.t1550.001
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_one_identity_took_many_roles_by_command
+  group-by:
+  - userIdentity.arn
+  timespan: 10m
+  condition:
+    gte: 10
+    field: requestParameters.roleArn
+falsepositives:
+- A script of the cloud team that looks at all accounts
+level: medium
+---
+title: AWS Many Roles Tried, All Refused (counted event)
+name: intact_aws_many_roles_tried_all_refused
+id: c15e74ea-fb5a-57b2-a015-02a96d37ff87
+status: experimental
+description: 'Counted by: AWS Many Roles Tried, All Refused'
+references:
+- https://attack.mitre.org/techniques/T1078/004/
+- https://attack.mitre.org/techniques/T1580/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1078.004
+- attack.t1580
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventName:
+    - AssumeRole
+    - AssumeRoleWithWebIdentity
+    - AssumeRoleWithSAML
+    errorCode:
+    - AccessDenied
+    - AccessDeniedException
+  svc:
+    sourceIPAddress|endswith: .amazonaws.com
+  condition: s and not svc
+level: informational
+---
+title: AWS Many Roles Tried, All Refused
+id: 0fc6e0d2-e53a-5e0a-a020-8295ab5fea4c
+status: experimental
+description: One address asked for five or more different roles within 10 minutes, and the cloud refused each of them. An attacker with a stolen token or key tries which role it opens. Find the token and
+  make it invalid.
+references:
+- https://attack.mitre.org/techniques/T1078/004/
+- https://attack.mitre.org/techniques/T1580/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1078.004
+- attack.t1580
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_many_roles_tried_all_refused
+  group-by:
+  - sourceIPAddress
+  timespan: 10m
+  condition:
+    gte: 5
+    field: requestParameters.roleArn
+falsepositives:
+- A tool of the cloud team with a wrong list of accounts
+level: medium

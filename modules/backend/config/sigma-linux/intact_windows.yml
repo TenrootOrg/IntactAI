@@ -3653,10 +3653,10 @@ detection:
     - 4625
     - 4648
     - 4776
-    WorkstationName|re: (?i)^(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol)(?:[-_.].*)?$
+    WorkstationName|re: (?i)^(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol|nmap|metasploit|netexec|crackmapexec)(?:[-_.].*)?$
   other:
     EventID: 4776
-    Workstation|re: (?i)^\\*(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol)(?:[-_.].*)?$
+    Workstation|re: (?i)^\\*(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol|nmap|metasploit|netexec|crackmapexec)(?:[-_.].*)?$
   condition: selection or other
 falsepositives:
 - A penetration test that the company ordered
@@ -6848,3 +6848,88 @@ correlation:
 falsepositives:
 - None is known
 level: high
+---
+title: Many Accounts Unlocked by One Person (counted event)
+name: intact_many_accounts_unlocked_by_one_person
+id: 9c27d26a-8283-51ca-a2a8-3183e1f43445
+status: experimental
+description: 'Counted by: Many Accounts Unlocked by One Person'
+references:
+- https://attack.mitre.org/techniques/T1098/
+- https://attack.mitre.org/techniques/T1110/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1098
+- attack.t1110
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4767
+  condition: s
+level: informational
+---
+title: Many Accounts Unlocked by One Person
+id: c5947d39-b8fc-5301-85ee-0da2fc2215cc
+status: experimental
+description: One person unlocked five or more accounts within 10 minutes. An attacker does this to try passwords again after the accounts were locked. The service desk also does it after a problem. Ask
+  the person.
+references:
+- https://attack.mitre.org/techniques/T1098/
+- https://attack.mitre.org/techniques/T1110/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1098
+- attack.t1110
+correlation:
+  type: value_count
+  rules:
+  - intact_many_accounts_unlocked_by_one_person
+  group-by:
+  - SubjectUserName
+  timespan: 10m
+  condition:
+    gte: 5
+    field: TargetUserName
+falsepositives:
+- The service desk after a problem with the passwords
+level: medium
+---
+title: Browser Extension From an Unknown Address Forced on All Users
+id: 64040d0f-a834-518a-b4c1-80a6d2e886b6
+status: experimental
+description: A program set a rule that installs an extension in the browser of each user, and the extension does not come from the store of the browser. Such an extension can read passwords and open sessions.
+  Remove the rule, and close all sessions of the users.
+references:
+- https://attack.mitre.org/techniques/T1176/001/
+- https://attack.mitre.org/techniques/T1539/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1176.001
+- attack.t1539
+logsource:
+  category: registry_set
+  product: windows
+detection:
+  key:
+    TargetObject|re: (?i)\\(?:Google\\Chrome|Microsoft\\Edge|BraveSoftware\\Brave|Chromium)\\ExtensionInstallForcelist\\
+  from:
+    Details|contains: ;http
+  store:
+    Details|contains:
+    - clients2.google.com/
+    - edge.microsoft.com/
+  condition: key and from and not store
+falsepositives:
+- An extension that the company makes itself
+level: medium

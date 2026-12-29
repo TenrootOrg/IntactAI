@@ -132,7 +132,7 @@ detection:
   what:
     intact.table_act|re: \b(?:vpn|log ?(?:in|on)|sign ?in|logged|signed|connect\w*|auth\w*|session|tunnel|logon|login)\b
   name:
-    intact.table_device|re: (?i)^(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol)(?:[-_.].*)?$
+    intact.table_device|re: (?i)^(?:kali|parrot|blackarch|commando|pentoo|athenaos|exegol|nmap|metasploit|netexec|crackmapexec)(?:[-_.].*)?$
   condition: what and name
 falsepositives:
 - A test of the security team

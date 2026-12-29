@@ -2144,3 +2144,83 @@ detection:
 falsepositives:
 - A program that deletes old logs or copies them
 level: medium
+---
+title: GCP State File of the Infrastructure Read by Hand
+id: ff231f2c-5cee-5357-aaad-a76d6871f7d5
+status: experimental
+description: A person or a script read a state file of Terraform from a storage bucket, but not with Terraform. The file holds the plan of the whole cloud and often passwords and keys. Change the keys that
+  are in it.
+references:
+- https://attack.mitre.org/techniques/T1552/001/
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1552.001
+- attack.t1530
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  s:
+    intact.op: storage.objects.get
+    intact.object|re: (?i)(?:^|/)[^/]*\.tfstate(?:\.backup|\.d/.*)?$
+  own:
+    protoPayload.requestMetadata.callerSuppliedUserAgent|re: (?i)terraform|opentofu|terragrunt|pulumi|atlantis|spacelift|env0
+  condition: s and not own
+falsepositives:
+- An administrator who repairs the state file
+level: medium
+---
+title: GCP Keys Made for Many Service Accounts (counted event)
+name: intact_gcp_keys_made_for_many_service_accounts
+id: 72eee4b0-9e45-503d-a931-13b71aad255e
+status: experimental
+description: 'Counted by: GCP Keys Made for Many Service Accounts'
+references:
+- https://attack.mitre.org/techniques/T1098/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.001
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  s:
+    intact.op|endswith: .CreateServiceAccountKey
+  own:
+    protoPayload.requestMetadata.callerSuppliedUserAgent|re: (?i)terraform|opentofu|terragrunt|pulumi|atlantis|spacelift|env0
+  condition: s and not own
+level: informational
+---
+title: GCP Keys Made for Many Service Accounts
+id: 43682ed2-d3d5-5c7e-bb83-f7ee13d6c4a1
+status: experimental
+description: One identity made keys for eight or more different service accounts within 30 minutes. A key works from everywhere until a person deletes it. An attacker does this to keep access to everything.
+  Delete the keys that nobody knows.
+references:
+- https://attack.mitre.org/techniques/T1098/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.001
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_keys_made_for_many_service_accounts
+  group-by:
+  - intact.actor
+  timespan: 30m
+  condition:
+    gte: 8
+    field: intact.object
+falsepositives:
+- A planned change of all keys
+level: high
