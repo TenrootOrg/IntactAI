@@ -557,6 +557,10 @@ lazy_re!(CLF_TIME, r"\[(\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]
 
 lazy_re!(NAMED_TIME, r"^\W{0,3}(\d{1,2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2}|[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\b");
 
+// Logs of remote control and file transfer programs, at the start of the line: AnyDesk (connection_trace), CrushFTP, TeamViewer
+lazy_re!(LINE_SESSION, concat!(r"(?:Incoming|Outgoing)\s+(\d{4}-\d\d-\d\d), (\d\d:\d\d)\b|[A-Z_]{3,20}\|(\d\d)/(\d\d)/(\d{4}) (\d\d:\d\d:\d\d)[.\d]*\||",
+    r"\d{6,12}\t[^\t]*\t(\d\d)-(\d\d)-(\d{4}) (\d\d:\d\d:\d\d)\t"));
+
 /// `_line_ts`
 pub fn line_ts(line: &str) -> Option<String> {
     if let Some(m) = NAMED_TIME.begin(line) {
@@ -571,6 +575,14 @@ pub fn line_ts(line: &str) -> Option<String> {
         Some((a, b)) => ts_text(&line[a..b]),
         None => {
             let line = strip(line);
+            if let Some(c) = LINE_SESSION.begin(line) {
+                let g = |i: usize| c.get(i).unwrap_or("");
+                return ts_text(&match (c.get(1), c.get(3)) {
+                    (Some(day), _) => format!("{day} {}:00", g(2)),
+                    (_, Some(month)) => format!("{}-{month}-{} {}", g(5), g(4), g(6)),
+                    _ => format!("{}-{}-{} {}", g(9), g(8), g(7), g(10)),
+                });
+            }
             if line.starts_with(|c: char| c == '#' || c.is_ascii_digit()) {
                 if let Some(c) = LINE_OWN.begin(line) {
                     if let Some(t) = c.get(3) {            // 161209 13:08:33

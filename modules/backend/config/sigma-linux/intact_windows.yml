@@ -3546,7 +3546,7 @@ detection:
   selection:
     Provider_Name: Service Control Manager
     EventID: 7045
-    ImagePath|re: (?i)\b(?:rustdesk|meshagent|anydesk|supremo|ultraviewer|dwagsvc|dwagent|tacticalrmm|simplehelp|remoting_service|getscreen|aeroadmin|ammyy|action1_agent|netbird|tailscaled|pulseway|level-windows|screenconnect\.clientservice|goto ?resolve|zohomeeting|zohoassist|zaservice|zohours|ateraagent|srservice|splashtop|dameware|ninjarmmagent|syncro\.service|bomgar|kaseya|remotely_agent|totalsoftwaredeployment)\b
+    ImagePath|re: (?i)\b(?:rustdesk|meshagent|anydesk|jwrapper-remote access|supremo|ultraviewer|dwagsvc|dwagent|tacticalrmm|simplehelp|remoting_service|getscreen|aeroadmin|ammyy|action1_agent|netbird|tailscaled|pulseway|level-windows|screenconnect\.clientservice|goto ?resolve|zohomeeting|zohoassist|zaservice|zohours|ateraagent|srservice|splashtop|dameware|ninjarmmagent|syncro\.service|bomgar|kaseya|remotely_agent|totalsoftwaredeployment)\b
   condition: selection
 falsepositives:
 - The help desk uses this product
@@ -4247,7 +4247,7 @@ logsource:
 detection:
   selection:
     TargetFilename|re: (?i)\\[^\\]*(?:how[ _-]?to[ _-]?(?:decrypt|restore|recover|back)|(?:restore|recover|decrypt|unlock)[ _-]?(?:my|your|all)?[ _-]?files|decryption[ _-]?(?:info|instructions?|note)|files?[
-      _-]?(?:are[ _-]?)?encrypted|your[ _-]?data[ _-]?(?:is|was)[ _-]?(?:stolen|encrypted)|read[ _-]?me[^\\]*do[ _-]?not[ _-]?delete|!{2,}[ _-]?read[ _-]?me|_[a-z]{4,}_read_?me)[^\\]*\.(?:txt|html?|hta|rtf)$
+      _-]?(?:are[ _-]?)?encrypted|your[ _-]?data[ _-]?(?:is|was)[ _-]?(?:stolen|encrypted)|read[ _-]?me[^\\]*do[ _-]?not[ _-]?delete|!{2,}[ _-]?read[ _-]?me|(?:_[a-z]{4,}_|\\(?:inc|akira|play|lynx|qilin|medusa|cactus|rhysida|hunters|safepay)[ _-]?)read_?-?me)[^\\]*\.(?:txt|html?|hta|rtf)$
   own:
     TargetFilename|re: (?i)\\(?:docs?|help|node_modules|site-packages|Program Files[^\\]*)\\
   condition: selection and not own
@@ -6173,3 +6173,218 @@ detection:
 falsepositives:
 - A test of a program that writes to its own log
 level: high
+---
+title: Remote Desktop Started Without Sending the Password
+id: bf346213-0a46-50a1-a00e-7fb4158eabfe
+status: experimental
+description: 'A person or a program started a remote desktop with the restricted admin option. The other computer then accepts a stolen hash in place of the password. Attackers use it after they read hashes
+  from the memory. An administrator can use it for more safety: ask.'
+references:
+- https://attack.mitre.org/techniques/T1550/002/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1021.001
+- attack.t1550.002
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\bmstsc(?:\.exe)?\"?\s.*/restrictedadmin\b
+  condition: s
+falsepositives:
+- An administrator who protects the own password
+level: medium
+---
+title: Computer Account Changed Without a Sign-in
+id: e3efa9c7-9ad6-5a54-9be2-0d9e4944bd81
+status: experimental
+description: 'A computer account got a new password from a connection without a name (ANONYMOUS LOGON). This is the sign of the Netlogon hole (Zerologon): the attacker sets an empty password for a domain
+  controller and owns the domain. Isolate the domain controllers, and get help.'
+references:
+- https://attack.mitre.org/techniques/T1210/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.credential-access
+- attack.t1068
+- attack.t1210
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4742
+    TargetUserName|endswith: $
+  an:
+  - SubjectUserSid: S-1-5-7
+  - SubjectUserName: ANONYMOUS LOGON
+  'no':
+    PasswordLastSet: '-'
+  condition: s and an and not no
+falsepositives:
+- None is known
+level: critical
+---
+title: Password of the Built-in Administrator Set by Another Account
+id: a761313a-c827-531a-b3e0-1617e9474c6b
+status: experimental
+description: An account gave the built-in Administrator (its number ends with 500) a new password. This account has all rights and no lock. Attackers do this to come back later. Ask who did it.
+references:
+- https://attack.mitre.org/techniques/T1098/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098
+- attack.t1531
+logsource:
+  product: windows
+  service: security
+detection:
+  s:
+    EventID: 4724
+    TargetSid|re: ^S-1-5-21-\d+-\d+-\d+-500$
+  own:
+    SubjectUserName|endswith: $
+  condition: s and not own
+falsepositives:
+- An administrator who sets a new password as planned
+level: medium
+---
+title: Backup Program Restic Under Another Name
+id: 2b9b5449-cd87-5e4d-8a4b-adb1fcd622f1
+status: experimental
+description: A program that is not named restic runs with the options of the backup program restic. Attackers copy the files of a company to their own storage with it, and change its name so that nobody
+  sees it. Find the target (RESTIC_REPOSITORY), and stop the connection.
+references:
+- https://attack.mitre.org/techniques/T1567/002/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.defense-evasion
+- attack.t1567.002
+- attack.t1036.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  s:
+    CommandLine|re: (?i)\.exe\"?\s+(?:-\S+(?:\s+|=)\S+\s+)*backup\s+.*(?:--files-from|--use-fs-snapshot|--exclude-caches|--one-file-system|--host\s|--tag\s)
+  own:
+    Image|re: (?i)\\[^\\]*restic[^\\]*$
+  condition: s and not own
+falsepositives:
+- Another backup program with the same options
+level: high
+---
+title: Target of the Backup Program Restic Set in a Script
+id: 815d9f16-94cf-536a-9e15-aaf5457a61df
+status: experimental
+description: A script set the storage or the password of the backup program restic. If the company does not use restic, an attacker copies files to their own storage. Read the address in RESTIC_REPOSITORY.
+references:
+- https://attack.mitre.org/techniques/T1567/002/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+logsource:
+  category: ps_script
+  product: windows
+detection:
+  s:
+    ScriptBlockText|re: (?i)RESTIC_(?:REPOSITORY|PASSWORD)\b.*=
+  condition: s
+falsepositives:
+- A backup script of the company
+level: medium
+---
+title: File of the Backup Program Restic Made by Another Name
+id: d9ecedd0-c8e6-535c-aacc-0821c6a703b0
+status: experimental
+description: A program that is not named restic wrote a temporary file of the backup program restic. This is a renamed copy that packs files for an upload. Find out which files it read and where they went.
+references:
+- https://attack.mitre.org/techniques/T1567/002/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.defense-evasion
+- attack.t1567.002
+- attack.t1036.003
+logsource:
+  category: file_event
+  product: windows
+detection:
+  s:
+    TargetFilename|re: (?i)\\restic-temp-pack-\d+$
+  own:
+    Image|re: (?i)\\[^\\]*restic[^\\]*$|\\Program Files
+  condition: s and not own
+falsepositives:
+- A backup product with restic inside of it
+level: high
+---
+title: Installed Program Hidden From the List of Programs
+id: d830c72e-98be-5238-afab-5b30d6f0080b
+status: experimental
+description: A shell or a script set a mark (SystemComponent) so that the list of installed programs does not show a program. Attackers hide a remote control tool in this way. Read the name of the program
+  in the registry path.
+references:
+- https://attack.mitre.org/techniques/T1112/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1564
+- attack.t1112
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  s:
+    TargetObject|re: (?i)\\CurrentVersion\\Uninstall\\[^\\]+\\SystemComponent$
+    Details|contains: '0x00000001'
+  by:
+    Image|re: (?i)\\(?:powershell|pwsh|powershell_ise|cmd|reg|regedit|wscript|cscript|mshta|rundll32)\.exe$
+  condition: s and by
+falsepositives:
+- A script of the IT team that hides an old entry
+level: medium
+---
+title: Script Hides an Installed Program From the List of Programs
+id: 334d09c4-fb4c-5ca3-8925-f2b9286febb8
+status: experimental
+description: A PowerShell script set a mark (SystemComponent) so that the list of installed programs does not show a program. Attackers hide a remote control tool in this way. Read the name of the program
+  in the script.
+references:
+- https://attack.mitre.org/techniques/T1112/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1564
+- attack.t1112
+logsource:
+  category: ps_script
+  product: windows
+detection:
+  s:
+    ScriptBlockText|re: (?i)(?:Set-ItemProperty|New-ItemProperty|reg(?:\.exe)?\s+add)\b.*\\CurrentVersion\\Uninstall\\.*SystemComponent\b
+  condition: s
+falsepositives:
+- A script of the IT team that hides an old entry
+level: medium

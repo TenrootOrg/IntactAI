@@ -1024,3 +1024,53 @@ correlation:
 falsepositives:
 - Planned maintenance of the host
 level: medium
+---
+title: Remote Control Session From Another Computer
+id: fa3915c7-967b-5e30-88a5-6ff8aa6eb1df
+status: experimental
+description: The log of a remote control program (AnyDesk or TeamViewer) shows that a person on another computer took control of this one. Attackers bring such a program with them and use it to come back.
+  Ask the help desk if the session was theirs, and note its time and number.
+references:
+- https://attack.mitre.org/techniques/T1219/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1219
+logsource:
+  product: server
+  service: line
+detection:
+  s:
+    _text|re: \banynet\.any_socket - Logged in from |^\s*Incoming\s+\d{4}-\d\d-\d\d, \d\d:\d\d\s+(?:User|Passwd|Token|Profile|System)\s|^\d{6,12}\t[^\t]*\t\d\d-\d\d-\d{4} \d\d:\d\d:\d\d\t[^\t]*\t[^\t]+\t(?:RemoteControl|FileTransfer|Unattended)\t
+  condition: s
+falsepositives:
+- A session of the help desk
+level: medium
+---
+title: CrushFTP Asked for the Rights of Its Own Administrator
+id: 57251ad8-4f34-53c4-b9d9-e676dc1f90e0
+status: experimental
+description: 'A request to the file server CrushFTP named its internal administrator in a header (AS2-TO). This is the sign of a known hole: the attacker gets the rights of the administrator without a password.
+  Look for new accounts and for jobs that start a program, and install the newest version.'
+references:
+- https://attack.mitre.org/techniques/T1190/
+- https://thedfirreport.com/2026/12/14/crushftp-exploit-leads-to-data-exfiltration-and-inc-ransomware/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.privilege-escalation
+- attack.t1190
+- attack.t1068
+logsource:
+  product: server
+  service: line
+detection:
+  s:
+    _text|re: (?i)\bAS2-TO:?\s*\\*crushadmin\b
+  condition: s
+falsepositives:
+- None is known
+level: high

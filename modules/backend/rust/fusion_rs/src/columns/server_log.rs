@@ -68,6 +68,9 @@ lazy_re!(SUDO, r"\bsudo(?:\[\d+\])?:.*?\bCOMMAND=(.+)$");
 lazy_re!(CRON, r"\bcron[a-z]*(?:\[\d+\])?: ?\([^)]*\) CMD \((.+)\)\s*$", I);
 // Each command that a person typed in the shell of a VMware ESXi host: "shell[2099]: [root]: esxcli vm process list"
 lazy_re!(ESXI, r"\b(?:ESXShell|shell)\[\d+\]: \[([\w.@\\-]+)\]: (.+)$");
+// Who came in, by the log of a remote control or file transfer program: AnyDesk (address), CrushFTP (user, address), TeamViewer (computer, user)
+lazy_re!(SESSION, concat!(r"\banynet\.\w+ - Logged in from ([\da-fA-F.:]+?):\d+ |^[A-Z_]{3,20}\|[^|]*\|\[\w+:\d+:([^:\]]*):([\da-fA-F.:]+)\]|",
+    r"^\d{6,12}\t[^\t]*\t\d\d-\d\d-\d{4} \d\d:\d\d:\d\d\t[^\t]*\t([^\t]+)\t[A-Z]\w+\t"));
 lazy_re!(USER, r#"\bsasl_username=([^\s,]+)|\b(?:for|user)(?: invalid)?(?: user)?[ =:]+[<'"\[]?([\w.@$\\-]{2,64})"#, I);
 lazy_re!(SQL, concat!(r"\s*(?:select|insert|update|delete|create|alter|drop|grant|revoke|exec|execute|copy|load|set|truncate|backup|restore|show|call|",
     r"declare|with|use|begin|do|merge|attach|flush|reconfigure|install|rename|change)\b"), I);
@@ -321,6 +324,12 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
         out.set("intact.program", "esxi-shell".into());
         out.set("User", m.get(1).unwrap_or("").into());
     }
+    if let Some(m) = SESSION.search(s) {
+        out.set("intact.program", "session".into());
+        out.set("User", m.get(2).or(m.get(4)).unwrap_or("").into());
+        out.set("intact.client", m.get(1).or(m.get(3)).unwrap_or("").into());
+        return Ok(out);
+    }
     let said = TEXT_SSHD.search(s);                        // the name before the address is the visitor's own text
     if let Some(ip) = said.as_ref().map_or_else(|| find_ipv4(s), |m| m.get(2).map(String::from).and_then(address)) {
         out.set("intact.client", ip.into());
@@ -503,6 +512,10 @@ fn kernel_or_account(ev: &Row, got: &mut Vec<(&str, Option<String>)>) -> bool {
     let program = ev.text("intact.program");
     if program == "esxi-shell" {
         got.extend([("user", Some(ev.text("User"))), ("cmdline", Some(ev.text("CommandLine"))), ("process", Some(ev.text("Image")))]);
+        return true;
+    }
+    if program == "session" {
+        got.extend([("user", Some(ev.text("User"))), ("src_ip", address(ev.text("intact.client")))]);
         return true;
     }
     let line = match &*program {

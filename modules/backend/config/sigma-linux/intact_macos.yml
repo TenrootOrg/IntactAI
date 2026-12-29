@@ -884,3 +884,354 @@ detection:
 falsepositives:
 - A support or test tool
 level: medium
+---
+title: macOS Shell Runs a Text That Was Hidden
+id: 388ec78b-c12b-5d97-9c74-ab247a88ba76
+status: experimental
+description: A shell decoded a hidden text (base64) and ran it, or took the address of a download from it. Web pages with a false repair or a false program tell people to paste such a line in the Terminal.
+  Decode the text, and look at what the shell started after it.
+references:
+- https://attack.mitre.org/techniques/T1204/004/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.004
+- attack.t1140
+- attack.t1204.004
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  dec:
+    CommandLine|re: \bbase64\s+(?:-D|-d|--decode)\b
+  run:
+    CommandLine|re: \bbase64\s+(?:-D|-d|--decode)\b[^|;&]*(?:\|\s*(?:gunzip|gzip\s+-\S*d\S*|zcat)\b[^|;&]*)?(?:\|\s*(?:sudo\s+)?(?:/usr)?(?:/bin/)?(?:ba|z|k)?sh\b|\|\s*(?:/usr/bin/)?osascript\b)|\beval\s+[\"']?\$\([^)]*\bbase64\b|\b(?:curl|wget)\b[^|;&]*\$\([^)]*\bbase64\b
+  condition: dec and run
+falsepositives:
+- An installation script of the company
+level: high
+---
+title: macOS Script From the Internet Given to osascript
+id: a65f92bd-33c8-5911-9cc7-07d45145e8c3
+status: experimental
+description: 'A command downloaded an Apple script and gave it to osascript at once, so that no file stays on the disk. Programs that steal passwords on macOS work in this way: the script shows a false
+  window that asks for the password. Isolate the computer, and change the passwords of its user.'
+references:
+- https://attack.mitre.org/techniques/T1059/002/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.credential-access
+- attack.t1059.002
+- attack.t1105
+- attack.t1056.002
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: \b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:/usr/bin/)?osascript\b|\bosascript\s.*(?:<\(\s*curl|\$\(\s*curl)
+  condition: s
+falsepositives:
+- None is known
+level: high
+---
+title: macOS Password of a Person Examined by a Script
+id: 78351e80-6a9e-53b9-8676-33c65a7fff00
+status: experimental
+description: A command examined if a password is correct (dscl authonly). Programs that steal passwords do this after a false window, so that they keep only a correct one. The password is in the command.
+  A management program can do this too.
+references:
+- https://attack.mitre.org/techniques/T1056/002/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1056.002
+- attack.t1110.001
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: \bdscl\s+\S+\s+-?authonly\s+\S+
+  condition: s
+falsepositives:
+- A management program that renews the key of the disk
+level: medium
+---
+title: macOS Keychain of a Person Opened With a Password in the Command
+id: 96865331-2760-596c-b783-31d234b78259
+status: experimental
+description: A command opened the login keychain and gave the password in the command. Programs that steal passwords do this when they have the password of the person. A server that builds programs has
+  a keychain of its own.
+references:
+- https://attack.mitre.org/techniques/T1555/001/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.001
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: \bsecurity\s+unlock-keychain\s+(?:\S+\s+)*-p\s.*login\.keychain
+  condition: s
+falsepositives:
+- A server that builds programs with the keychain of its user
+level: medium
+---
+title: macOS Program Looks for a Certain Keyboard Language
+id: 1af6c77b-d1c9-53c2-a277-be3b8cb0aa38
+status: experimental
+description: A command read the list of keyboard languages from the settings. Malware does this to stop on computers of some countries. Ordinary programs ask the system for it and start no command.
+references:
+- https://attack.mitre.org/techniques/T1614/001/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.defense-evasion
+- attack.t1614.001
+- attack.t1480
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    CommandLine|contains|all:
+    - defaults read
+    - com.apple.HIToolbox
+  condition: s
+falsepositives:
+- A script that makes the settings of new computers
+level: medium
+---
+title: macOS Files Packed in the Temporary Folder
+id: 5db04f33-bf6f-551b-9a01-180b9e2ebeb1
+status: experimental
+description: A command packed a folder below /tmp into a ZIP file that is also in /tmp. Programs that steal data collect it there before they send it. Look for a command that sent the file.
+references:
+- https://attack.mitre.org/techniques/T1560/001/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1560.001
+- attack.t1074.001
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: \b(?:ditto\s+(?:-\S+\s+)*-\w*c\w*\s+(?:-\S+\s+)*|zip\s+(?:-\S+\s+)*)(?:/private)?/tmp/\S+\s+(?:/private)?/tmp/\S+
+  condition: s
+falsepositives:
+- A program that builds its packages in /tmp
+level: medium
+---
+title: macOS File From the Temporary Folder Sent With curl
+id: 42638eb8-3ca1-5064-86dc-a7ee5b93db69
+status: experimental
+description: The command curl sent a packed file from the temporary folder to an address on the internet. Programs that steal data send their collection in this way. Find out what the file held and who
+  owns the address.
+references:
+- https://attack.mitre.org/techniques/T1048/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1048
+- attack.t1567
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: \bcurl\b.*(?:-F|--form|--data-binary|-T|--upload-file|-d)\s*[\"']?(?:[\w.-]+=)?@?(?:/private)?/(?:tmp|var/tmp|Users/Shared)/\S+\.(?:zip|tar|t?gz|7z|dat|bin)\b
+  own:
+    CommandLine|re: https?://(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)
+  condition: s and not own
+falsepositives:
+- A program that sends its error report
+level: medium
+---
+title: macOS Installed Program Signed Again Without a Certificate
+id: e71e5a4d-55b0-5b1b-9433-787247e3809d
+status: experimental
+description: A command gave a program in the Applications folder a new signature without a certificate. This is necessary only after a person or a program changed its files. Malware does this after it put
+  a changed file into a program for digital money. Install the program again from its maker.
+references:
+- https://attack.mitre.org/techniques/T1554/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1553.002
+- attack.t1554
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: \bcodesign\s+(?:\S+\s+)*(?:-s|--sign)[\s=]+-\s+(?:\S+\s+)*[\"']?/Applications/
+  condition: s
+falsepositives:
+- A person who repairs a program that does not start
+level: medium
+---
+title: macOS Start Item With the Name of Apple Outside the System
+id: beb264b7-d5b5-50d6-9011-eb87204e8655
+status: experimental
+description: A program wrote a start item with a name of Apple (com.apple...) into the folder for other makers. The items of macOS are in the System folder. Malware uses such a name so that nobody looks
+  at it. Read which program the item starts.
+references:
+- https://attack.mitre.org/techniques/T1543/004/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1543.001
+- attack.t1543.004
+- attack.t1036.005
+logsource:
+  product: macos
+  category: file_event
+detection:
+  s:
+    TargetFilename|re: ^(?:/Users/[^/]+|/var/root)?/Library/Launch(?:Agents|Daemons)/com\.apple\.[^/]+\.plist$
+  own:
+    Image|re: ^/(?:System|usr/libexec|usr/sbin)/|/(?:installd|system_installd|cfprefsd|launchservicesd)$
+  condition: s and not own
+falsepositives:
+- A setting that an administrator adds by hand
+level: high
+---
+title: macOS Start Item Runs a Hidden File
+id: 10be9d0d-34e4-5233-86b1-0db657e27432
+status: experimental
+description: The system started a hidden file (its name or its folder starts with a dot) from the folder of a person or from Application Support. It does this at each start. The Finder does not show such
+  a file. Examine the file, and remove its start item.
+references:
+- https://attack.mitre.org/techniques/T1564/001/
+- https://www.netskope.com/blog/macos-clickfix-lures-deploy-applescript-stealer-persistent-rat
+- https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1543.001
+- attack.t1564.001
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  par:
+    ParentImage|endswith: /launchd
+  s:
+  - CommandLine|re: ^[\"']?(?:\S*/(?:ba|z)?sh\s+(?:-\S+\s+)*)?[\"']?(?:/Users/[^/]+|/Users/Shared|/var/root)/\.[^/\s]+[\"']?\s*$
+  - CommandLine|re: /Library/(?:Application Support|LaunchAgents|LaunchDaemons|Caches)/(?:[^/]+/)*\.[^/]+(?:/[^/\s]+)?[\"']?\s*$
+  condition: par and s
+falsepositives:
+- None is known
+level: high
+---
+title: macOS Password Given to sudo by a Script
+id: 1ffb4b5f-e35b-57a7-b135-62384835f2e1
+status: experimental
+description: A script wrote a password to sudo (echo ... | sudo -S), so that a command runs as root without a question. The password is in the command. Malware does this after a person typed the password
+  in a false window. Change the password, and read what ran as root.
+references:
+- https://attack.mitre.org/techniques/T1548/003/
+- https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.003
+- attack.t1078.003
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: \b(?:echo|printf)\s+[^|]*\|\s*sudo\s+(?:-\S+\s+)*-\w*S\b
+  par:
+  - ParentImage|endswith:
+    - /osascript
+    - /launchd
+  - ParentImage|re: ^(?:/private)?/(?:tmp|var/tmp|Users/Shared|Users/[^/]+/\.)|/Volumes/
+  - CommandLine|re: /Library/Launch(?:Agents|Daemons)/|/tmp/
+  condition: s and par
+falsepositives:
+- A setup script of the company
+level: high
+---
+title: macOS Marks of a Downloaded File Removed in the Temporary Folder
+id: 2ae0cf30-af1c-5380-8d98-320374eb212b
+status: experimental
+description: A command removed all marks of a file in the temporary folder (xattr -c). macOS then does not know that the file came from the internet, and starts it without a question. Look at what this
+  file did.
+references:
+- https://attack.mitre.org/techniques/T1553/001/
+- https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1553.001
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    CommandLine|re: \bxattr\s+-\w*c\w*\s+(?:-\S+\s+)*(?:/private)?/(?:tmp|var/tmp|Users/Shared)/
+  condition: s
+falsepositives:
+- A developer who tests a program
+level: medium
+---
+title: macOS Program Started Directly From the Temporary Folder
+id: 22423bfa-6fd2-52a3-ac33-31bf50ce1b3a
+status: experimental
+description: A program that lies directly in /tmp or in the shared folder ran. Installed programs are not there, and an installer makes a folder of its own. Malware writes its first program there. Examine
+  the file.
+references:
+- https://attack.mitre.org/techniques/T1204/002/
+- https://www.microsoft.com/en-us/security/blog/2026/05/06/clickfix-campaign-uses-fake-macos-utilities-lures-deliver-infostealers/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1204.002
+- attack.t1036
+logsource:
+  product: macos
+  category: process_creation
+detection:
+  s:
+    Image|re: ^(?:/private)?/(?:tmp|var/tmp|Users/Shared)/[^/.][^/]*$
+  condition: s
+falsepositives:
+- A developer who tests a program
+level: medium

@@ -423,6 +423,18 @@ class LinesWithTheirTimeAndMachine(unittest.TestCase):
         n = X._read_piece("c", "r", "\n".join([text] * 3), lambda *a, **k: None, use_model=False)[0][0]["n"]
         self.assertEqual((None, "10.0.0.5"), (n.get("host"), n.get("src_ip")))   # a connection is not about the firewall
 
+    def test_sessions_of_remote_control_and_file_transfer_programs(self):
+        def first(name, text):
+            return X._read_piece("c", name, text, lambda *a, **k: None, use_model=False)[0][0]["n"]
+        n = first("connection_trace.txt", "Incoming  2026-12-20, 06:30  User                    123456789     123456789\nIncoming  2026-12-20, 07:10  Passwd                  123456789     123456789\n")
+        self.assertEqual(("2026-12-20T06:30:00", "medium"), (n["ts"][:19], n.get("severity")))
+        n = first("ad_svc.trace", "   info 2026-12-20 06:30:37.778   lsvc   2158   4215    8   anynet.any_socket - Logged in from 203.0.113.9:4444 on relay 1a2b3c4d.\n" * 2)
+        self.assertEqual(("203.0.113.9", "medium"), (n.get("src_ip"), n.get("severity")))
+        n = first("Connections_incoming.txt", "1234567890\tDESKTOP-X\t05-12-2026 06:30:37\t05-12-2026 06:50:37\tann\tRemoteControl\t{11111111-2222-3333-4444-555555555555}\n" * 2)
+        self.assertEqual(("2026-12-05T06:30:37", "ann", "medium"), (n["ts"][:19], n.get("user"), n.get("severity")))
+        n = first("CrushFTP.log", "SESSION|12/05/2026 10:00:00.123|[HTTP:1:newuser:203.0.113.9] READ: *STOR /a/b.exe*\n" * 2)
+        self.assertEqual(("2026-12-05T10:00:00", "newuser", "203.0.113.9"), (n["ts"][:19], n.get("user"), n.get("src_ip")))
+
     def test_a_command_with_hidden_words_is_read_as_windows_runs_it(self):
         ps, s32 = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "C:\\Windows\\System32\\"
         def level(image, line):
