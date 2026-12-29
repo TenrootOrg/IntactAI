@@ -482,7 +482,7 @@ class Noise(unittest.TestCase):
     def test_ordinary_errors_are_context(self):
         """What SigmaHQ's rules for frameworks say to the name of an exception alone (config/sigma_demote.yaml)"""
         with open(S.DEMOTE, encoding="utf-8") as f:
-            low = " ".join(yaml.safe_load(f).values())
+            low = " ".join(str(v) for v in yaml.safe_load(f).values())
         for title in ("Spring Framework Exceptions", "Suspicious SQL Error Messages", "Django Framework Exceptions", "Suspicious SQL Query"):
             self.assertIn(title, low)
 

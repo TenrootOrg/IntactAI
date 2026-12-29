@@ -600,7 +600,10 @@ fn lines_in_cells(rows: &mut [Row]) {
     let cell = |r: &Row| {
         let service = r.has("RawData") || r.has("_raw") || r.iter().any(|(k, _)| k.starts_with("TimeGenerated"));
         LINE.iter().filter(|_| service && !["EventID", "eventName", "event.original", "CommandLine"].iter().any(|k| r.has(k)))
-            .find_map(|k| r.get(k).and_then(Val::as_str).map(strip)).filter(|t| t.len() > 40 && t.len() < 30_000 && (t.starts_with('{') || t.contains('=') || t.contains(" HTTP/"))).map(str::to_string)
+            .find_map(|k| r.get(k).and_then(Val::as_str).map(strip))
+            // (A Windows event as text has a reader of its own: here a command that contains "LogName=x" would change its log.)
+            .filter(|t| !["\nLogName=", "\nEventCode="].iter().any(|n| t.contains(n)))
+            .filter(|t| t.len() > 40 && t.len() < 30_000 && (t.starts_with('{') || t.contains('=') || t.contains(" HTTP/"))).map(str::to_string)
     };
     if !rows.iter().take(200).any(|r| cell(r).is_some()) {
         return;

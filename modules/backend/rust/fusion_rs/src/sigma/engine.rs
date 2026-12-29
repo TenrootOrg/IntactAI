@@ -264,9 +264,9 @@ impl Rules {
     /// `demote`: the list of rules that count as context. `bundled`: the folder whose low rules count
     /// toward a burst.
     pub fn load(dirs: &[PathBuf], demote: &Path, bundled: &Path, min_level: &str) -> Rules {
-        let demote: FxHashSet<String> = std::fs::read_to_string(demote).ok().and_then(|t| yaml::load_all(&t).ok()).and_then(|mut l| match (l.pop(), l.pop()) {
-            (Some(Y::Map(m)), None) => Some(m.into_iter().filter_map(|(k, _)| match k {
-                Y::Str(s) => Some(s.to_string()),
+        let demote: Demote = std::fs::read_to_string(demote).ok().and_then(|t| yaml::load_all(&t).ok()).and_then(|mut l| match (l.pop(), l.pop()) {
+            (Some(Y::Map(m)), None) => Some(m.into_iter().filter_map(|(k, v)| match k {
+                Y::Str(s) => Some((s.to_string(), v.get("when").is_some().then_some(v))),
                 _ => None,
             }).collect()),
             _ => None,
@@ -308,6 +308,7 @@ impl Rules {
                     Some(Ok(rule)) => rules.push(rule),
                     Some(Err(why)) => skip(&why),
                 }
+                rules.extend(r.ordinary);
                 docs.push(r.doc);
             }
         }
@@ -351,6 +352,25 @@ impl Rules {
 struct Read {
     doc: Y,
     rule: Option<Result<Rule, String>>,
+    /// The same rule at a lower level for its ordinary form
+    ordinary: Option<Rule>,
+}
+/// Rule id: None is noisy as a whole, {when, unless, level} are two searches that say for which rows only, and the level there
+type Demote = FxHashMap<String, Option<Y>>;
+
+/// The rule for the rows of its ordinary form (`when` and not `unless`), or for all the others
+fn only(doc: &Y, form: &Y, ordinary: bool) -> Option<Rule> {
+    let mut doc = doc.clone();
+    let Y::Map(m) = &mut doc else { return None };
+    let (_, Y::Map(det)) = m.iter_mut().find(|(k, _)| matches!(k, Y::Str(k) if &**k == "detection"))? else { return None };
+    let (_, cond) = det.iter_mut().find(|(k, _)| matches!(k, Y::Str(k) if &**k == "condition"))?;
+    let Y::Str(c) = cond else { return None };
+    let unless = form.get("unless");
+    let this = if unless.is_some() { "(_when and not _unless)" } else { "_when" };
+    *cond = Y::Str(format!("({c}) and {}{this}", if ordinary { "" } else { "not " }).into());
+    det.push((Y::Str("_when".into()), form.get("when")?.clone()));
+    det.extend(unless.map(|u| (Y::Str("_unless".into()), u.clone())));
+    compile_rule(&doc).ok()
 }
 
 fn below(doc: &Y, floor: i32) -> bool {
@@ -364,7 +384,8 @@ pub fn reason(b: Bad) -> String {
     }
 }
 
-fn read(doc: Y, floor: i32, bundled: bool, demote: &FxHashSet<String>) -> Read {
+fn read(doc: Y, floor: i32, bundled: bool, demote: &Demote) -> Read {
+    let mut ordinary = None;
     let rule = doc.get("detection").map(|_| {
         let status = doc.get("status").filter(|v| v.truthy()).map_or(String::new(), |v| lower(&v.text()));
         if status == "deprecated" || status == "unsupported" {
@@ -374,7 +395,13 @@ fn read(doc: Y, floor: i32, bundled: bool, demote: &FxHashSet<String>) -> Read {
             return Err("below level".into());
         }
         compile_rule(&doc).map_err(reason).map(|mut r| {
-            if demote.contains(&r.id) {
+            let form = demote.get(&r.id);
+            let two = form.and_then(Option::as_ref).and_then(|f| Some((only(&doc, f, false)?, only(&doc, f, true)?)));
+            if let Some((other, mut low)) = two {
+                low.level = form.and_then(|f| f.as_ref()?.get("level")).map_or("low".into(), |l| lower(&l.text()));
+                low.burst &= low.level != "low";
+                (r, ordinary) = (other, Some(low));
+            } else if form.is_some_and(Option::is_none) {
                 r.level = "low".into(); // noisy on normal systems: context only
                 r.burst = false;
             } else if !bundled && matches!(r.level.as_str(), "low" | "informational") {
@@ -383,7 +410,7 @@ fn read(doc: Y, floor: i32, bundled: bool, demote: &FxHashSet<String>) -> Read {
             r
         })
     });
-    Read { doc, rule }
+    Read { doc, rule, ordinary }
 }
 
 /// os.walk: the files of a folder, then its folders, each in the order the disk gives them. The order

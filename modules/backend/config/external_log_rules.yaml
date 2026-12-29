@@ -1461,7 +1461,7 @@ native:
     title: "ESXi told to start programs that were not installed"
     reason: "a setting of the host was switched off: it now also starts programs that did not come with an installed package. Ransomware for ESXi needs this"
     fields: [fullFormattedMessage, description, message, msg, text, Message, SyslogMessage, line]
-    match: '(?is).*execInstalledOnly\W{0,40}.{0,60}?(false|\b1\b.{0,12}\b0\b|disabled).*'
+    match: '(?is).*execInstalledOnly(.{0,60}?(\bto|->|-v|--value|\bset|\bis)|\W{0,3}=)?\W{0,6}(false|0|disabled)\b.*'
     severity: high
     examples:
       fires: [{message: "Advanced option VMkernel.Boot.execInstalledOnly changed from TRUE to FALSE"}]

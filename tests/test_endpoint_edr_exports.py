@@ -78,6 +78,11 @@ ACTS = [
     ("registry_set", {**OC, "class_uid": 201002, "type_uid": 20100202, "activity_id": 2, "reg_value": {"path": "HKLM\\" + KEY, "name": "Start", "type_id": 2, "reg_integer_data": 4}}, SET),
     ("file_event", {**OC, "class_uid": 1001, "activity_id": 1, "file": {"path": SVC, "name": "a.exe"}}, {"TargetFilename": SVC, "Image": WORD}),
     ("process_creation", {"_time": "2026-05-02T02:55:56Z", "dest": "ws01", "process": CMD, "process_name": "powershell.exe", "process_path": PS, "parent_process_path": WORD}, START),
+    # a sensor of one's own: what happened, the program, the path
+    ("file_event", {"ts": 1765274403.7, "type": "write", "host": "ws01", "pid": 81, "image": WORD, "path": "C:\\Users\\a\\x.txt"}, {"TargetFilename": "C:\\Users\\a\\x.txt", "Image": WORD, "EventID": "11"}),
+    ("file_rename", {"ts": 1765274403.7, "type": "rename", "host": "ws01", "image": WORD, "path": "C:\\Users\\a\\x.txt", "new_path": "C:\\Users\\a\\x.txt.locked"},
+     {"TargetFilename": "C:\\Users\\a\\x.txt.locked", "SourceFilename": "C:\\Users\\a\\x.txt", "Image": WORD}),
+    ("file_delete", {"ts": 1765274403.7, "type": "delete", "host": "ws01", "image": WORD, "path": "C:\\Users\\a\\x.txt"}, {"TargetFilename": "C:\\Users\\a\\x.txt", "Image": WORD}),
 ]
 MAC = [
     {"event": {"exec": {"target": {"executable": {"path": "/usr/bin/security"}}, "args": ["security", "dump-keychain"]}}, "process": {"executable": {"path": "/bin/zsh"}}},

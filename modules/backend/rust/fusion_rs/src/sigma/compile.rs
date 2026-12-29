@@ -333,7 +333,8 @@ impl<'a> Cursor<'a> {
     }
     fn group(&self, pat: &str) -> R<Vec<usize>> {
         if pat.eq_ignore_ascii_case("them") {
-            return Ok((0..self.names.len()).collect());
+            // (A name that begins with `_` is not one of them: the Sigma specification.)
+            return Ok((0..self.names.len()).filter(|i| !self.names[*i].text().starts_with('_')).collect());
         }
         let g = Glob::new(pat, true, false, false);
         let mut got = Vec::new();

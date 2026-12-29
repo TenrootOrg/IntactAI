@@ -5575,3 +5575,122 @@ detection:
 falsepositives:
 - A tool that the IT team starts from the domain share
 level: medium
+---
+title: Encoded PowerShell Command With an Unusual Dash or Quote
+id: 4fb4eab6-5c3e-5b76-a913-73778b066cca
+status: experimental
+description: 'PowerShell got a hidden (Base64) command. The option has a long dash or quotes, which no normal program writes: PowerShell accepts it, but many detections do not see it. Decode the text and
+  look at what the command did.'
+references:
+- https://github.com/ritikpandey01/DetectionBlind
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.001
+- attack.t1027.010
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  img:
+  - Image|endswith:
+    - \powershell.exe
+    - \pwsh.exe
+    - \powershell_ise.exe
+  - OriginalFileName:
+    - PowerShell.EXE
+    - pwsh.dll
+  what:
+    CommandLine|re: (?i)\s(?:[\"']?[–—―]e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?['\"]?\s+['\"]?[A-Za-z0-9+/]{24,}|[\"'][-/]e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?[\"']\s+['\"]?[A-Za-z0-9+/]{24,})
+  condition: img and what
+falsepositives:
+- A command that a person copied from a document that changed the dash
+level: high
+---
+title: Encoded PowerShell Command With a Slash
+id: 046d8dbf-2008-506e-95c7-224f66ed91ed
+status: experimental
+description: PowerShell got a hidden (Base64) command, and the option starts with a slash. This works, but almost all programs write a dash, so many detections do not see it. Decode the text and look at
+  what the command did.
+references:
+- https://github.com/ritikpandey01/DetectionBlind
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.001
+- attack.t1027.010
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  img:
+  - Image|endswith:
+    - \powershell.exe
+    - \pwsh.exe
+    - \powershell_ise.exe
+  - OriginalFileName:
+    - PowerShell.EXE
+    - pwsh.dll
+  what:
+    CommandLine|re: (?i)\s/e(?:c|n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?['\"]?\s+['\"]?[A-Za-z0-9+/]{24,}
+  condition: img and what
+falsepositives:
+- An old script of an administrator
+level: medium
+---
+title: One Program Gave a Second Ending to Many Documents (counted event)
+name: intact_one_program_gave_a_second_ending_to_many_documents
+id: 124b295b-d720-5dfc-8c10-69cf893032a2
+status: experimental
+description: 'Counted by: One Program Gave a Second Ending to Many Documents'
+references:
+- https://github.com/vortexmark/soc-detection-lab
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: windows
+  category: file_rename
+detection:
+  selection:
+    SourceFilename|re: (?i)\.(?:docx?|xlsx?|pptx?|pdf|txt|csv|rtf|odt|ods|jpe?g|png|zip|sql|mdb|accdb|pst|msg|dwg|vmdk|vhdx?)$
+    TargetFilename|re: (?i)\.(?:docx?|xlsx?|pptx?|pdf|txt|csv|rtf|odt|ods|jpe?g|png|zip|sql|mdb|accdb|pst|msg|dwg|vmdk|vhdx?)\.[\w-]{2,20}$
+  usual:
+    TargetFilename|re: (?i)\.(?:bak|backup|old|orig|tmp|temp|part|gz|zip|7z|gpg|pgp|p7m|asc|sig|done|processed|imported|archived?|deleted|\d+)$
+  condition: selection and not usual
+level: informational
+---
+title: One Program Gave a Second Ending to Many Documents
+id: e55422c8-7369-5445-9d6e-6e58d2220cfe
+status: experimental
+description: One program renamed 30 or more documents within five minutes and put a second ending after the first one, for example report.docx.x7k2. Ransomware does this to each file that it encrypts, also
+  with endings that nobody knows yet. Isolate the machine first, then look for the program.
+references:
+- https://github.com/vortexmark/soc-detection-lab
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+correlation:
+  type: value_count
+  rules:
+  - intact_one_program_gave_a_second_ending_to_many_documents
+  group-by:
+  - Computer
+  - Image
+  timespan: 5m
+  condition:
+    gte: 30
+    field: TargetFilename
+falsepositives:
+- A program of the company that encrypts files before it sends them
+level: high

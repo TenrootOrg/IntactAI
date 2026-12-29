@@ -1159,7 +1159,7 @@ fn plain(ev: &Event) -> Option<View> {
     let program = own!(ev, "process_path", "process_image", "image_path", "executable", "exe", "image", "process", "process_name", "processpath", "processimage", "imagepath", "processname");
     let parent = own!(ev, "parent_process_path", "parent_image", "parent_process", "parent_process_name", "parent_name", "parent", "parentprocesspath", "parentimage", "parentprocess", "parentprocessname", "parentname");
     let user = own!(ev, "user", "username", "user_name", "account", "account_name", "accountname");
-    let act = lower(&text(own!(ev, "event_type", "action", "activity", "operation", "event", "event_name", "eventtype", "eventname")));
+    let act = lower(&text(own!(ev, "event_type", "action", "activity", "operation", "event", "event_name", "eventtype", "eventname", "type")));
     // A honeypot, a jump server or a recorded session: "exec_command", "Command executed"
     let typed = act.contains("command") && has_any(&act, &["exec", "input", "enter", "run", "typed"]);
     let line = own!(ev, "command_line", "cmdline", "process_command_line", "process_cmdline", "commandline", "processcommandline", "processcmdline").or_else(|| own!(ev, "command", "cmd").filter(|_| program.or(parent).is_some() || typed));
@@ -1190,9 +1190,11 @@ fn plain(ev: &Event) -> Option<View> {
     } else if line.is_some() {
         image.as_ref()?;                                   // (one that ended ran too)
         view!(ev, "process_creation", os_text(&image), Image: image.clone(), CommandLine: line, ParentImage: from, ParentCommandLine: own!(ev, "parent_command_line", "parent_cmdline", "parentcommandline", "parentcmdline"), User: user)
-    } else if let Some(f) = own!(ev, "file_path", "target_filename", "target_file", "filename", "file", "filepath", "targetfilename", "targetfile").filter(|f| text(Some(f)).contains(['\\', '/']))
+    } else if let Some(f) = own!(ev, "file_path", "target_filename", "target_file", "filename", "file", "filepath", "targetfilename", "targetfile").or_else(|| own!(ev, "path").filter(|_| image.is_some())).filter(|f| text(Some(f)).contains(['\\', '/']))
         .filter(|_| !has_any(&act, &["process", "exec", "start"]) && (gone || has_any(&act, &["creat", "writ", "modif", "renam", "drop"]))) {
-        return view!(ev, if gone { "file_delete" } else { "file_event" }, text(Some(f)), TargetFilename: Some(f), Image: image, User: user);
+        let new = own!(ev, "new_path", "new_name", "new_file_path", "new_filename", "destination_path", "dest_path", "target_path", "newpath", "newname", "newfilepath", "newfilename", "destinationpath", "destpath", "targetpath").filter(|_| act.contains("renam"));
+        let v = view!(ev, if gone { "file_delete" } else { "file_event" }, text(Some(f)), TargetFilename: new.or(Some(f)), Image: image, User: user);
+        return renamed(v, new.and(Some(f.clone())));
     } else if let (Some(_), Some(ip)) = (&image, own!(ev, "dst_ip", "dest_ip", "destination_ip", "remote_ip", "remote_address", "dstip", "destip", "destinationip", "remoteip", "remoteaddress")) {
         let out = public_ip(&text(Some(ip))) == Some(true) && !lower(&text(own!(ev, "direction"))).starts_with("in");
         view!(ev, "network_connection", os_text(&image), DestinationIp: Some(ip), DestinationPort: own!(ev, "dst_port", "dest_port", "destination_port", "remote_port", "dstport", "destport", "destinationport", "remoteport"),
