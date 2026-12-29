@@ -2788,3 +2788,352 @@ correlation:
 falsepositives:
 - A person whose work is with these files
 level: medium
+---
+title: AWS Right to Make Users Tested With Calls That Fail (counted event)
+name: intact_aws_right_to_make_users_tested_with_calls_that_fail
+id: 20b1767f-6a78-50cc-a624-4ca76a081ffc
+status: experimental
+description: 'Counted by: AWS Right to Make Users Tested With Calls That Fail'
+references:
+- https://www.rapid7.com/blog/post/dr-threat-actors-aws-workmail-phishing-campaigns/
+- https://attack.mitre.org/techniques/T1069/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.privilege-escalation
+- attack.t1069.003
+- attack.t1580
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventSource: iam.amazonaws.com
+  t:
+    eventName:
+    - CreateUser
+    - CreateLoginProfile
+    - UpdateLoginProfile
+    errorCode|startswith:
+    - EntityAlreadyExists
+    - PasswordPolicyViolation
+  condition: s and t
+level: informational
+---
+title: AWS Right to Make Users Tested With Calls That Fail
+id: 5801fd06-e29f-57b5-b3b6-538984e746a3
+status: experimental
+description: One identity asked for a new user with a name that exists, and for a sign-in with a password that is too weak. Both calls fail and change nothing, but the answer shows that the identity has
+  the right. Attackers test stolen keys in this way. Look at the next calls of the same identity, and replace the key.
+references:
+- https://www.rapid7.com/blog/post/dr-threat-actors-aws-workmail-phishing-campaigns/
+- https://attack.mitre.org/techniques/T1069/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.privilege-escalation
+- attack.t1069.003
+- attack.t1580
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_right_to_make_users_tested_with_calls_that_fail
+  group-by:
+  - userIdentity.arn
+  timespan: 1h
+  condition:
+    gte: 2
+    field: eventName
+falsepositives:
+- A script that makes users and ran two times
+level: medium
+---
+title: AWS Mail Organization Made
+id: 940a8800-7fcf-50a1-ae45-c6c2f5323059
+status: experimental
+description: Somebody made an organization in WorkMail, the mail service of AWS. A company does this one time. Attackers with stolen keys make several and send phishing from them, because these messages
+  do not show in the usual log of the mail service. Ask the owner of the account. If nobody knows it, delete the organization and replace the keys.
+references:
+- https://www.rapid7.com/blog/post/dr-threat-actors-aws-workmail-phishing-campaigns/
+- https://attack.mitre.org/techniques/T1583/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.resource-development
+- attack.impact
+- attack.t1583.006
+- attack.t1496
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventSource: workmail.amazonaws.com
+    eventName: CreateOrganization
+  'no':
+    errorCode|exists: true
+  condition: s and not no
+falsepositives:
+- The company starts to use WorkMail
+level: medium
+---
+title: AWS Higher Limit for Sent Mail Requested
+id: dd758142-f924-516c-ab87-2116bbcf180a
+status: experimental
+description: Somebody asked AWS for a higher limit of sent mail. Attackers with stolen keys do this before they send phishing or spam. Ask the owner of the account if a large mailing is planned.
+references:
+- https://www.rapid7.com/blog/post/dr-threat-actors-aws-workmail-phishing-campaigns/
+- https://attack.mitre.org/techniques/T1496/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496
+- attack.t1583.006
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventSource: servicequotas.amazonaws.com
+    eventName: RequestServiceQuotaIncrease
+    requestParameters.serviceCode: ses
+  condition: s
+falsepositives:
+- A planned mailing of the company
+level: medium
+---
+title: AWS Program Reacts When a User or Key Is Made or Deleted
+id: 83dc045a-b4e9-5918-b24c-7d8e2d8d5f9d
+status: experimental
+description: 'A new rule starts something each time when a user or an access key is made or deleted. Security teams use this for a message. An attacker uses it to make a new user as soon as you delete the
+  old one. Look at the target of the rule: it must be a program that you know.'
+references:
+- https://www.rapid7.com/blog/post/dr-investigating-aws-persistence-mechanisms
+- https://attack.mitre.org/techniques/T1546/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1546
+- attack.t1098
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventSource: events.amazonaws.com
+    eventName: PutRule
+    requestParameters.eventPattern|re: (?i)(?:Create|Delete|Update)(?:User|AccessKey|LoginProfile|Role)\b
+  'no':
+    errorCode|exists: true
+  condition: s and not no
+falsepositives:
+- A rule of the security team that sends a message
+level: medium
+---
+title: AWS Users or Keys Changed With a Temporary Identity of a User
+id: 27f6e654-fa32-520e-9661-1336f79c8fdd
+status: experimental
+description: A temporary identity that a user made with GetFederationToken changed users, keys or rights. Attackers make this identity because it continues to work when the key is switched off. Block all
+  sessions of the user, not only the key.
+references:
+- https://www.rapid7.com/blog/post/dr-investigating-aws-persistence-mechanisms
+- https://attack.mitre.org/techniques/T1098/
+- https://attack.mitre.org/techniques/T1550/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+- attack.t1550.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventSource: iam.amazonaws.com
+    userIdentity.type: FederatedUser
+    eventName|re: ^(?:Create|Attach|Put|Update|Add)
+  'no':
+    errorCode|exists: true
+  condition: s and not no
+falsepositives:
+- An own sign-in page of the company for the console
+level: medium
+---
+title: AWS Container Task With a Public Image and Much Computing Power
+id: a4e560cc-6ed0-5f95-8d74-4256be8e146a
+status: experimental
+description: A new container task takes its image from the public Docker Hub and asks for 8 or more processors. Coin mining with stolen keys looks like this. Find out who made the image, and look for services
+  that run the task.
+references:
+- https://aws.amazon.com/blogs/security/cryptomining-campaign-targeting-amazon-ec2-and-amazon-ecs
+- https://attack.mitre.org/techniques/T1496/001/
+- https://attack.mitre.org/techniques/T1610/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.impact
+- attack.t1496.001
+- attack.t1610
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventSource: ecs.amazonaws.com
+    eventName: RegisterTaskDefinition
+    requestParameters.containerDefinitions.image|re: ^(?:docker\.io/)?[\w-]+/[\w.-]+(?::[\w.-]+)?(?:@\S+)?$
+    requestParameters.cpu|re: ^(?:8192|16384|32768|(?:8|16|32) ?vCPU)$
+  'no':
+    errorCode|exists: true
+  condition: s and not no
+falsepositives:
+- A large task with an image of a software company
+level: medium
+---
+title: AWS Many Container Clusters Made in a Short Time (counted event)
+name: intact_aws_many_container_clusters_made_in_a_short_time
+id: 3ca55c77-855d-520a-b26d-481c7ae80117
+status: experimental
+description: 'Counted by: AWS Many Container Clusters Made in a Short Time'
+references:
+- https://aws.amazon.com/blogs/security/cryptomining-campaign-targeting-amazon-ec2-and-amazon-ecs
+- https://attack.mitre.org/techniques/T1496/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventSource:
+    - ecs.amazonaws.com
+    - eks.amazonaws.com
+    eventName: CreateCluster
+  'no':
+    errorCode|exists: true
+  condition: s and not no
+level: informational
+---
+title: AWS Many Container Clusters Made in a Short Time
+id: a12c85b5-56e3-5f23-a52a-902fc324581e
+status: experimental
+description: One identity made 10 or more container clusters within one hour. A company makes them one at a time. Coin mining with stolen keys makes many, so that it gets more computing power. Delete the
+  clusters and replace the key.
+references:
+- https://aws.amazon.com/blogs/security/cryptomining-campaign-targeting-amazon-ec2-and-amazon-ecs
+- https://attack.mitre.org/techniques/T1496/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496.001
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_many_container_clusters_made_in_a_short_time
+  group-by:
+  - userIdentity.arn
+  timespan: 1h
+  condition:
+    gte: 10
+    field: requestParameters.clusterName
+falsepositives:
+- A test that makes a cluster for each run
+level: high
+---
+title: AWS Group of Machines Can Grow to 500 or More
+id: d4e8064c-2568-5777-814a-1549a1e958f0
+status: experimental
+description: A group that starts machines by itself got a limit of 500 or more machines. Coin mining with stolen keys sets this, so that it gets all machines that the account permits. Ask the owner, and
+  look at the type of the machines.
+references:
+- https://aws.amazon.com/blogs/security/cryptomining-campaign-targeting-amazon-ec2-and-amazon-ecs
+- https://attack.mitre.org/techniques/T1496/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventSource: autoscaling.amazonaws.com
+    eventName:
+    - CreateAutoScalingGroup
+    - UpdateAutoScalingGroup
+    requestParameters.maxSize|re: ^(?:[5-9]\d\d|\d{4,})$
+  'no':
+    errorCode|exists: true
+  condition: s and not no
+falsepositives:
+- A very large service
+level: medium
+---
+title: AWS Many Machines Protected Against Deletion (counted event)
+name: intact_aws_many_machines_protected_against_deletion
+id: 75bacd44-57e3-5c63-8f38-ee724586de47
+status: experimental
+description: 'Counted by: AWS Many Machines Protected Against Deletion'
+references:
+- https://aws.amazon.com/blogs/security/cryptomining-campaign-targeting-amazon-ec2-and-amazon-ecs
+- https://attack.mitre.org/techniques/T1496/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.impact
+- attack.t1496.001
+- attack.t1562
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  s:
+    eventSource: ec2.amazonaws.com
+    eventName: ModifyInstanceAttribute
+    requestParameters.disableApiTermination.value: 'true'
+  'no':
+    errorCode|exists: true
+  condition: s and not no
+level: informational
+---
+title: AWS Many Machines Protected Against Deletion
+id: 2b088dc4-80a5-53cf-9c30-63d52e0748fe
+status: experimental
+description: One identity protected 10 or more machines against deletion within one hour. Coin mining does this, so that your team cannot stop its machines quickly. Look at who started these machines, and
+  at what they do.
+references:
+- https://aws.amazon.com/blogs/security/cryptomining-campaign-targeting-amazon-ec2-and-amazon-ecs
+- https://attack.mitre.org/techniques/T1496/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.impact
+- attack.t1496.001
+- attack.t1562
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_many_machines_protected_against_deletion
+  group-by:
+  - userIdentity.arn
+  timespan: 1h
+  condition:
+    gte: 10
+    field: requestParameters.instanceId
+falsepositives:
+- A new rule of the company for all servers
+level: medium

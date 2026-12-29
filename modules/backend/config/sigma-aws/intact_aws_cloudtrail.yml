@@ -248,7 +248,9 @@ detection:
     eventName: CreateUser
   filter:
     errorCode|exists: true
-  condition: selection and not filter
+  other_service:  # they have a call with the same name for their own users
+    eventSource|re: '^(workmail|workdocs|connect|mq|finspace|transfer|memorydb|elasticache|chime)\.'
+  condition: selection and not filter and not other_service
 falsepositives:
 - An administrator doing this on purpose; check who, from where, and whether it was planned
 level: low
