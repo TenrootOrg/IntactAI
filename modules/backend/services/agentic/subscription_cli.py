@@ -1169,6 +1169,12 @@ def _run_prompt_codex(provider, prompt, system_prompt=None, model=None, timeout=
     # on the command line). Passing "-" would be taken as a literal prompt.
     args = ["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only",
             "-o", out_file] + list(EXTRA_ARGS.get())
+    # A read-only sandbox still reads: the shell could cat another case or the database,
+    # unmasked. As -c, not --disable: a CLI that does not know a name ignores the first
+    # and refuses to start on the second.
+    from services.fusion.agent_mcp import CLI_FEATURES_OFF
+    for feat in CLI_FEATURES_OFF:
+        args += ["-c", f"features.{feat}=false"]
     if model:
         args += ["-m", str(model)]
 
