@@ -31,7 +31,7 @@ def _redact_frontend_config_secrets(config: Dict[str, Any]) -> Dict[str, Any]:
     for k in ("api_key", "azure_client_secret", "bedrock_session_token", "vertex_sa_json"):
         if isinstance(agentic, dict) and agentic.get("online_llm", {}).get(k):
             agentic["online_llm"][k] = "[REDACTED]"
-    for blk in ("decision_model", "jev"):                 # the decision model's own key
+    for blk in ("decision_model", "jev", "offline_llm"):  # the decision model's and the self-hosted server's own key
         if isinstance(agentic, dict) and (agentic.get(blk) or {}).get("api_key"):
             agentic[blk]["api_key"] = "[REDACTED]"
     return redacted
@@ -81,6 +81,13 @@ def _protect_frontend_config_credentials(config: Dict[str, Any]) -> Dict[str, An
                   # and Vertex's key, project and sign-in mode
                   "vertex_sa_json", "vertex_project", "vertex_auth"):
             agentic["online_llm"][k] = existing_llm.get(k, "") if same else ""
+    if isinstance(agentic, dict) and isinstance(agentic.get("offline_llm"), dict) \
+            and agentic["offline_llm"].get("api_key") == "[REDACTED]":
+        # Put this box's own key back, but only for the server it belongs to.
+        existing_agentic = existing.get("agentic") if isinstance(existing.get("agentic"), dict) else {}
+        own = existing_agentic.get("offline_llm") if isinstance(existing_agentic.get("offline_llm"), dict) else {}
+        same = str(agentic["offline_llm"].get("url") or "") == str(own.get("url") or "")
+        agentic["offline_llm"]["api_key"] = own.get("api_key", "") if same else ""
     # An export made before the rename (2026-10) carries agentic.jev: migrate it
     # first, so the key protection below covers it under its new name.
     from services.storage.config_store import _legacy_agentic

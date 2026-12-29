@@ -75,7 +75,7 @@ def _make_redacted_backup_copy(src_path: str) -> str:
                         changed = True
                 # The decision model's own key, under its new name and the pre-2026-10
                 # one: raw rows keep `jev` until the operator's next Save.
-                for blk in ('decision_model', 'jev'):
+                for blk in ('decision_model', 'jev', 'offline_llm'):      # and the self-hosted server's
                     if (value.get(blk) or {}).get('api_key'):
                         value[blk]['api_key'] = '[REDACTED]'
                         changed = True
