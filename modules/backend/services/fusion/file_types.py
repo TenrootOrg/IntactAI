@@ -49,6 +49,7 @@ _SYSTEM = {".ds_store", "thumbs.db", "desktop.ini", ".gitattributes", ".gitignor
 _ROOT = rb"(?:PK\x01\x02.{42}|PK\x03\x04.{26})"
 _COLLECTION = re.compile(_ROOT + rb"data\.zip|collection_context\.json", re.S)
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?")
+_EVENT_XML = re.compile(r"<Event[\s>]")
 _TIMED = re.compile(r"^\W{0,3}(?:[A-Z][a-z]{2} )?(?:[A-Z][a-z]{2} +\d{1,2}(?: \d{4})?|\d{4}[/.-]\d{2}[/.-]\d{2}"
                     r"|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})[ T,]+\d{1,2}:\d{2}")
 _KAPE = re.compile(rb"C(?:%3A)?[/\\](?:(?:Windows|Users|ProgramData)[/\\]|\$)")
@@ -152,6 +153,8 @@ def identify(name, size, head, tail=b"") -> dict:
         return _yes("autostart file")
     if _SCRIPT.search(base):
         return _yes("script")
+    if start[:1] == "<" and _EVENT_XML.search(start[:2000]):
+        return _yes("log")                                  # Event Viewer saves all its events on one line, which can be very long
     cut = len(head) < size or len(head) >= 1 << 18          # possibly in the middle of a line
     if cut:
         text = text[:text.rfind("\n") + 1] or text

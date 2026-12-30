@@ -84,6 +84,19 @@ class Reads(unittest.TestCase):
             self.assertEqual("2026-12-10T" + want, lib._times(f"2026-12-10T10:00:00{text} app: login")[4], text)
 
     # -- files
+    def test_event_viewer_saves_all_events_on_one_line(self):
+        for name, front in (("one line", "<Events>"), ("a line of its own for the declaration", '<?xml version="1.0"?>\n<Events>')):
+            text = front + "".join(event(i % 60) for i in range(120)) + "</Events>"
+            self.assertGreater(len(text), 20_000)
+            for whole in (text.encode(), text.encode()[:1 << 16]):
+                self.assertEqual("log", file_types.identify("x.xml", len(text), whole)["type"], name)
+            s, _ = self.read(text, "x.xml")
+            self.assertEqual("xml", s["format"], name)
+            self.assertTrue(s["alerts"], name)
+        many = "<Events>" + "".join(event(i % 60) for i in range(120)) + "</Events>"
+        s, rows = self.read(many, "x.xml", sizes=20_000)
+        self.assertEqual(120, sum(r["raw"].get("EventID") == "4625" for r in rows), "a file of several parts")
+
     def test_titles_and_the_line_for_excel_are_not_the_columns(self):
         rows = [["TimeCreated", "EventID", "Channel", "Computer", "TargetUserName", "IpAddress"]] + \
                [[f"2026-12-10 08:00:{i:02d}", "4625", "Security", "DC01", "admin", "203.0.113.9"] for i in range(25)]

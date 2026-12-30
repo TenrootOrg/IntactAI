@@ -537,8 +537,11 @@ impl Pieces {
         let start = head(&self.buf, 1 << 20);
         let mut lines = split_lines(start);
         lines.truncate(400);
+        if lines.is_empty() {
+            return Ok(());
+        }
         self.header = lines.iter().filter(|l| l.starts_with('#')).map(|l| l.to_string()).collect();
-        let (fmt, rows, _) = parse::read(&lines[..lines.len().saturating_sub(1)].join("\n"), &mut Default::default());
+        let (fmt, rows, _) = parse::read(&lines[..(lines.len() - 1).max(1)].join("\n"), &mut Default::default());
         let columns: Vec<&str> = rows.first().map_or_else(Vec::new, |r| r.iter().map(|(k, _)| &**k).collect());
         self.csvish = matches!(fmt.as_str(), "csv" | "tsv");
         if (self.csvish || fmt == "space") && !columns.iter().all(|c| UNNAMED.is_full(c)) {
