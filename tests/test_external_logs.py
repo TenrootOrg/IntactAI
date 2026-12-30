@@ -484,6 +484,19 @@ class SmallTables(unittest.TestCase):
         self.assertNotIn("behaviour: web-bulk-read", _loud(_told(calls([n * 37 % 1009 for n in range(1, 31)]))))
         self.assertNotIn("behaviour: web-bulk-read", _loud(_told(calls(range(0, 300, 10)))))
 
+    def test_one_client_calls_one_page_very_many_times(self):
+        def calls(ip, n, seconds, agent="Mozilla/5.0 (X11; Linux x86_64)", page="/api/confirm"):
+            return [f'{ip} - - [20/Dec/2026:10:{(s := i * seconds // n) // 60:02}:{s % 60:02} +0000] "POST {page} HTTP/1.1" 200 145 "-" "{agent}"' for i in range(n)]
+        others = [c for k in range(5) for c in calls(f"198.51.100.{k}", 300, 3000)]
+        found = [n for n in _told(calls("203.0.113.9", 21000, 3000) + others) if "behaviour: web-flood" in (n.get("detected_by") or [])]
+        self.assertEqual([("203.0.113.9", "medium")], [(n["src_ip"], n["severity"]) for n in found])
+        self.assertIn("The next client called it 300 times", found[0]["message"])
+        for what, rows in (("a page that all clients call often", calls("203.0.113.9", 21000, 3000) + calls("198.51.100.1", 2000, 3000)),
+                           ("a server inside", calls("10.0.0.9", 21000, 3000) + others),
+                           ("a monitor", calls("203.0.113.9", 21000, 3000, "UptimeRobot/2.0") + others),
+                           ("a busy page of a normal program", calls("203.0.113.9", 3000, 3000) + others)):
+            self.assertNotIn("behaviour: web-flood", {d for n in _told(rows) for d in n.get("detected_by") or []}, what)
+
 
 class SignInExport(unittest.TestCase):
     """The sign-in table that the Azure portal gives as a CSV: a country was a machine, a service of Azure a web site,

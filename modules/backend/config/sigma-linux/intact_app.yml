@@ -145,3 +145,93 @@ detection:
 falsepositives:
 - An administrator who opens the Credentials page
 level: medium
+---
+title: One-Time Codes or Reset Tokens Refused Very Many Times
+id: 4c39336d-9bff-5cb1-96a0-38ec3543198a
+status: experimental
+description: A program refused 500 or more one-time codes or tokens within ten minutes. A script tries codes, or uses one token again and again.
+author: Intact.AI
+date: '2026-12-30'
+tags:
+- attack.credential-access
+- attack.t1110.001
+- attack.t1621
+correlation:
+  type: event_count
+  rules:
+  - intact_app_code_refused
+  group-by:
+  - intact.program
+  timespan: 10m
+  condition:
+    gte: 500
+falsepositives:
+- A fault of the program after an update, or a very large service
+level: medium
+---
+title: One-Time Codes or Reset Tokens Refused Very Many Times (counted event)
+name: intact_app_code_refused
+id: 8034cdf7-8aa4-5308-b675-3c3f6a60b5ef
+status: experimental
+description: The base of the count above.
+author: Intact.AI
+date: '2026-12-30'
+tags:
+- attack.credential-access
+- attack.t1110.001
+- attack.t1621
+logsource:
+  product: server
+  service: line
+detection:
+  line:
+    _text|re: (?i)(?<![a-z])(?:otp|mfa|2fa|two[_ -]?factor|one[_ -]?time[_ -]?(?:code|password|pin|token)|(?:confirm(?:ation)?|verification|reset|sms)[_ -]?(?:code|token|pin))(?![a-z]).{0,80}(?<![a-z])(?:invalid|wrong|incorrect|expired|reject(?:ed)?|refused|denied|mismatch|not valid|al\w{3,5} used|status is used)(?![a-z])|(?<![a-z])(?:invalid|wrong|incorrect|expired|reject(?:ed)?|refused|denied|mismatch|not valid|al\w{3,5} used|status is used)(?![a-z]).{0,80}(?<![a-z])(?:otp|mfa|2fa|two[_ -]?factor|one[_ -]?time[_ -]?(?:code|password|pin|token)|(?:confirm(?:ation)?|verification|reset|sms)[_ -]?(?:code|token|pin))(?![a-z])
+  condition: line
+falsepositives:
+- One person who types a wrong code
+level: informational
+---
+title: Password Reset Asked For Very Many Times
+id: b040c544-991d-5b17-8ff3-33e38dc2e4fe
+status: experimental
+description: A program worked on 200 or more password resets within ten minutes. A script asks for many accounts to see which of them exist, or to take one of them.
+author: Intact.AI
+date: '2026-12-30'
+tags:
+- attack.credential-access
+- attack.t1110
+- attack.t1589.001
+correlation:
+  type: event_count
+  rules:
+  - intact_app_password_reset
+  group-by:
+  - intact.program
+  timespan: 10m
+  condition:
+    gte: 200
+falsepositives:
+- All users must change the password on one day
+level: medium
+---
+title: Password Reset Asked For Very Many Times (counted event)
+name: intact_app_password_reset
+id: c45e5121-ced3-503b-8b8f-c75ebc2f6a14
+status: experimental
+description: The base of the count above.
+author: Intact.AI
+date: '2026-12-30'
+tags:
+- attack.credential-access
+- attack.t1110
+- attack.t1589.001
+logsource:
+  product: server
+  service: line
+detection:
+  line:
+    _text|re: (?i)(?<![a-z])(?:password[_ -]?(?:reset|restor(?:e|ation)|recover(?:y)?)|(?:reset|restore|recover|forgot(?:ten)?)[_ -]?password)(?![a-z])
+  condition: line
+falsepositives:
+- One person who types a wrong code
+level: informational

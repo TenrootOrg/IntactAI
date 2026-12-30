@@ -135,6 +135,7 @@ fn defaults() -> Row {
     "web-blind-write": {"refused": 20, "severity": "medium"},
     "web-file-taken": {"severity": "medium", "severity_database": "high"},
     "web-much-taken": {"bytes": 50000000, "window_s": 3600, "severity": "medium"},
+    "web-flood": {"requests": 20000, "times_more": 20, "window_s": 3600, "severity": "medium", "severity_after_attack": "high"},
     "web-secret-given": {"quiet_s": 3600, "severity": "medium"},
     "web-mapped": {"pages": 3, "window_s": 3600, "severity": "medium"},
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},

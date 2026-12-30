@@ -94,6 +94,14 @@ RULES = {
     "Passwords or Tokens Written Into a Program's Log": (["user 5 updated, new_password: Winter2026!"], [
         "password updated for user 5", "Invalid password: attempt 3 of 5", "password: ********", '"password": "[FILTERED]"', '{"password": "required"}', "password must contain at least 8 characters",
         "access_token_lifespan: 300000", "password_hash_algorithm: pbkdf2-sha256", "password=${DB_PASSWORD_1}", '{"password_changed_at": "2026-12-20T10:00:00Z"}', "secret_key: /run/secrets/key1"]),
+    "One-Time Codes or Reset Tokens Refused Very Many Times": (
+        many(500, lambda i: f"2026-12-20T10:0{i // 100}:{i % 60:02}Z auth: Request by grant type mfa_oob processed error: invalid_token, user u{i}"),
+        many(300, lambda i: f"2026-12-20T10:0{i // 100}:{i % 60:02}Z auth: verification code is wrong, user u{i}")
+        + many(600, lambda i: f"2026-12-20T10:0{i // 100}:{i % 60:02}Z auth: verification code sent to user u{i}")),
+    "Password Reset Asked For Very Many Times": (
+        many(200, lambda i: f"2026-12-20T10:0{i // 40}:{i % 60:02}Z auth: InvokeMethod:passwordRestore... user u{i}"),
+        many(100, lambda i: f"2026-12-20T10:0{i // 40}:{i % 60:02}Z auth: password reset requested by u{i}")
+        + many(300, lambda i: f"2026-12-20T10:0{i // 60}:{i % 60:02}Z auth: password of u{i} is correct")),
     "Program Accepts an Expired or Invalid Token": (["token expired, accepting anyway", "JWT signature verification disabled", "Token expired! But we can still read the payload."], ["invalid token, request rejected", "expired token not accepted", "token expired for user 5"]),
     "Identity Server's Admin API Answered a Public Address": ([ingress("GET", "/admin/realms/shop/users?first=0", 200)], [
         ingress("GET", "/admin/realms/shop/users", 200, "10.0.0.5"), ingress("GET", "/admin/realms/shop/users", 401), ingress("GET", "/realms/shop/account", 200)]),

@@ -233,8 +233,11 @@ fn reads<'v, 'a>(kinds: Kinds<'v, 'a>, window: f64, need: f64) -> Vec<(String, V
     found
 }
 
+/// For each page, how often its two busiest clients called it
+type Busiest<'v> = FxHashMap<&'v str, [usize; 2]>;
+
 /// Every check of this file for one address, and the secret files that a shared address got
-fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&'a P> + Sync), answers: &Answers) -> Res<(Vec<Item>, Vec<Seen<'v, 'a>>)> {
+fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&'a P> + Sync), answers: &Answers, busiest: &Busiest) -> Res<(Vec<Item>, Vec<Seen<'v, 'a>>)> {
     let who = src.to_text();
     let public = src.truthy() && classify(&who) == Some(Kind::Ip);
     let (single, robot) = (OnceCell::new(), OnceCell::new());
@@ -473,6 +476,33 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
                 format!("The web server sent {} MB to {who} within {} min after it attacked the web site: {}", thousands(most / 1_000_000), p.minutes("window_s")?, large.join(", "))));
         }
     }
+    // One client that calls one page all the time: codes, numbers or accounts that a program tries, or a flood. All answers can be
+    // 200 then: 4.4 million calls of one API in seven hours met no other check. Its next client made 1,500 in an hour (2026-12-30).
+    if let Some(p) = on("web-flood").filter(|_| outsider()) {
+        let (need, more, window) = (p.num("requests")?, p.num("times_more")?, p.num("window_s")?);
+        let mut pages = Groups::new();
+        for v in vs.iter().filter(|v| !STATIC.is_match(&v.1.path)) {
+            pages.push(&*v.1.page, *v);
+        }
+        for (page, mut l) in pages.1 {
+            let all: usize = l.iter().map(|v| v.1.weight).sum();
+            let other = busiest.get(page).map_or(0, |b| if b[0] == all { b[1] } else { b[0] });
+            if (all as f64) < need || (all as f64) < more * other as f64 || !lone() {
+                continue;
+            }
+            let win = longest(&mut l, window);
+            let win = &l[win];
+            let n: usize = win.iter().map(|v| v.1.weight).sum();
+            if n as f64 >= need {
+                let ok: usize = win.iter().filter(|v| v.1.ok()).map(|v| v.1.weight).sum();
+                let slowed: usize = win.iter().filter(|v| v.1.status == "429").map(|v| v.1.weight).sum();
+                out.push(row("web-flood", "One client called one page very many times", p.val(if since.is_some() { "severity_after_attack" } else { "severity" }), &members(win),
+                    vec![ip(), ("url", page.into())],
+                    format!("{who} called {page} {} times within {} min, {} answered with success, {} refused as too many. {}{}", thousands(n), p.minutes("window_s")?, thousands(ok), thousands(slowed),
+                        if other > 0 { format!("The next client called it {} times", thousands(other)) } else { "No other client called it".into() }, if since.is_some() { ". The address attacked the web site too" } else { "" })));
+            }
+        }
+    }
     let mut shared = Vec::new();
     if let Some(p) = on("web-secret-given") {
         let given: Vec<Seen> = vs.iter().filter(|v| v.1.read() && SECRET.is_match(&v.1.path) && !answers.start_page(v.1)).copied().collect();
@@ -513,9 +543,18 @@ pub(super) fn run<'a>(rows: &Rows<'a>, on: &(dyn Fn(&str) -> Option<&'a P> + Syn
         groups.push(K::of(src)?, (*t, v));
     }
     let answers = Answers::new(visits.iter().map(|v| &v.2));
+    let mut calls: FxHashMap<(&str, usize), usize> = FxHashMap::default();
+    for (i, (_, vs)) in groups.1.iter().enumerate() {
+        vs.iter().for_each(|v| *calls.entry((&*v.1.page, i)).or_default() += v.1.weight);
+    }
+    let mut busiest = Busiest::default();
+    for ((page, _), n) in calls {
+        let b = busiest.entry(page).or_default();
+        if n > b[0] { *b = [n, b[0]] } else { b[1] = b[1].max(n) }
+    }
     let got: Vec<Res<_>> = groups.1.par_iter_mut().map(|(src, vs)| {
         by_time(vs);
-        one(src.0, vs, on, &answers)
+        one(src.0, vs, on, &answers, &busiest)
     }).collect();
     let (mut out, mut shared) = (Vec::new(), Groups::new());
     for l in got {

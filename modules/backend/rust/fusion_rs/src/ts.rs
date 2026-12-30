@@ -566,8 +566,16 @@ lazy_re!(NAMED_TIME, r"^\W{0,3}(\d{1,2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2}|[A
 lazy_re!(LINE_SESSION, concat!(r"(?:Incoming|Outgoing)\s+(\d{4}-\d\d-\d\d), (\d\d:\d\d)\b|[A-Z_]{3,20}\|(\d\d)/(\d\d)/(\d{4}) (\d\d:\d\d:\d\d)[.\d]*\||",
     r"\d{6,12}\t[^\t]*\t(\d\d)-(\d\d)-(\d{4}) (\d\d:\d\d:\d\d)\t"));
 
+// Progress OpenEdge writes year, month and day in this order: [26/12/14@22:48:22.942+0000] P-3025610 T-3025610 1 4GL ...
+lazy_re!(LINE_AT, r"\[(\d\d)/(\d\d)/(\d\d)@(\d\d:\d\d:\d\d)(?:\.\d{1,6})?([+-]\d{4})\]");
+
 /// `_line_ts`
 pub fn line_ts(line: &str) -> Option<String> {
+    if line.starts_with('[') {
+        if let Some(c) = LINE_AT.begin(line) {
+            return ts_text(&format!("20{}-{}-{}T{}{}", c.get(1)?, c.get(2)?, c.get(3)?, c.get(4)?, c.get(5)?));
+        }
+    }
     if let Some(m) = NAMED_TIME.begin(line) {
         return ts_text(m.get(1)?);
     }
