@@ -20,13 +20,19 @@ def _make_redacted_backup_copy(src_path: str) -> str:
     etc.) and the AWS/Azure/LLM secrets nested in frontend_config's JSON
     blobs must never leave this box in a downloadable backup. Returns the
     path to the redacted temp copy; caller is responsible for deleting it."""
-    import shutil
     fd, tmp_path = tempfile.mkstemp(suffix=".db", prefix="intact_backup_")
     os.close(fd)
-    shutil.copy2(src_path, tmp_path)
-
     conn = sqlite3.connect(tmp_path)
     try:
+        # Never a plain file copy: closing the live file drops every SQLite lock this
+        # process holds on it (POSIX), the next program then deletes the write log under
+        # the running backend, and each later save is lost (release test 2026-12-29).
+        # It also missed the saves that were still in the write log.
+        live = sqlite3.connect(src_path)
+        try:
+            live.backup(conn)
+        finally:
+            live.close()
         conn.execute("UPDATE secrets SET value = '[REDACTED]'")
         # Dashboard users: names and roles stay, no password hash leaves the box
         # (a restored box resets the Super-admin with reset-login.sh, then the rest).

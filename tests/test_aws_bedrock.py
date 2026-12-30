@@ -365,7 +365,7 @@ class ExportImport(unittest.TestCase):
             src = f.read()
         fn = next(n for n in ast.parse(src).body
                   if isinstance(n, ast.FunctionDef) and n.name == "_make_redacted_backup_copy")
-        ns = {"tempfile": tempfile, "os": os, "sqlite3": sqlite3, "json": _json, "shutil": shutil}
+        ns = {"tempfile": tempfile, "os": os, "sqlite3": sqlite3, "json": _json}
         exec(compile(ast.Module([fn], []), "db_routes", "exec"), ns)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
