@@ -6,7 +6,7 @@ use crate::value::{digit, head, parse_float, parse_int, strip, Val};
 use std::sync::LazyLock;
 
 pub type Moment = i64;
-const SEC: i64 = 1_000_000;
+pub const SEC: i64 = 1_000_000;
 const DAY: i64 = 86_400 * SEC;
 
 pub fn days_of(y: i64, m: i64, d: i64) -> i64 {

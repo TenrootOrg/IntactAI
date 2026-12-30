@@ -6,10 +6,18 @@ use rayon::prelude::*;
 use std::collections::VecDeque;
 use std::path::Path;
 
-/// Case is ignored for ASCII only: json.dumps wrote each other letter as \uXXXX.
-fn holds(line: &[u8], low: &mut Vec<u8>, parts: &[Vec<memmem::Finder>]) -> bool {
-    low.clear();
-    low.extend(line.iter().map(u8::to_ascii_lowercase));
+/// The lines with text on them. memchr: a look at each byte was most of the time of a file that is in memory.
+fn lines_of(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut at = 0;
+    memchr::memchr_iter(b'\n', text).chain((!text.ends_with(b"\n")).then_some(text.len())).map(move |end| {
+        let l = &text[at..end];
+        at = end + 1;
+        l.trim_ascii()
+    }).filter(|l| !l.is_empty())
+}
+
+/// `low`: the line in lower case. Case is ignored for ASCII only: json.dumps wrote each other letter as \uXXXX.
+fn holds(low: &[u8], parts: &[Vec<memmem::Finder>]) -> bool {
     parts.iter().any(|words| words.iter().all(|w| w.find(low).is_some()))
 }
 
@@ -27,37 +35,56 @@ fn inside(line: &[u8], lo: &[u8], hi: &[u8]) -> bool {
     (lo.is_empty() || ts >= lo) && (hi.is_empty() || ts <= hi)
 }
 
-/// (number of rows, the first and the last of them, `cap` in all, as (row number in its list, text)); None: not one row
-/// on each line. The end counts as much as the start: what an attacker did last matters most.
-/// `parts`: the words of each, lower case, as json.dumps writes them. All in one pass: a case can have 14 GB of rows. `lo`, `hi`: "2026-12-17T02:00:00" or "".
-pub fn find_rows(path: &Path, parts: &[Vec<String>], lo: &str, hi: &str, cap: usize) -> Option<(usize, Vec<(usize, String)>)> {
-    let parts: Vec<Vec<_>> = parts.iter().map(|p| p.iter().map(|w| memmem::Finder::new(w.as_bytes())).collect()).collect();
+/// One question: the parts (the words of each, lower case, as json.dumps writes them) and `lo`, `hi`: "2026-12-17T02:00:00" or "".
+pub type Asked = (Vec<Vec<String>>, String, String);
+/// (number of rows, the first and the last of them, `cap` in all, as (row number in its list, text))
+pub type Found = (usize, Vec<(usize, String)>);
+
+/// What each question finds; None: not one row on each line. The end counts as much as the start: what an attacker did
+/// last matters most. All in one pass: a case can have 14 GB of rows, and to read them is nearly all of the time.
+pub fn find_rows(path: &Path, asked: &[Asked], cap: usize) -> Option<Vec<Found>> {
+    let asked: Vec<(Vec<Vec<_>>, &[u8], &[u8])> = asked.iter().map(|(parts, lo, hi)| {
+        (parts.iter().map(|p| p.iter().map(|w| memmem::Finder::new(w.as_bytes())).collect()).collect(), lo.as_bytes(), hi.as_bytes())
+    }).collect();
     let mut f = std::fs::File::open(path).ok()?;
     let (mut buf, mut next) = (Vec::new(), Vec::new());
-    let (mut total, mut out, mut late, mut row, mut first) = (0, vec![], VecDeque::new(), 0usize, true);
+    let mut found: Vec<(usize, Vec<_>, VecDeque<_>)> = asked.iter().map(|_| (0, vec![], VecDeque::new())).collect();
+    let (mut row, mut first) = (0usize, true);
     loop {
         let end = fill(&mut f, &mut buf, 64 << 20).ok()?;
         if end == 0 {
-            out.extend(late);
-            return (!first).then_some((total, out));
+            return (!first).then(|| found.into_iter().map(|(n, mut out, late)| {
+                out.extend(late);
+                (n, out)
+            }).collect());
         }
         next.clear();
         next.extend_from_slice(&buf[end..]);
-        let lines: Vec<&[u8]> = buf[..end].split(|c| *c == b'\n').map(|l| l.trim_ascii()).filter(|l| !l.is_empty()).collect();
+        let lines: Vec<&[u8]> = lines_of(&buf[..end]).collect();
         if std::mem::take(&mut first) && lines.first() != Some(&&b"{"[..]) {
             return None;
         }
         // A row starts with { and is longer than the bracket that opens the file; a list starts with its name.
-        let hits: Vec<bool> = lines.par_iter().with_min_len(512).map_init(Vec::new, |low, l| {
-            l.len() > 1 && l[0] == b'{' && inside(l, lo.as_bytes(), hi.as_bytes()) && holds(l, low, &parts)
+        let hits: Vec<Vec<usize>> = lines.par_iter().with_min_len(512).map_init(Vec::new, |low, l| {
+            if l.len() < 2 || l[0] != b'{' {
+                return vec![];
+            }
+            let mut hits: Vec<usize> = (0..asked.len()).filter(|q| inside(l, asked[*q].1, asked[*q].2)).collect();
+            if !hits.is_empty() {
+                low.clear();
+                low.extend(l.iter().map(u8::to_ascii_lowercase));
+                hits.retain(|q| holds(low, &asked[*q].0));
+            }
+            hits
         }).collect();
-        for (l, hit) in lines.iter().zip(hits) {
+        for (l, hits) in lines.iter().zip(hits) {
             if l[0] == b'"' && l.ends_with(b": [") {
                 row = 0;
                 continue;
             }
-            if hit {
-                total += 1;
+            for q in hits {
+                let (total, out, late) = &mut found[q];
+                *total += 1;
                 let it = (row, String::from_utf8_lossy(l.strip_suffix(b",").unwrap_or(l)).into_owned());
                 if out.len() < cap / 2 {
                     out.push(it);

@@ -166,9 +166,12 @@ def _log_rows(case_id, u, look, size, had) -> tuple:
     hosts, known, out = {h for x in u.get("steps") or [] for h in x["hosts"]}, {*(u.get("values") or [])}, {}
 
     def ask(values, each):
+        new = [v for v in values[:LOOKED_UP] if v not in had]
+        if new:                                            # at the same time: they share one pass over the files
+            with ThreadPoolExecutor(max_workers=len(new)) as pool:
+                for v, f in [(v, pool.submit(contextvars.copy_context().run, look, case_id, {"query": v, "limit": max(4, each // 300)})) for v in new]:
+                    had[v] = f.result()
         for v in values[:LOOKED_UP]:
-            if v not in had:
-                had[v] = look(case_id, {"query": v, "limit": max(4, each // 300)})
             if had[v].get("rows"):
                 out[v] = (each, {k: had[v][k] for k in ("total_matches", "kinds", "rows", "note") if had[v].get(k)})
 

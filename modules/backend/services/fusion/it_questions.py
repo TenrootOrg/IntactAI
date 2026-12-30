@@ -84,7 +84,7 @@ CATEGORIES = (
       "האם מישהו אצלכם הצפין קבצים או מחק גיבויים במחשב {host}{acct}, ב-{when}?"),
      ("Files were encrypted or backup copies were deleted. This is what ransomware does just before "
       "asking for payment.", "קבצים הוצפנו או שעותקי גיבוי נמחקו. כך פועלת תוכנת כופר רגע לפני דרישת התשלום.")),
-    ("injection", r"inject|hollow|reflective", ("T1055",), False, "it",
+    ("injection", r"(?<!sql )(?<!command )(?<!prompt )(?<!template )inject|hollow|reflective", ("T1055",), False, "it",
      ("Is there security or monitoring software on {host} that could explain this ({when}{acct_paren})?",
       "האם מותקנת במחשב {host} תוכנת אבטחה או ניטור שיכולה להסביר את זה?"),
      ("One program wrote code into another running program. Some security software does this; it is "
@@ -156,7 +156,7 @@ CATEGORIES = (
       "a way back in.", "נוצר חשבון או שנוספו לו הרשאות. צוות IT עושה זאת כל יום; תוקף עושה זאת כדי "
       "להשאיר לעצמו דרך חזרה.")),
     # (A time that ends in "...7Z" is no archive program.)
-    ("data_out", r"\b7za?\b|archive|\brar\b|zip|upload|exfil|transfer|cloud storage|file sharing|rclone",
+    ("data_out", r"\b7za?\b|archive|\brar\b|zip|upload(?!s?(?: folder| or ))|exfil|transfer|cloud storage|file sharing|rclone",
      ("T1560", "T1567", "T1041", "T1048"), True, "user",
      ("On {when}, did someone on your side pack or send files from {host}{acct}?",
       "האם מישהו אצלכם דחס או שלח קבצים מהמחשב {host}{acct}, ב-{when}?"),

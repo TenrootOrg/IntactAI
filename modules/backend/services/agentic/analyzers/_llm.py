@@ -878,8 +878,11 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
                 timeout=ONLINE_LLM_TIMEOUT_SECONDS,
             )
         except _sub.SubscriptionCLIError as e:
-            _case_log(run_id, f"LLM · {spec_label} connection failed", "error",
-                      f"{e.reason}: {e}")
+            if e.reason == "timeout" and _sub.TIME_LIMIT.get():     # a helper's own limit: it goes on without the CLI
+                _case_log(run_id, f"LLM · {spec_label} stopped at the time limit of a helper", "info", str(e))
+            else:
+                _case_log(run_id, f"LLM · {spec_label} connection failed", "error",
+                          f"{e.reason}: {e}")
             raise
         except Exception as e:
             _case_log(run_id, f"LLM · {spec_label} call failed", "error", str(e))

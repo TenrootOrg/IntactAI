@@ -105,7 +105,7 @@ class Build(unittest.TestCase):
         self.assertIn("| Step | When | Computer | Detection | What it shows | Decided |\n|---|---|---|---|---|---|\n"
                       "| 1 | t | H | D | Command line: x | not decided |", wr._story_md({"stories": [st]}))
         self.assertIn("**Not established yet**", md)
-        self.assertIn("How the attacker got in: first seen on LT-018, 7 Apr 2027.", md)
+        self.assertIn("How the attacker got in: first seen on LT-018 (7 Apr 2027).", md)
         self.assertIn("Whether adm-u0134, u0574 were misused", md)
         self.assertIn("### Outside the stories", md)
         self.assertIn("346 lead(s)", md)
@@ -113,6 +113,67 @@ class Build(unittest.TestCase):
         self.assertIn("**Set aside as routine: 2 rule(s), 30,927 detections — 0 confirmed by the organisation**", md)
         self.assertLess(md.index("### Story 2"), md.index("### Outside the stories"))
         self.assertLess(md.index("### Outside the stories"), md.index("## 3. What we have solved"))
+
+    def test_a_long_story_tells_the_attack_and_not_its_first_days(self):
+        """192 steps: the 12 told were the set-up work of the network, the attack two days later was only counted (2026-12-30)."""
+        st = stories()
+        def step(day, hour, title, tactic, severity="high", belief=0.66, host="fs01"):
+            return {"start": f"2027-05-0{day}T{hour:02d}:00:00", "hosts": [host], "accounts": [], "title": f"{title} on {host}", "tactic": tactic,
+                    "severity": severity, "belief": belief, "belief_word": "likely", "finding_ids": []}
+        s = st["stories"][0]
+        s["steps"] = [step(1, h, f"Script {h} started by a management agent", "Execution") for h in range(20)] + [
+            step(3, 10, "Script Called in a Folder for Uploads", "Initial Access", host="web01"),
+            step(3, 11, "Mimikatz Use", "Credential Access", "critical", 0.95, "dc01"), step(3, 12, "New Service", "Persistence", "medium", 0.5, "dc01")]
+        s.update(start="2027-05-01T00:00:00", end="2027-05-03T12:00:00")
+        out = wr.build("c1", {}, graph(), st)
+        md, told = out["md"].split("### Story 2")[0], out["facts"]["stories"][0]["steps"]
+        for host in ("web01", "dc01"):
+            self.assertIn(f"3 May 2027 · {host}", md)
+        self.assertEqual([x["day"] for x in told], sorted(x["day"] for x in told))
+        self.assertIn("OPEN — first sign of a way in: web01 (3 May 2027); first seen on fs01 (1 May 2027)", md)
+        self.assertIn("11 more step(s) are in the Analysis", md)
+
+    def test_a_step_is_told_by_its_own_name(self):
+        say = lambda title, *mitre: wr._step_text({"title": title, "finding_ids": ["f"]}, {"f": mock.Mock(title=title, mitre=list(mitre))})      # noqa: E731
+        self.assertIn("logs were turned off", say("Suspicious Eventlog Clearing or Configuration Change Activity on h", "T1490"))
+        self.assertIn("backup copies were deleted", say("Shadow Copies Deleted by vssadmin on h"))
+        self.assertIn("One program wrote code", say("Process Injection on h"))
+        self.assertEqual("SQL Injection Strings In URI", say("Proxy / DNS: SQL Injection Strings In URI on h"))
+        self.assertNotIn("packed or sent", say("Script Called in a Folder for Uploads or Pictures on h"))
+        self.assertIn("packed or sent", say("Large Upload to Cloud on h"))
+
+    def test_the_model_gets_the_summary_of_the_investigation(self):
+        asked = []
+
+        class Call:
+            unmask = staticmethod(lambda t: t)
+
+            def __call__(self, system, src):
+                asked.append((system, json.loads(src)))
+                return json.dumps({"where": "The attack started on web01.", "story": "OPEN: it started on web01."})
+        wr.build("c1", {}, graph(), stories(), call=Call(), summary="The attack started on web01 with an upload.")
+        self.assertTrue(asked and all("web01" in src["summary"] and "never call it the start" in system for system, src in asked))
+
+    def test_a_date_of_the_case_in_its_other_form_is_no_added_fact(self):
+        call = lambda system, src: json.dumps({"story": "LIKELY: WS-035 sent files out on 2027-05-29."})      # noqa: E731
+        call.unmask = lambda t: t
+        self.assertEqual(wr._ask(call, "", json.dumps({"day": "29 May 2027", "host": "WS-035"}), "story")[1], None)
+        self.assertIn("it added", wr._ask(call, "", json.dumps({"day": "30 May 2027", "host": "WS-035"}), "story")[1])
+
+    def test_the_model_cannot_confirm_a_step(self):
+        call = lambda system, src: json.dumps({"where": "w", "story": "1. **CONFIRMED** — a. CONFIRMED: b. Nothing is CONFIRMED by a person."})      # noqa: E731
+        call.unmask = lambda t: t
+        for sure, want in (("LIKELY", "1. **LIKELY** — a. LIKELY: b. Nothing is CONFIRMED by a person."),
+                           ("CONFIRMED", "1. **CONFIRMED** — a. CONFIRMED: b. Nothing is CONFIRMED by a person.")):
+            facts = {"stories": [{"n": 1, "steps": [{"sure": sure}]}], "solved": [], "open": [], "marked_hosts": {}, "since": []}
+            self.assertEqual(wr.narrate(facts, call)["stories"], {1: want})
+
+    def test_an_account_with_its_domain_is_no_added_fact(self):
+        call = lambda system, src: json.dumps({"story": "LIKELY: CORP.example.com\\\\svc_pay signed in."})      # noqa: E731
+        call.unmask = lambda t: t
+        src = json.dumps({"summary": "CORP.example.com\\svc_pay signed in."})
+        self.assertEqual((call("", "") and wr._ask(call, "", src, "story"))[1], None)
+        self.assertIn("it added", wr._ask(call, "", json.dumps({"summary": "nobody"}), "story")[1])
 
     def test_decisions_with_who_and_what_is_ruled_out(self):
         d = {"host_status": {"asset:a": "compromised"},

@@ -201,6 +201,10 @@ pub fn map_memory(plugins: &Val, yara: &Val, run_id: &str, asset: &str, hostname
             }
         }
     }
+    // No process starts after its image was taken. A scan also finds damaged records: one that "started" in 2031 made a case of
+    // one week end there (2026-12-30). shortcut: 30 days after the last listed start, as no plugin gives the time of the image.
+    let day = |t: &str| crate::ts::to_utc(t).map(|t| t.div_euclid(86_400 * crate::ts::SEC));
+    let last = rows("pslist").iter().filter_map(|r| day(&keys::norm_ts(&or_blank(get(r, f::CREATETIME)))?)).max();
     let mut seen: FxHashMap<String, String> = FxHashMap::default();   // pid -> its entity
     for (pid, rows) in &procs {
         let srcs: Vec<&str> = LISTS.into_iter().filter(|s| rows.iter().any(|r| r.0 == *s)).collect();   // in their order: it is the sorted one
@@ -218,7 +222,7 @@ pub fn map_memory(plugins: &Val, yara: &Val, run_id: &str, asset: &str, hostname
             let id = keys::process_id(asset, pid, &ct, &shown, &mut o.c.legacy);
             seen.insert(pid.clone(), id.clone());
             let cmd = cmds.get(pid).copied().unwrap_or(NONE);
-            let at = keys::norm_ts(&ct).map_or(Val::Null, Val::from);
+            let at = keys::norm_ts(&ct).filter(|t| !hidden || last.zip(day(t)).is_none_or(|(l, d)| d <= l + 30)).map_or(Val::Null, Val::from);
             let ended = grp.iter().map(|r| get(r.1, &["ExitTime"])).find(|t| t.truthy()).unwrap_or(NONE);
             let i = o.entity(&id, "process", &format!("{shown} ({pid})"), &format!("{}/PID={pid}", srcs.join("/")), process_score(&shown, "", &text(cmd), expand),
                 vec![("pid", (&**pid).into()), ("name", name.clone()), ("cmdline", cmd.clone()), ("createtime", at.clone()), ("seen_by", list(&srcs)), ("exited", ended.clone())]);

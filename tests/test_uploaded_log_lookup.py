@@ -3,6 +3,8 @@ not its first 15 rows, and a behaviour alert leads to the rows it came from."""
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -85,7 +87,40 @@ class Lookup(unittest.TestCase):
             self.assertIn("302", store.get_evidence_rows("c", "f1")[-1]["row"]["n"]["message"])
 
     def test_rust_did_it(self):
-        self.assertEqual(native.run("_find_rows", self.data.path, [["mlevin"]], "", "", 10)[0], 1)
+        got = native.run("_find_rows", self.data.path, [([["mlevin"]], "", ""), ([["no-such-word"]], "", ""), ([["/login"]], "2026-12-17T02:03:50", "")], 10)
+        self.assertEqual([n for n, _rows in got], [1, 0, 11])
+
+    def test_lookups_at_the_same_time_share_one_pass(self):
+        """Six helpers of a report read 13 GB six times (2026-12-30)."""
+        real, passes, first, go = native.run, [], threading.Event(), threading.Event()
+
+        def run(name, path, asked, cap):
+            passes.append(len(asked))
+            if len(passes) == 1:                           # the others come while the first one reads
+                first.set()
+                go.wait(5)
+            return real(name, path, asked, cap)
+        words, out = ["mlevin", "no-such-word", "/login", "/api/admin/users"], {}
+        alone = {w: self.search(w)["total_matches"] for w in words}
+        with mock.patch.object(native, "run", run):
+            ts = [threading.Thread(target=lambda w=w: out.__setitem__(w, self.search(w)["total_matches"])) for w in words]
+            ts[0].start()
+            first.wait(5)
+            for t in ts[1:]:
+                t.start()
+            until = time.time() + 5
+            while sum(len(v) for v in X._WAITING.values()) < 4 and time.time() < until:
+                time.sleep(0.01)
+            go.set()
+            for t in ts:
+                t.join(10)
+        self.assertEqual((out, passes, X._WAITING), (alone, [1, 3], {}))
+
+    def test_a_pass_that_fails_leaves_no_question_behind(self):
+        with mock.patch.object(native, "run", side_effect=RuntimeError("stopped")), self.assertRaises(RuntimeError):
+            self.search("mlevin")
+        self.assertEqual(X._WAITING, {})
+        self.assertEqual(self.search("mlevin")["total_matches"], 1)
 
 
 if __name__ == "__main__":

@@ -6140,7 +6140,8 @@ def _with_working_report(case_id, d, g, report, *, narrate=False):
         from . import working_report as _wr
         # the stories of THIS graph: at fuse time it is not saved yet, and the cached ones are the old graph's
         wr = _wr.build(case_id, d, g, case_stories(case_id, d, g),
-                       call=_masked_model_call(case_id, d, g) if narrate else None)
+                       call=_masked_model_call(case_id, d, g) if narrate else None,
+                       summary=(re.search(r"\n## Executive Summary\n(.*?)(?=\n## |\Z)", report or "", re.S) or ["", ""])[1].strip()[:6000])
     except Exception as e:                       # noqa: BLE001 -- the report without it
         log_case_event(case_id, "Report · working picture left out", "warning", f"{type(e).__name__}: {e}"[:200])
         return report, None

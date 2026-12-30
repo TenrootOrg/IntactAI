@@ -102,6 +102,8 @@ def _claude():
 # Only populated during an explicit, single-provider image review.
 IMAGE_INPUT = contextvars.ContextVar("intact_image_input", default=None)
 EXTRA_ARGS = contextvars.ContextVar("intact_cli_extra_args", default=())
+# Seconds after which a helper's CLI is stopped, when that is before the limit of every call: it answers from what it looked up.
+TIME_LIMIT = contextvars.ContextVar("intact_cli_time_limit", default=0)
 
 _INSTALL_TIMEOUT = 300
 _LOGIN_URL_TIMEOUT = 60
@@ -1133,6 +1135,8 @@ def _fail(provider, home, message, source_text):
 
 
 def run_prompt(provider, prompt, system_prompt=None, model=None, timeout=None) -> dict:
+    if TIME_LIMIT.get():
+        timeout = min(int(timeout or TIME_LIMIT.get()), TIME_LIMIT.get())
     picture = IMAGE_INPUT.get()
     if picture and (picture[0] != provider or EXTRA_ARGS.get()):
         raise SubscriptionCLIError("Image provider changed or tools requested")
