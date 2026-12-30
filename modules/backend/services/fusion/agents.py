@@ -96,27 +96,27 @@ ROLES = {
     "endpoint": ("Endpoint forensics",
                  "what ran on the hosts: processes and command lines (decode encoded ones), services, "
                  "scheduled tasks, run keys and other persistence, files written and deleted",
-                 ["search", "evidence", "pivot", "count", "raw_sources", "raw_query", "logs", "read_file"]),
+                 ["search", "evidence", "pivot", "count", "raw_sources", "raw_query", "logs", "read_file", "table"]),
     "identity": ("Identity and Active Directory",
                  "which accounts did what and where: new or privileged accounts, group changes, logons "
                  "(4624/4625/4648/4672), Kerberos, an account appearing on a host it never used",
-                 ["search", "evidence", "pivot", "count", "identities", "raw_query", "logs", "read_file"]),
+                 ["search", "evidence", "pivot", "count", "identities", "raw_query", "logs", "read_file", "table"]),
     "network": ("Network, C2 and exfiltration",
                 "external IPs and domains, beaconing, remote access (RDP, VPN, tunnels), data leaving; "
                 "what the network logs the case lacks would show",
-                ["search", "pivot", "logs", "read_file", "evidence", "missing_data"]),
+                ["search", "pivot", "logs", "read_file", "table", "evidence", "missing_data"]),
     "malware": ("Malware and execution",
                 "payloads and tools: hashes, injection, LOLBins, encoded scripts, dropped binaries, "
                 "what each one did and where it ran first",
-                ["search", "evidence", "pivot", "count", "raw_query", "logs", "read_file"]),
+                ["search", "evidence", "pivot", "count", "raw_query", "logs", "read_file", "table"]),
     "scope": ("Scope and timeline",
               "the attack chains end to end: every host and account in each likely chain, first and "
               "last activity, patient zero; propose the markings a whole chain supports",
-              ["stories", "risk", "clusters", "list_findings", "count", "raw_sources", "raw_query", "logs", "read_file", "propose"]),
+              ["stories", "risk", "clusters", "list_findings", "count", "raw_sources", "raw_query", "logs", "read_file", "table", "propose"]),
     "cloud_mail": ("Cloud and mail",
                    "cloud audit and mailbox activity, phishing delivery -- only when the case holds "
                    "cloud scans or mail logs",
-                   ["logs", "read_file", "search", "missing_data"]),
+                   ["logs", "read_file", "table", "search", "missing_data"]),
 }
 
 # Vendor CLIs that run their own agent over our MCP tools (agent_mcp.py).
@@ -174,12 +174,22 @@ def sizing(case_id=None):
 
 # --- prompts ------------------------------------------------------------------------
 
+# Unknown business data, 2026-12-30: no rule matched, the helpers searched for words, and a purchase of
+# 2.2 million went unseen: it was the largest number of a column that nobody listed.
+UNKNOWN_DATA = (
+    "\nDATA WITHOUT DETECTIONS: for a file that no rule knows, do not search for attack words. Use `table`: first the "
+    "columns, then who did what (`by` the account), the largest and the smallest amounts, and values that differ much for "
+    "the same thing (sort spread: one product with two prices). Compare the odd row with its normal neighbours, follow its "
+    "number through the other files, and look at who changed a value before and after it, and who both ordered and "
+    "received. A row of the odd value counts more than an automatic account with thousands of equal rows. Give such "
+    "files to at least two helpers: one for the changes that people made, one for the amounts.")
+
 _RULES = (
     "HARD RULES: ground every claim in tool results; label each point FACT (a tool showed "
     "it) or INFERENCE (your reasoning); never invent a host, account, hash, IP or time. "
     "Prefer NARROW raw queries (one host, a short time window, one value) over wide ones: "
     "the raw data is large. Propose a collection (collect_artifact / run_collection / "
-    "run_hunt) only when the data the question needs is genuinely missing from the case.\n"
+    "run_hunt; collect_timeline for the disk of a host over time, containment_collect_memory for its memory) only when the data the question needs is genuinely missing from the case.\n"
     # KESTREL with GPT (2026-12-20): every chain was found and named, yet nothing proposed --
     # "the raw rows are absent" was read as "no evidence", and withholding a card was read as
     # caution. Neither is: a card is the analyst's decision, not the model's conclusion.
@@ -187,7 +197,7 @@ _RULES = (
     "shows linking steps (a shared or new account, a host never seen before, the same domain "
     "or IP, quiet hours). Missing raw rows lower confidence -- they do not cancel a detection. "
     "Weigh the stories tool's strength (very likely / likely / possible) as the case engine's "
-    "own judgement, then say where you agree or disagree and why.\n" + llm_sim.MISSING_PIECES)
+    "own judgement, then say where you agree or disagree and why.\n" + llm_sim.MISSING_PIECES + UNKNOWN_DATA)
 
 LEAD_PLAN_SYSTEM = (
     "You are the LEAD investigator of a DFIR case. You do not look at data yourself: you "

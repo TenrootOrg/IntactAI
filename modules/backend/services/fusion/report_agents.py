@@ -44,6 +44,13 @@ OUTSIDE_GOAL = ("Check the detections that no attack story holds: is any of them
 _ABOUT = ("Write about the case, not about the tools, the notes or the story's rating. An empty lookup is no fact: say once, under "
           "UNKNOWN, what is missing.")
 
+# No detection, but there are files: the report and the questionnaire looked at nothing (2026-12-30).
+DATA_GOALS = {
+    "D1": "No rule found anything in the attached files. Who changed what in them: list the accounts that are people, what each one "
+          "created, changed or deleted, and which of these changes is not normal beside the others of its kind.",
+    "D2": "No rule found anything in the attached files. Which values are not normal: the largest and smallest amounts, quantities and "
+          "counts, one thing with very different values, and who is behind each of them."}
+
 PLAN_SYSTEM = (
     "You are the LEAD investigator of a DFIR case. A report is written after your helpers finish. `units` are the "
     "parts of the case, each goes to one helper; `shared` lists what the same account, address or host connects.\n"
@@ -182,13 +189,13 @@ def _brief(u, links, plan) -> dict:
     p = plan if isinstance(plan, dict) else {}
     role = p.get("role") if p.get("role") in agents.ROLES else ("scope" if u["id"] == "OUT" else "")
     goal = str(p.get("goal") or "").strip()[:500]
-    base = OUTSIDE_GOAL if u["id"] == "OUT" else GOAL
+    base = DATA_GOALS.get(u["id"]) or (OUTSIDE_GOAL if u["id"] == "OUT" else GOAL)
     part = u.get("outside") or {"piece_of_story": u.get("piece"), "story_rated": u.get("strength"), "steps": u["steps"],
                                 "also_in_other_parts": {v: i for v, i in links.items() if u["id"] in i}}
     times = sorted(str(x["time"]) for x in u["steps"] if x.get("time"))
     return {"unit": u, "goal": (goal + "\n" if goal else "") + base + "\nGive the finding ids you used as evidence. " + _ABOUT + "\nPART: "
             + json.dumps(part, default=str), "label": goal or base, "role": role,
-            "tools": list(dict.fromkeys([*(agents.ROLES[role][2] if role else ()), "search", "evidence", "pivot", "logs", "read_file", "count", "raw_query"])),
+            "tools": list(dict.fromkeys([*(agents.ROLES[role][2] if role else ()), "search", "evidence", "pivot", "logs", "read_file", "table", "count", "raw_sources", "raw_query"])),
             "focus": {"hosts": sorted({h for x in u["steps"] for h in x["hosts"] if not str(h).startswith("+")})[:10],
                       "start": times[0] if times else "", "end": times[-1] if times else "", "values": u["values"][:10]}}
 
@@ -265,6 +272,10 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     pic = agents._picture(graph, sp or {})
     parts = units(sp, size, {k: pic[k] for k in ("attacker_only_detections_outside_the_stories",
                                                  "attack_technique_rules_set_aside_as_routine") if pic.get(k)}, graph)
+    if not parts:
+        rows = [f for f in llm_sim._files_of(case_id) if f.get("rows")]
+        key = hashlib.sha1(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()[:16]
+        parts = [{"id": i, "story": None, "key": f"{i}:{key}", "steps": [], "values": [], "outside": {"files": rows}} for i in DATA_GOALS] if rows else []
     if not parts:
         return None
     most = size["helpers"] * 4

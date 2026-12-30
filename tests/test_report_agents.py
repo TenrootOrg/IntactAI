@@ -112,6 +112,15 @@ class Investigation(Base):
         self.assertIn("refused 240 times", got[0]["steps"][0]["found"])
         self.assertEqual(R.units({"stories": []}, {"native": False}, graph=schema.FusionGraph(case_id=CASE)), [])
 
+    def test_files_without_a_detection_are_examined(self):
+        m = Model()
+        with mock.patch.object(llm_sim, "_files_of", lambda c: [{"file": "erp.csv", "rows": 900, "detections": 0}]):
+            nb = self.look({"stories": []}, m)
+        self.assertEqual(sorted(n["id"] for n in nb["notes"]), ["D1", "D2"])
+        self.assertTrue(all("erp.csv" in u and "raw_sources" in s and "  table" in s for s, u in m.helpers))
+        with mock.patch.object(llm_sim, "_files_of", lambda c: []):
+            self.assertIsNone(self.look({"stories": []}, m))
+
     def test_the_helper_starts_with_the_rows_of_the_log(self):
         asked = []
 

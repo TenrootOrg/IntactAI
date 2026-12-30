@@ -242,6 +242,24 @@ class MemoryCard(Base):
         with self.assertRaisesRegex(actions.ActionError, "Volatile Memory page"):
             actions.propose("c1", "containment_collect_memory", {"host": "web01"}, user="ana")
 
+    def test_a_disk_timeline_waits_for_a_person(self):
+        views, files = types.ModuleType("routes.timesketch_routes"), types.ModuleType("services.file_storage_service")
+        views.start_multi_client_timesketch = object()
+        files.get_timesketch_blueprint = lambda i: {"id": i, "name": "T", "settings": {
+            "kape_target": "EventLogs", "plaso_parser": "winevtx", "plaso_hasher": "none", "collection_timeout": 100000}}
+        with mock.patch.dict(sys.modules, {"routes.timesketch_routes": views, "services.file_storage_service": files}):
+            a = actions.propose("c1", "collect_timeline", {"host": "ws-12", "what": "event_logs"}, user="ana")
+            self.assertEqual((a["status"], a["kind"], a["undoable"], self.sent), ("pending", "collect", False, []))
+            self.assertEqual(actions.decide("c1", a["id"], "apply", user="ana")["status"], "applied")
+        (body, case, endpoint), = self.sent
+        self.assertEqual((endpoint, case), ("timesketch.start_multi_client_timesketch", "c1"))
+        self.assertEqual((body["blueprint_id"], body["kape_target"], body["plaso_hasher"], body["timeout_seconds"]),
+                         ("timesketch_event_logs", "EventLogs", "", 100000))
+        self.assertEqual(body["clients"][0]["client_name"], "WS-12")
+        for bad in ({"host": "web01"}, {"host": "ws-12", "what": "all"}):
+            with self.assertRaises(actions.ActionError):
+                actions.propose("c1", "collect_timeline", bad, user="ana")
+
     def test_unknown_host(self):
         with self.assertRaises(actions.ActionError):
             actions.propose("c1", "containment_collect_memory", {"host": "nope"}, user="ana")

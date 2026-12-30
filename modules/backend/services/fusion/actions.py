@@ -36,9 +36,9 @@ _ASKED = "asked"
 VERDICTS = ("true_positive", "false_positive", "known")
 # What cannot be put back (each one's revert says why): the card offers no Undo for them.
 NO_UNDO = frozenset({"run_collection", "run_hunt", "collect_artifact", "refusion", "rescan_llm",
-                     "regenerate_report", "mark_seen", "delete_scope", "containment_collect_memory"})
+                     "regenerate_report", "mark_seen", "delete_scope", "containment_collect_memory", "collect_timeline"})
 # Collections and hunts: their card says so (the UI's badge).
-COLLECTS = frozenset({"run_collection", "run_hunt", "collect_artifact", "containment_collect_memory"})
+COLLECTS = frozenset({"run_collection", "run_hunt", "collect_artifact", "containment_collect_memory", "collect_timeline"})
 
 
 class ActionError(ValueError):
@@ -374,9 +374,19 @@ def _prep_collect(case_id, d, g, a):
 
 
 def _prep_hunt(case_id, d, g, a):
-    bp = _blueprint(a)
     labels = a.get("labels") or []
     labels = [labels] if isinstance(labels, str) else [str(x) for x in labels][:20]
+    if a.get("artifact"):
+        from . import rawdata
+        art, params, mapped = rawdata.checked_artifact(a)
+        return ({"artifact": art, "parameters": params, "labels": labels},
+                f"Hunt {art} across " + (f"clients labelled {', '.join(labels)}" if labels else "the whole fleet"),
+                [("Artifact", "", art)]
+                + ([(f"Parameter {k}", "", v) for k, v in params.items()] or [("Parameters", "", "the artifact's defaults")])
+                + [("Targets", "", f"clients labelled {', '.join(labels)}" if labels else "every Velociraptor client, the case's and others"),
+                   ("Results", "", "attached to this case as they arrive, re-analysed when the hunt ends" if mapped else
+                    "raw data: read with raw_query when it lands (not added to the case graph)")], {})
+    bp = _blueprint(a)
     arts = bp.get("artifacts") or []
     return ({"blueprint_id": bp["id"], "blueprint": bp.get("name"), "labels": labels},
             f"Hunt {bp.get('name')} across " + (f"clients labelled {', '.join(labels)}" if labels else "the whole fleet"),
@@ -456,9 +466,13 @@ def _apply_collect(case_id, a):
 
 def _apply_hunt(case_id, a):
     from routes.velociraptor_routes import run_bestpractice_hunts
-    bp = _blueprint({"blueprint": a["blueprint_id"]})
-    res = _call_view(run_bestpractice_hunts, {"blueprint_id": a["blueprint_id"], "blueprint_name": bp.get("name"),
-                                              "artifacts": bp.get("artifacts") or [],
+    if a.get("artifact"):
+        what = {"blueprint_name": a["artifact"], "artifacts": [a["artifact"]],
+                "artifact_params": {a["artifact"]: dict(a.get("parameters") or {})}}
+    else:
+        bp = _blueprint({"blueprint": a["blueprint_id"]})
+        what = {"blueprint_id": a["blueprint_id"], "blueprint_name": bp.get("name"), "artifacts": bp.get("artifacts") or []}
+    res = _call_view(run_bestpractice_hunts, {**what,
                                               "include_labels": a.get("labels") or []}, case_id=case_id,
                      endpoint="velociraptor.run_bestpractice_hunts")
     rids = res.get("run_ids") or ([res["run_id"]] if res.get("run_id") and res.get("hunt_id") else [])
@@ -489,7 +503,8 @@ SIGNATURES = {
     "set_identity_verdict": '{"account":"<DOMAIN\\\\user>","verdict":"compromised|not_compromised|"}',
     "add_timeline_event": '{"title":"...","ts":"<ISO time>","host":"<name>","severity":"informational|low|medium|high|critical","notes":"..."}',
     "run_collection": '{"blueprint":"<id or name>","hosts":["<case host>",...],"minutes":30}',
-    "run_hunt": '{"blueprint":"<id or name>","labels":["<client label>",...]}  (no labels = the whole fleet)',
+    "run_hunt": '{"blueprint":"<id or name>","labels":["<client label>",...]}  (no labels = the whole fleet; or, in place of the '
+                'blueprint, one existing artifact: "artifact":"<name>","parameters":{"<name>":"<value>"})',
 }
 
 

@@ -300,7 +300,14 @@ READ_TOOLS = {"containment_plan": (_read_plan, "{} -> per host, account and indi
 # the dump short. Checked on the server 2026-12-20: Windows.Memory.Acquisition runs no
 # program (no EXECVE); Linux.Memory.AVML does, so a Linux host is pointed at the page.
 
+def _module(name, page):
+    from config import is_module_enabled
+    if not is_module_enabled(name):
+        raise ActionError(f"{page} is not on this server")
+
+
 def _prep_memory(case_id, d, g, a):
+    _module("volweb", "Memory analysis (VolWeb)")
     aid, name = _a._host(g, a.get("host"))
     art = memory_artifact(g.entities[aid])
     if not art:
@@ -325,6 +332,50 @@ def _apply_memory(case_id, a):
     return _a._watch(case_id, [res["run_id"]])
 
 
-ACTIONS = {"containment_collect_memory": (_prep_memory, _apply_memory, _a._revert_run)}
-SIGNATURES = {"containment_collect_memory": '{"host":"<case host>"}  (memory of a compromised host, '
-                                            "before it is reimaged)"}
+# --- disk evidence as a timeline: KAPE, then Plaso, then the case's Timesketch sketch -----------
+# Through the Timesketch page's own route, with its shipped blueprints.
+_TIMELINES = {"full": ("timesketch_full_triage", "event logs, registry, file system, browsers and program traces"),
+              "event_logs": ("timesketch_event_logs", "the Windows event logs only (faster)")}
+
+
+def _prep_timeline(case_id, d, g, a):
+    _module("timesketch", "Timesketch")
+    aid, name = _a._host(g, a.get("host"))
+    what = str(a.get("what") or "full").strip().lower()
+    if what not in _TIMELINES:
+        raise ActionError("what: full or event_logs")
+    if memory_artifact(g.entities[aid]) != MEMORY_ARTIFACT["windows"]:
+        raise ActionError(f"KAPE runs on Windows only, and {name} is not a Windows machine: use collect_artifact")
+    m = _a._CLIENT_RE.search(aid)
+    if not m:
+        raise ActionError(f"{name} has no Velociraptor client in this case: collect its disk evidence by hand")
+    return ({"client_id": m.group(0), "host": name, "what": what},
+            f"Collect a disk timeline of {name} (KAPE and Timesketch)",
+            [("Host", "", name), ("Collects", "", _TIMELINES[what][1]),
+             ("How", "", "KAPE through Velociraptor, then Plaso, then the Timesketch sketch of this case"),
+             ("Takes", "", "from some minutes to some hours: it copies many files from the machine"),
+             ("Results", "", "attached to this case and re-analysed when they land")], {})
+
+
+def _apply_timeline(case_id, a):
+    from routes.timesketch_routes import start_multi_client_timesketch
+    from services.file_storage_service import get_timesketch_blueprint
+    bp = get_timesketch_blueprint(_TIMELINES[a["what"]][0])
+    if not bp:
+        raise ActionError("the Timesketch blueprint is not on this server: start the collection on the Timesketch page")
+    s = bp.get("settings") or {}
+    res = _a._call_view(start_multi_client_timesketch, {
+        "clients": [{"client_id": a["client_id"], "client_name": a["host"]}], "blueprint_id": bp["id"], "blueprint": bp.get("name"),
+        "timeout_seconds": int(s.get("collection_timeout") or 10000), "monitor_timeout": int(s.get("collection_timeout") or 10000),
+        "plaso_hasher": "" if s.get("plaso_hasher") == "none" else s.get("plaso_hasher", ""), "plaso_hasher_size_mb": s.get("plaso_hasher_size", 0),
+        **{k: s[k] for k in ("kape_target", "cpu_limit", "plaso_parser", "plaso_workers", "timesketch_processing_timeout") if k in s}},
+        case_id=case_id, endpoint="timesketch.start_multi_client_timesketch")
+    return _a._watch(case_id, [res["run_id"]])
+
+
+ACTIONS = {"containment_collect_memory": (_prep_memory, _apply_memory, _a._revert_run),
+           "collect_timeline": (_prep_timeline, _apply_timeline, _a._revert_run)}
+SIGNATURES = {"containment_collect_memory": '{"host":"<case host>"}  (memory of a host and its analysis: injected code, a process '
+                                            "that hides, keys; also of a compromised host before it is reimaged)",
+              "collect_timeline": '{"host":"<case host>","what":"full|event_logs"}  (KAPE disk triage of a Windows host into the '
+                                  "case's Timesketch sketch: what happened on it over time, deleted files, programs that ran)"}

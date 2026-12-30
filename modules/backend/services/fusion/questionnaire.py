@@ -293,7 +293,8 @@ def generate(case_id, d, g, lang, progress=None):
                 with open(path, encoding="utf8", errors="replace") as stream:
                     notes.append(stream.read(64000))
     rows, refs = _records(d, g, stories, store.shared_chat(d), store._reported(case_id), requests, notes)
-    if not any(r[1] not in ("case", "possible missing record") for r in rows) and not d.get("case_description"):
+    if not any(r[1] not in ("case", "possible missing record") for r in rows) and not d.get("case_description") \
+            and not any(f.get("rows") for f in llm_sim._files_of(case_id)):
         raise ValueError("There is nothing to ask yet. Describe the case or add findings first.")
     key = hashlib.sha256(_json([case_id, lang, store._configured_fusion_model(), d.get("masking"),
                                 d.get("active_scope"), rows, refs]).encode()).digest()

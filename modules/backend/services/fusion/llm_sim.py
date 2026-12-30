@@ -3969,7 +3969,7 @@ def _chat_tool_call(ans):
 
 
 _FETCH_LABEL = {"search": "search", "list_findings": "findings list", "evidence": "raw evidence",
-                "pivot": "pivot", "clusters": "phases", "logs": "attached logs", "read_file": "attached file", "propose": "proposal",
+                "pivot": "pivot", "clusters": "phases", "logs": "attached logs", "read_file": "attached file", "table": "attached table", "propose": "proposal",
                 "blueprints": "collection blueprints"}
 
 
