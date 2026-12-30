@@ -7,6 +7,7 @@ which properly triggers Timesketch's Celery workers to process all parsers.
 """
 
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -549,6 +550,55 @@ def fetch_sketch_events(sketch_id, timesketch_config, *, limit=2000, logger=None
                 pass
 
 
+# Plaso looks up the text of each Windows event in this file. It has no index, so every
+# look-up reads all 106,000 texts: 220 events a second, over an hour for the logs of one
+# machine. With the indexes about 650 a second, and then OpenSearch is the limit
+# (measured 2026-12-30, 970,000 events of one machine).
+# Runs in the Timesketch worker. Prints "added", "there", or "busy" when an import runs.
+_EVENT_TEXT_INDEX = """
+import glob, os, sqlite3, sys
+db = sys.argv[1] if len(sys.argv) > 1 else "/usr/share/plaso/winevt-rc.db"
+if not os.path.exists(db):
+    sys.exit("no " + db)
+def busy():
+    for p in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            if b"psort" in open(p, "rb").read():
+                return True
+        except OSError:
+            pass
+con = sqlite3.connect(db)
+if con.execute("SELECT count(*) FROM sqlite_master WHERE name LIKE 'intact_%'").fetchone()[0] == 3:
+    print("there")
+elif busy():
+    print("busy")
+else:
+    con.isolation_level = None
+    con.execute("BEGIN IMMEDIATE")
+    for name, on in (("intact_string", "winevtrc_message_string(_message_table_identifier, message_identifier)"),
+                     ("intact_mapping", "winevtrc_message_string_mapping(provider_identifier, message_identifier)"),
+                     ("intact_table", "winevtrc_message_table(_message_file_identifier)")):
+        con.execute("CREATE INDEX IF NOT EXISTS " + name + " ON " + on)
+    con.execute("COMMIT")
+    print("added")
+"""
+
+
+def _speed_up_event_texts(log):
+    """Best effort: without the indexes the import is slow, never wrong. Done before
+    each import because a new worker container starts without them."""
+    try:
+        r = subprocess.run(["docker", "exec", "-i", "intact_timesketch_worker", "python3", "-"],
+                           input=_EVENT_TEXT_INDEX, capture_output=True, text=True, timeout=60)
+        said = (r.stdout or r.stderr).strip().splitlines()[-1:] or ["no answer"]
+    except Exception as e:
+        said = [str(e)]
+    if said[0] == "added":
+        log("Windows event texts: index added, the import is faster")
+    elif said[0] != "there":
+        log(f"Windows event texts: no index this time ({said[0][:200]}); the import can be slower")
+
+
 def import_to_timesketch(plaso_file, sketch_name, timeline_name, timesketch_config, logger=None, sketch_id=None, wait_timeout=10000, run_id=None):
     """Import Plaso file to Timesketch using direct Python API.
 
@@ -639,6 +689,7 @@ def import_to_timesketch(plaso_file, sketch_name, timeline_name, timesketch_conf
         # Step 4: Upload .plaso file directly using ImportStreamer
         log("Step 4/5: Uploading .plaso file to Timesketch...")
         log("(Timesketch workers will handle psort processing internally)")
+        _speed_up_event_texts(log)
 
         upload_start_time = time.time()
 
