@@ -1564,6 +1564,9 @@ behaviour:
   web-blind-write:  {refused: 20, severity: medium}         # fewer refused: low
   web-file-taken:   {severity: medium, severity_database: high}   # an address that did nothing else: low; a database copy: medium
   web-much-taken:   {bytes: 50000000, window_s: 3600, severity: medium}   # only an address that attacked the site
+  web-flood:        {requests: 20000, times_more: 20, window_s: 3600, severity: medium, severity_after_attack: high}   # one page, against the next client of it
+  web-block-evaded: {refused: 100, calls: 20, addresses: 3, window_s: 7200, severity: medium}   # new addresses with the browser name of a refused one
+  record-walk:      {in_order: 30, gap_s: 600, first: 10, severity: medium}   # the log of a program: records 1, 2, 3 ... of one kind
   dns-ptr-sweep:    {lookups: 100, window_s: 600, severity: medium}
   mail-look-alike:  {known_mails: 20, times_more: 5, severity: medium}   # a sender's domain that reads like a well known one
   new-network:      {days: 3, travel_share: 0.5, others: 2, severity: medium}   # an act that a rule names, from a network the account never used on `days` earlier days

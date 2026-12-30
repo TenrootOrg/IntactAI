@@ -95,7 +95,10 @@ fn _detect_columns<'p>(py: Python<'p>, rows: &Bound<'p, PyAny>, sample: usize) -
 fn _normalize<'p>(py: Python<'p>, rows: &Bound<'p, PyAny>, mapping: &Bound<'p, PyDict>, scales: Option<&Bound<'p, PyDict>>)
     -> PyResult<(Bound<'p, PyList>, usize, Bound<'p, PyDict>)> {
     let (rows, mapping, mut scales, mut errors) = (rows_from(rows)?, Mapping::from_row(&row_from(mapping)?), scales_from(scales)?, 0);
-    let out = py.detach(|| normalize(rows, &mapping, &mut errors, &mut scales));
+    let out = py.detach(|| {
+        let days = normalize::day_order(&rows, &mapping).days();
+        normalize(rows, &mapping, days, &mut errors, &mut scales)
+    });
     let scales = Row(scales.iter().map(|(k, s)| (k.clone(), scale_val(s))).collect());
     Ok((items_to(py, &out)?, errors, row_to(py, &scales)?))
 }

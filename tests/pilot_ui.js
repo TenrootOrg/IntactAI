@@ -21,7 +21,7 @@ w.fetch=async (url,opt={})=>{
     url.endsWith('/chat/files')?{files:[{status:'added'}]}:
     url.endsWith('/chat')?{me:'analyst',messages:[],vision:'codex-subscription'}:url.endsWith('/intake')?{pending:true,questions:[{id:'noticed',text:'What happened?'},{id:'scope',text:'Where?'}]}:
     url.includes('org_questions')?{open:1,questions:1,requests:0}:url.includes('/import')?{answered:1,rows:2,kept_yours:0,changed_since:0}:{};
-  return {ok:true,json:async()=>data,text:async()=>'<script type="application/json" id="intact-answers">'+
+  return {ok:true,headers:{get:()=>null},json:async()=>data,text:async()=>url.includes('text=1')?'1. Expected?':'<script type="application/json" id="intact-answers">'+
     JSON.stringify({questions:[{id:'q',question:'Expected?',kind:'yes_no',finding_ids:['f']}]})+'</script>'};
 };
 const script=html.split('<script>\n').at(-1).split('</script>')[0];
@@ -38,15 +38,16 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   const file=new w.File(['example'],'screenshot.png',{type:'image/png'});
   w.p.stage('a',[file]);
   assert.equal($('#draftFiles img').alt,'screenshot.png');
-  assert.equal($('#reviewImage').checked,false);
+  assert.equal($('#reviewImage').checked,true);
   $('#draftFiles button').click();
   assert.equal($('#draftFiles img'),null);
   w.p.stage('a',[file]);
   assert.ok(!calls.some(([url])=>url.endsWith('/chat/files')));
   $('#q').value='Monday maintenance on WS-07';
-  $('#reviewImage').checked=true;
-  w.p.capability('a','codex-subscription');
-  assert.equal($('#reviewImage').checked,true);
+  $('#reviewImage').click();
+  w.p.stage('a',[]);                                                    // drawn again: a "no" stays a "no"
+  assert.equal($('#reviewImage').checked,false);
+  $('#reviewImage').click();
   assert.ok(w.p.send('a'));
   await tick();
   const sent=calls.filter(([url])=>url.endsWith('/chat/files'));
@@ -88,8 +89,33 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   assert.equal(w.document.querySelectorAll('[data-do=apply]').length,1);
   $('[data-do=apply]').click();
   assert.ok(!calls.some(([url])=>url.includes('decide')));
+  // the window asks for the search of the files by itself, and offers no empty groups
+  const asks=()=>calls.filter(([url,opt])=>url.includes('/timeline/questions?')&&opt.method==='POST').map(([url])=>url);
+  assert.ok(asks().some(u=>u.includes('lang=en')&&!u.includes('quick')));
+  assert.ok(!/\(0\)/.test($('dialog section').textContent));
+  // one page: first Intact prepares the questions, then the buttons
+  await tick();
+  assert.ok(!$('.orgSend').hidden&&$('.orgWait').hidden);
+  {
+    const before=w.fetch, later=w.setTimeout; let ready=false;
+    w.setTimeout=(fn,ms)=>later(fn,ms===3000?20:ms);
+    w.fetch=async (url,opt)=>url.includes('/timeline/questions?')&&!url.includes('quick')&&!ready
+      ?{ok:true,status:202,json:async()=>({job:'j1',stage:'Reading case data',seconds:16})}:before(url,opt);
+    $('#orgLang').onchange(); await tick();
+    assert.ok($('.orgSend').hidden&&/analyzes the full case.*0m 16s/s.test($('.orgWait').textContent)&&!/Reading case data/.test($('.orgWait').textContent));
+    ready=true; await new Promise(r=>later(r,80));
+    assert.ok(!$('.orgSend').hidden&&$('.orgWait').hidden);
+    w.fetch=before; w.setTimeout=later;
+  }
+  let copied; w.ClipboardItem=class{constructor(o){this.o=o;}};
+  Object.defineProperty(w.navigator,'clipboard',{value:{write:async([x])=>{copied=await (await x.o['text/plain']).text();}},configurable:true});
+  w.Blob=Blob; w.toast=()=>{};
+  $('#orgLang').value='he';$('#orgLang').onchange();
+  $('#orgCopy').click();await tick();
+  assert.equal(copied,'1. Expected?');
+  assert.ok(asks().some(u=>u.includes('lang=he')&&u.includes('quick=1')&&u.includes('text=1')));
   $('#pilotAnswer').click();await tick();
-  assert.ok(calls.some(([url,opt])=>url.includes('/timeline/questions?background=1')&&opt.method==='POST'));
+  assert.ok(calls.some(([url,opt])=>url.includes('/timeline/questions?')&&url.includes('quick=1')&&opt.method==='POST'));
   $('#pilotPreview').click();
   assert.ok(!calls.some(([url])=>url.includes('/import')));
   $('input[value=unknown]').click(); $('#pilotPreview').click(); await tick();
@@ -109,9 +135,9 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
     assert.ok(url.includes('job=test'));
     return {ok:true,status:200,headers:{get:()=>null},blob:async()=>new Blob(['<script id="intact-answers">'])};
   };
-  w.qDownload(null,$('dialog a.dlbtn').href);
+  w.qDownload(null,'/api/cases/a/timeline/questions?lang=en');
   await tick();
-  assert.ok($('dialog footer').textContent.includes('Reviewing group 2'));
+  assert.ok($('#pilotExport').textContent.includes('Reviewing group 2'));
   await new Promise(r=>setTimeout(r,60));
   assert.equal(saved,1);
   assert.ok($('#pilotExport button').textContent.includes('Download'));

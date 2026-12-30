@@ -108,8 +108,11 @@ impl Gunzip {
             }
             let input = self.fill()?;
             let (i, o) = (self.z.total_in(), self.z.total_out());
-            let got = self.z.decompress(&self.buf[self.at..self.end], out, FlushDecompress::None)
-                .map_err(|e| Fail::Zlib(format!("Error -3 while decompressing data: {}", e.message().unwrap_or("invalid data"))))?;
+            let got = self.z.decompress(&self.buf[self.at..self.end], out, FlushDecompress::None);
+            // What came out in front of the damage is given first: the next call gets the same error, with nothing.
+            let got = if self.z.total_out() > o { got.unwrap_or(Status::Ok) } else {
+                got.map_err(|e| Fail::Zlib(format!("Error -3 while decompressing data: {}", e.message().unwrap_or("invalid data"))))?
+            };
             let (used, n) = ((self.z.total_in() - i) as usize, (self.z.total_out() - o) as usize);
             self.at += used;
             self.crc.update(&out[..n]);

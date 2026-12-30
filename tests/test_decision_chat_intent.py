@@ -88,6 +88,14 @@ class Grounding(unittest.TestCase):
                                                      verdict_hint="benign"))
 
 
+    def test_it_is_a_word_and_IT_is_a_department(self):
+        g = types.SimpleNamespace(entities={}, findings=[
+            Finding(id="log", title="SIGMA: Security Eventlog Cleared on WS1", severity="high", confidence="high", summary="")])
+        for said, who in (("the eventlog cleared is the real attack. Set it to true positive.", "other"),
+                          ("the eventlog cleared was our IT", "it_admin"), ("the eventlog cleared: IT, expected", "it_admin")):
+            self.assertEqual(who, llm_sim.detect_disposition(g, said)["attribution"], said)
+
+
 class EntityEstimate(unittest.TestCase):
     """"How likely is kobi malicious?" gets the decision model's number for the account it names —
     and nothing at all when the model is off, the question is not about risk, the name

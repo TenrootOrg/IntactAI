@@ -273,7 +273,7 @@ fn aws_name(k: &str) -> Option<&'static str> {
         "eventsource" | "event.provider" => "eventSource",
         "eventtime" => "eventTime",
         "awsregion" | "cloud.region" => "awsRegion",
-        "sourceipaddress" | "source.address" => "sourceIPAddress",
+        "sourceipaddress" | "source.address" | "source.ip" => "sourceIPAddress",
         "useragent" | "user_agent.original" => "userAgent",
         "errorcode" | "aws.cloudtrail.error_code" => "errorCode",
         "errormessage" | "aws.cloudtrail.error_message" => "errorMessage",
@@ -281,17 +281,17 @@ fn aws_name(k: &str) -> Option<&'static str> {
         "responseelements" => "responseElements",
         "useridentity" => "userIdentity",
         "recipientaccountid" | "aws.cloudtrail.recipient_account_id" => "recipientAccountId",
-        "eventtype" => "eventType",
+        "eventtype" | "aws.cloudtrail.event_type" => "eventType",
         "additionaleventdata" => "additionalEventData",
         "useridentitytype" | "aws.cloudtrail.user_identity.type" => "userIdentity.type",
         "useridentityarn" | "aws.cloudtrail.user_identity.arn" => "userIdentity.arn",
         "useridentityaccountid" => "userIdentity.accountId",
         "useridentityprincipalid" => "userIdentity.principalId",
         "useridentityusername" => "userIdentity.userName",
-        "useridentityaccesskeyid" => "userIdentity.accessKeyId",
+        "useridentityaccesskeyid" | "aws.cloudtrail.user_identity.access_key_id" => "userIdentity.accessKeyId",
         "useridentityinvokedby" => "userIdentity.invokedBy",
         "sessionissuertype" => "userIdentity.sessionContext.sessionIssuer.type",
-        "sessionissuerarn" => "userIdentity.sessionContext.sessionIssuer.arn",
+        "sessionissuerarn" | "aws.cloudtrail.user_identity.session_context.session_issuer.arn" => "userIdentity.sessionContext.sessionIssuer.arn",
         "sessionissuerusername" => "userIdentity.sessionContext.sessionIssuer.userName",
         _ => return None,
     })
@@ -384,7 +384,9 @@ fn aws_columns(raw: &Row, more: &Row) -> Result<Option<Row>, Raised> {
         for (k, v) in row.iter().filter(|(_, v)| !matches!(v, Val::Null) && v.as_str() != Some("")) {
             let to = match k.strip_prefix("aws.cloudtrail.flattened.request_parameters.") {
                 Some(rest) => Some(format!("requestParameters.{rest}")),
-                None => aws_name(k).map(String::from),
+                None => k.strip_prefix("aws.cloudtrail.flattened.additional_eventdata.").map(|rest| format!("additionalEventData.{rest}"))
+                    .or_else(|| k.strip_prefix("aws.cloudtrail.flattened.response_elements.").map(|rest| format!("responseElements.{rest}")))
+                    .or_else(|| aws_name(k).map(String::from)),
             };
             if let Some(to) = to.filter(|t| !row.has(t)) {
                 new.set_default(to, v.clone());
@@ -404,6 +406,21 @@ fn aws_columns(raw: &Row, more: &Row) -> Result<Option<Row>, Raised> {
         }
     }
     Ok((row.has("eventName") && row.has("eventSource")).then_some(row))
+}
+
+/// CloudTrail that Elastic keeps: the record under AWS' own names beside Elastic's, so that the whole reader knows it, not
+/// only a rule. Its "event.provider" and "event.code" are also names of a Windows event.
+pub fn elastic_cloudtrail(r: &mut Row) {
+    let aws = r.get("event.provider").and_then(Val::as_str).is_some_and(|p| p.ends_with(".amazonaws.com")) || r.text("event.dataset") == "aws.cloudtrail";
+    if !aws || r.has("eventName") {
+        return;
+    }
+    let Ok(Some(own)) = aws_columns(r, &Row::new()) else { return };
+    let at = r.get("@timestamp").cloned();
+    own.0.into_iter().for_each(|(k, v)| r.set_default(k, v));
+    if let Some(at) = at {
+        r.set_default("eventTime", at);
+    }
 }
 
 /// `_network`: the facts of a firewall, VPN or web application firewall row, added to `out`; a line of the

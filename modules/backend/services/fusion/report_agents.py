@@ -44,6 +44,13 @@ OUTSIDE_GOAL = ("Check the detections that no attack story holds: is any of them
 _ABOUT = ("Write about the case, not about the tools, the notes or the story's rating. An empty lookup is no fact: say once, under "
           "UNKNOWN, what is missing.")
 
+# No detection, but there are files: the report and the questionnaire looked at nothing (2026-12-30).
+DATA_GOALS = {
+    "D1": "No rule found anything in the attached files. Who changed what in them: list the accounts that are people, what each one "
+          "created, changed or deleted, and which of these changes is not normal beside the others of its kind.",
+    "D2": "No rule found anything in the attached files. Which values are not normal: the largest and smallest amounts, quantities and "
+          "counts, one thing with very different values, and who is behind each of them."}
+
 PLAN_SYSTEM = (
     "You are the LEAD investigator of a DFIR case. A report is written after your helpers finish. `units` are the "
     "parts of the case, each goes to one helper; `shared` lists what the same account, address or host connects.\n"
@@ -53,13 +60,15 @@ PLAN_SYSTEM = (
     '"helpers":[{{"role":"<role id>","goal":"<a question that spans units>","tools":["<tool>"],'
     '"focus":{{"hosts":[],"start":"","end":"","values":[]}}}}]}}\n'
     "At most {n} entries in `helpers`: only for what no unit answers alone -- how the attacker got in, what one "
-    "address or account did across units, what was read, changed or taken, what evidence is missing.")
+    "address or account did across units, what was read, changed or taken. `files` are the attached files of the case. A goal "
+    "names the missing piece, your idea of what happened there and what would prove it.")
 
 REVIEW_SYSTEM = (
     "You are the LEAD investigator of a DFIR case. `notes` are what your helpers found; `links` are values that "
     "several notes name -- the only proof that two notes belong together.\n" + agents._RULES + "\n\n"
-    "Reply with EXACTLY ONE JSON object, nothing else. EITHER one more round, only for a gap that changes the "
-    "conclusion and that a narrow lookup can close (at most {n}):\n"
+    "Reply with EXACTLY ONE JSON object, nothing else. EITHER one more round (at most {n}): for each missing piece that "
+    "changes the story and that `files` or another tool can show. What you would write in `open` is such a piece, unless a "
+    "note says that it was searched for:\n"
     '{{"helpers":[{{"role":"<role id>","goal":"<one narrow question>","tools":["<tool>"],'
     '"focus":{{"hosts":[],"start":"","end":"","values":[]}}}}]}}\n'
     "OR your view of the case, for the writer of the report:\n"
@@ -180,13 +189,13 @@ def _brief(u, links, plan) -> dict:
     p = plan if isinstance(plan, dict) else {}
     role = p.get("role") if p.get("role") in agents.ROLES else ("scope" if u["id"] == "OUT" else "")
     goal = str(p.get("goal") or "").strip()[:500]
-    base = OUTSIDE_GOAL if u["id"] == "OUT" else GOAL
+    base = DATA_GOALS.get(u["id"]) or (OUTSIDE_GOAL if u["id"] == "OUT" else GOAL)
     part = u.get("outside") or {"piece_of_story": u.get("piece"), "story_rated": u.get("strength"), "steps": u["steps"],
                                 "also_in_other_parts": {v: i for v, i in links.items() if u["id"] in i}}
     times = sorted(str(x["time"]) for x in u["steps"] if x.get("time"))
     return {"unit": u, "goal": (goal + "\n" if goal else "") + base + "\nGive the finding ids you used as evidence. " + _ABOUT + "\nPART: "
             + json.dumps(part, default=str), "label": goal or base, "role": role,
-            "tools": list(dict.fromkeys([*(agents.ROLES[role][2] if role else ()), "search", "evidence", "pivot", "logs", "count", "raw_query"])),
+            "tools": list(dict.fromkeys([*(agents.ROLES[role][2] if role else ()), "search", "evidence", "pivot", "logs", "read_file", "table", "count", "raw_sources", "raw_query"])),
             "focus": {"hosts": sorted({h for x in u["steps"] for h in x["hosts"] if not str(h).startswith("+")})[:10],
                       "start": times[0] if times else "", "end": times[-1] if times else "", "values": u["values"][:10]}}
 
@@ -250,10 +259,11 @@ def _save(case_id, new) -> None:
             list({**{k: v for k, v in (cur if isinstance(cur, dict) else {}).items() if k not in new}, **new}.items())[-NOTES_KEPT:]))
 
 
-def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, should_continue=None):
+def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, should_continue=None, for_questions=False):
     """The notebook {"notes", "links", "view", "open", "not_reached", "seen"}, or None when there is nothing to look up."""
     say = lambda title, level, text: llm_sim._case_event(case_id, title, level, text)      # noqa: E731
-    if _details(case_id).get("graph_only"):
+    # (Questions do: a file that was added later can answer one.)
+    if _details(case_id).get("graph_only") and not (for_questions and llm_sim._files_of(case_id)):
         # An imported case brings no raw rows. The helpers then found nothing to confirm an attack with, and the
         # report called a real one "not established" (2026-12-27).
         say("Report · no investigation", "info", "This case was imported without its raw data. The report is written from the detections.")
@@ -263,10 +273,15 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     parts = units(sp, size, {k: pic[k] for k in ("attacker_only_detections_outside_the_stories",
                                                  "attack_technique_rules_set_aside_as_routine") if pic.get(k)}, graph)
     if not parts:
+        rows = [f for f in llm_sim._files_of(case_id) if f.get("rows")]
+        key = hashlib.sha1(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()[:16]
+        parts = [{"id": i, "story": None, "key": f"{i}:{key}", "steps": [], "values": [], "outside": {"files": rows}} for i in DATA_GOALS] if rows else []
+    if not parts:
         return None
     most = size["helpers"] * 4
     parts, late = parts[:most], [u["id"] for u in parts[most:]]
-    links, seen = shared(parts), _known(graph)
+    links, seen, files = shared(parts), _known(graph), llm_sim._files_of(case_id)
+    investigate._enrich_mask_from_result(mask, files)
     seen |= _said(json.dumps(parts, default=str))
 
     def heard(fn):
@@ -278,7 +293,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     # A report changes nothing in the case: no helper gets `propose`.
     reg = {n: (heard(fn), what) for n, (fn, what) in agents.tools().items() if n != "propose"}
     tool_list = "\n".join(f"  {n}: {what}" for n, (_f, what) in reg.items())
-    legend = llm_sim._MASK_IDENTITY_LEGEND if mask else ""
+    legend = llm_sim._mask_legend(mask) if mask else ""
     steer = ("\n\n## OPERATOR CONTEXT — treat as ground truth:\n" + llm_sim._mask_human(master_prompt.strip(), mask)) if master_prompt else ""
     # The settings and the steering are part of a note: another model, or another focus, investigates again.
     who = hashlib.sha1(f"{llm_sim._config_id(llm_sim._agentic_cfg())}|{master_prompt or ''}".encode()).hexdigest()[:8]
@@ -337,7 +352,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     if todo:
         try:
             plan = ask(PLAN_SYSTEM.format(roles=agents._roles_text(), tools=tool_list, n=2),
-                       {"units": [{k: u.get(k) for k in ("id", "piece", "strength", "steps", "outside") if u.get(k)} for u in todo], "shared": links})
+                       {"units": [{k: u.get(k) for k in ("id", "piece", "strength", "steps", "outside") if u.get(k)} for u in todo], "shared": links, "files": files})
         except llm_sim.GenerationStopped:
             raise
         except Exception as e:                             # noqa: BLE001 -- each part has its standard question
@@ -366,7 +381,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
         for last in (False, True):
             try:
                 view = ask(REVIEW_SYSTEM.format(n=0 if last else size["helpers"], tools=tool_list) + ("\nThere is no further round: give your view." if last else ""),
-                           {"notes": _fit([{"id": n["id"], "question": n["question"], "found": n["masked"]} for n in notes], size), "links": named()})
+                           {"notes": _fit([{"id": n["id"], "question": n["question"], "found": n["masked"]} for n in notes], size), "links": named(), "files": files})
             except llm_sim.GenerationStopped:
                 raise
             except Exception as e:                         # noqa: BLE001 -- the notes stand without the lead's view
@@ -386,6 +401,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
         first = [n["text"] for n in notes if n["id"] in ids]
         _save(case_id, {f"{who}:view:" + hashlib.sha1("|".join(sorted(first)).encode()).hexdigest()[:16]: {
             "view": view, "more": [{k: n[k] for k in ("id", "text", "question", "values", "story")} for n in notes if n["id"] not in ids]}})
+    investigate.keep_row_names(case_id, mask)
     links = named()
     say("Report · investigation finished", "success", f"{len(notes)} note(s), {len(links)} value(s) connect them")
     return {"notes": notes, "links": links, **view, "not_reached": late, "seen": seen}

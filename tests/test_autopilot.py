@@ -361,6 +361,12 @@ class CollectionCards(unittest.TestCase):
         self.assertEqual(proposed[0][2]["origin"], autopilot.ORIGIN)
         self.assertEqual([c["status"] for c in out], ["pending"])
 
+    def test_memory_is_a_card_for_each_machine_once(self):
+        gap = {"system": [{"id": h, "how": {"action": "containment_collect_memory", "args": {"host": h}}} for h in ("WS-1", "WS-2")]}
+        with mock.patch.object(self.__class__, "GAP", gap):
+            _, proposed = self.cards([{"action": "containment_collect_memory", "status": "rejected", "args": {"client_id": "C.1", "host": "WS-1"}}])
+        self.assertEqual([(p[0], p[1]["host"]) for p in proposed], [("containment_collect_memory", "WS-2")])
+
     def test_never_proposed_twice_and_a_no_is_respected(self):
         args = self.GAP["system"][0]["how"]["args"]
         for status in ("pending", "rejected", "applied"):

@@ -373,7 +373,11 @@ pub fn ts_text(v: &str) -> Option<String> {
     if let Some(t) = quick(s) {
         return Some(t);
     }
-    let (named, dated);
+    let (named, dated, kibana);
+    if s.contains(" @ ") {                             // Dec 10, 2026 @ 08:00:00.000
+        kibana = s.replacen(" @ ", " ", 1);
+        s = &kibana;
+    }
     if let Some(t) = s.strip_suffix("(UTC)") {      // a decoy machine: 2024-06-19 11:02:03 (UTC)
         named = format!("{t}UTC");
         s = &named;
@@ -546,7 +550,8 @@ pub fn syslog_ts(header: &str) -> Option<String> {
     yearless(MONTHS.get(usize::try_from(parse_int(c.get(1)?)? - 1).ok()?)?, c.get(2)?, c.get(3)?)
 }
 
-lazy_re!(LINE_ISO, r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?");
+// With the zone that is written behind the seconds: a line at 10:00:00+03:00 is not from 10:00 UTC.
+lazy_re!(LINE_ISO, r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2})(?:(:\d{2})(?:[.,]\d{1,9})?(?:(Z)\b| ?([+-](?:0\d|1[0-4]):?(?:00|15|30|45))| \(?([A-Z]{3,4})\b)?)?");
 lazy_re!(LINE_SLASH, r"\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}");        // Go, nginx
 // Forms of one product each, at the start of its lines: WebLogic, the DHCP server of Windows, MySQL 5.6, Sophos UTM, Mosquitto
 lazy_re!(LINE_OWN, concat!(r"####<([A-Z][a-z]{2} \d{1,2}, \d{4},? \d{1,2}:\d\d:\d\d[^>]{0,20})>|\d{1,5},(\d\d/\d\d/\d\d,\d\d:\d\d:\d\d),|",
@@ -561,18 +566,32 @@ lazy_re!(NAMED_TIME, r"^\W{0,3}(\d{1,2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2}|[A
 lazy_re!(LINE_SESSION, concat!(r"(?:Incoming|Outgoing)\s+(\d{4}-\d\d-\d\d), (\d\d:\d\d)\b|[A-Z_]{3,20}\|(\d\d)/(\d\d)/(\d{4}) (\d\d:\d\d:\d\d)[.\d]*\||",
     r"\d{6,12}\t[^\t]*\t(\d\d)-(\d\d)-(\d{4}) (\d\d:\d\d:\d\d)\t"));
 
+// Progress OpenEdge writes year, month and day in this order: [26/12/14@22:48:22.942+0000] P-3025610 T-3025610 1 4GL ...
+lazy_re!(LINE_AT, r"\[(\d\d)/(\d\d)/(\d\d)@(\d\d:\d\d:\d\d)(?:\.\d{1,6})?([+-]\d{4})\]");
+
 /// `_line_ts`
 pub fn line_ts(line: &str) -> Option<String> {
+    if line.starts_with('[') {
+        if let Some(c) = LINE_AT.begin(line) {
+            return ts_text(&format!("20{}-{}-{}T{}{}", c.get(1)?, c.get(2)?, c.get(3)?, c.get(4)?, c.get(5)?));
+        }
+    }
     if let Some(m) = NAMED_TIME.begin(line) {
         return ts_text(m.get(1)?);
     }
-    let iso = LINE_ISO.find(line);
+    let written = LINE_ISO.search(line);
+    let iso = written.as_ref().map(|c| (c.start(), c.end()));
     // An access line between other programs' lines
     if let Some(c) = CLF_TIME.search(line).filter(|c| iso.is_none_or(|(a, _)| a > c.start()) && !HEADER_BSD.is_begin(strip(line))) {
         return ts_text(c.get(1)?);
     }
-    match iso {
-        Some((a, b)) => ts_text(&line[a..b]),
+    match written {
+        Some(c) => {
+            // "10:00:00 -0500-1" and "10:00:00-08:00:05" are no zones
+            let whole = !line[c.end()..].starts_with(|x: char| x.is_ascii_digit() || matches!(x, ':' | '.' | '-'));
+            let zone = c.get(3).or_else(|| c.get(4).filter(|_| whole)).or_else(|| c.get(5).and_then(zone_name)).unwrap_or("");
+            ts_text(&format!("{}{}{zone}", c.get(1)?, c.get(2).unwrap_or("")))
+        }
         None => {
             let line = strip(line);
             if let Some(c) = LINE_SESSION.begin(line) {

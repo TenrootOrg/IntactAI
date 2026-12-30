@@ -233,8 +233,11 @@ fn reads<'v, 'a>(kinds: Kinds<'v, 'a>, window: f64, need: f64) -> Vec<(String, V
     found
 }
 
+/// For each page, how often its two busiest clients called it
+type Busiest<'v> = FxHashMap<&'v str, [usize; 2]>;
+
 /// Every check of this file for one address, and the secret files that a shared address got
-fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&'a P> + Sync), answers: &Answers) -> Res<(Vec<Item>, Vec<Seen<'v, 'a>>)> {
+fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&'a P> + Sync), answers: &Answers, busiest: &Busiest) -> Res<(Vec<Item>, Vec<Seen<'v, 'a>>)> {
     let who = src.to_text();
     let public = src.truthy() && classify(&who) == Some(Kind::Ip);
     let (single, robot) = (OnceCell::new(), OnceCell::new());
@@ -473,6 +476,33 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
                 format!("The web server sent {} MB to {who} within {} min after it attacked the web site: {}", thousands(most / 1_000_000), p.minutes("window_s")?, large.join(", "))));
         }
     }
+    // One client that calls one page all the time: codes, numbers or accounts that a program tries, or a flood. All answers can be
+    // 200 then: 4.4 million calls of one API in seven hours met no other check. Its next client made 1,500 in an hour (2026-12-30).
+    if let Some(p) = on("web-flood").filter(|_| outsider()) {
+        let (need, more, window) = (p.num("requests")?, p.num("times_more")?, p.num("window_s")?);
+        let mut pages = Groups::new();
+        for v in vs.iter().filter(|v| !STATIC.is_match(&v.1.path)) {
+            pages.push(&*v.1.page, *v);
+        }
+        for (page, mut l) in pages.1 {
+            let all: usize = l.iter().map(|v| v.1.weight).sum();
+            let other = busiest.get(page).map_or(0, |b| if b[0] == all { b[1] } else { b[0] });
+            if (all as f64) < need || (all as f64) < more * other as f64 || !lone() {
+                continue;
+            }
+            let win = longest(&mut l, window);
+            let win = &l[win];
+            let n: usize = win.iter().map(|v| v.1.weight).sum();
+            if n as f64 >= need {
+                let ok: usize = win.iter().filter(|v| v.1.ok()).map(|v| v.1.weight).sum();
+                let slowed: usize = win.iter().filter(|v| v.1.status == "429").map(|v| v.1.weight).sum();
+                out.push(row("web-flood", "One client called one page very many times", p.val(if since.is_some() { "severity_after_attack" } else { "severity" }), &members(win),
+                    vec![ip(), ("url", page.into())],
+                    format!("{who} called {page} {} times within {} min, {} answered with success, {} refused as too many. {}{}", thousands(n), p.minutes("window_s")?, thousands(ok), thousands(slowed),
+                        if other > 0 { format!("The next client called it {} times", thousands(other)) } else { "No other client called it".into() }, if since.is_some() { ". The address attacked the web site too" } else { "" })));
+            }
+        }
+    }
     let mut shared = Vec::new();
     if let Some(p) = on("web-secret-given") {
         let given: Vec<Seen> = vs.iter().filter(|v| v.1.read() && SECRET.is_match(&v.1.path) && !answers.start_page(v.1)).copied().collect();
@@ -501,6 +531,37 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
     Ok((out, shared))
 }
 
+/// The server refused an address, and new addresses go on with the same page and the same browser name. A name that
+/// others had before is a usual browser. A log can begin with the block (the server changes the file at midnight):
+/// then only this tells them from people, whose browser loads pictures and scripts too: they call nearly only that page.
+fn evaded<'a>(p: &P, groups: &[(K<'a>, Vec<Seen<'_, 'a>>)], out: &mut Vec<Item>) -> Res<()> {
+    let (refused, calls, addresses, window) = (p.num("refused")?, p.num("calls")?, p.num("addresses")?, p.num("window_s")?);
+    let agent = |v: &Seen| agents(&[*v]).pop_first().unwrap_or_default();
+    for (src, vs) in groups {
+        let no: Vec<Seen> = vs.iter().filter(|v| matches!(&*v.1.status, "429" | "403")).copied().collect();
+        let Some(last) = no.last().filter(|_| no.iter().map(|v| v.1.weight).sum::<usize>() as f64 >= refused) else { continue };
+        let (from, page, name) = (no[0].0, &*last.1.page, agent(last));
+        if !name.starts_with("Mozilla/") {                 // an app has one name on all phones, and calls one page
+            continue;
+        }
+        let same = |v: &&Seen| v.1.page == page && agent(v) == name;
+        let before = groups.iter().filter(|g| g.0 != *src && g.1[0].0 < from && g.1.iter().any(|v| v.0 < from && agent(v) == name)).count();
+        let mut new: Vec<(&Val, Vec<Seen>)> = groups.iter().filter(|g| g.0 != *src && g.1[0].0 >= from)
+            .map(|g| (g.0.0, g.1.iter().filter(|v| v.0 <= from + window).filter(same).copied().collect::<Vec<Seen>>(), g.1.iter().filter(|v| v.0 <= from + window).count()))
+            .filter(|x| x.1.len() as f64 >= calls && x.1.len() * 10 >= x.2 * 9).map(|x| (x.0, x.1)).collect();
+        if (new.len() as f64) < addresses || new.len() <= 2 * before {
+            continue;
+        }
+        new.sort_by_key(|x| std::cmp::Reverse(x.1.len()));
+        let win: Vec<Seen> = new.iter().flat_map(|x| x.1.iter().copied()).collect();
+        let who: Vec<_> = new.iter().map(|x| x.0.to_text()).collect();
+        out.push(row("web-block-evaded", "New addresses went on after the server refused one", p.val("severity"), &members(&win), vec![("src_ip", src.0.clone()), ("ips", list(&who, 50)), ("url", page.into())],
+            format!("The server refused {} {} times. After that, {} new addresses called {page} {} times with the same browser name: {}", src.0.to_text(), thousands(no.len()), thousands(new.len()), thousands(win.len()),
+                who.iter().take(8).map(|w| &**w).collect::<Vec<_>>().join(", "))));
+    }
+    Ok(())
+}
+
 /// `run`: every check of this file
 pub(super) fn run<'a>(rows: &Rows<'a>, on: &(dyn Fn(&str) -> Option<&'a P> + Sync)) -> Res<Vec<Item>> {
     let visits: Vec<(&'a Val, f64, Visit<'a>)> = rows.par_iter().enumerate().filter_map(|(i, (r, t))| {
@@ -513,11 +574,23 @@ pub(super) fn run<'a>(rows: &Rows<'a>, on: &(dyn Fn(&str) -> Option<&'a P> + Syn
         groups.push(K::of(src)?, (*t, v));
     }
     let answers = Answers::new(visits.iter().map(|v| &v.2));
+    let mut calls: FxHashMap<(&str, usize), usize> = FxHashMap::default();
+    for (i, (_, vs)) in groups.1.iter().enumerate() {
+        vs.iter().for_each(|v| *calls.entry((&*v.1.page, i)).or_default() += v.1.weight);
+    }
+    let mut busiest = Busiest::default();
+    for ((page, _), n) in calls {
+        let b = busiest.entry(page).or_default();
+        if n > b[0] { *b = [n, b[0]] } else { b[1] = b[1].max(n) }
+    }
     let got: Vec<Res<_>> = groups.1.par_iter_mut().map(|(src, vs)| {
         by_time(vs);
-        one(src.0, vs, on, &answers)
+        one(src.0, vs, on, &answers, &busiest)
     }).collect();
     let (mut out, mut shared) = (Vec::new(), Groups::new());
+    if let Some(p) = on("web-block-evaded") {
+        evaded(p, &groups.1, &mut out)?;
+    }
     for l in got {
         let (items, given) = l?;
         out.extend(items);

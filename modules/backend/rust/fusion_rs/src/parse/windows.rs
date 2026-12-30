@@ -315,6 +315,24 @@ fn writer(channel: &str, eid: &str) -> Option<&'static str> {
     }
 }
 
+/// The provider of an event of which only the number and the text are known. Two providers can use the same number: the text decides.
+fn author(id: &str, text: &str) -> Option<&'static str> {
+    let first = text.lines().map(strip).find(|l| !l.is_empty()).unwrap_or("");
+    let starts = |l: &[&str]| l.iter().any(|w| first.starts_with(w));
+    Some(match id {
+        "1102" if starts(&["The audit log was cleared"]) => "Microsoft-Windows-Eventlog",
+        "104" if first.contains("log file was cleared") => "Microsoft-Windows-Eventlog",
+        "7045" if starts(&["A service was installed in the system"]) => "Service Control Manager",
+        "7036" | "7040" if starts(&["The "]) && first.contains(" service ") => "Service Control Manager",
+        "4104" if starts(&["Creating Scriptblock text"]) => "Microsoft-Windows-PowerShell",
+        "4103" if starts(&["CommandInvocation(", "ParameterBinding("]) => "Microsoft-Windows-PowerShell",
+        "1006" | "1007" | "1116" | "1117" | "5001" | "5007" if first.contains("Defender") => "Microsoft-Windows-Windows Defender",
+        _ if text.contains("UtcTime:") && text.contains("RuleName:") => "Microsoft-Windows-Sysmon",
+        _ if id.len() == 4 && id.starts_with(['4', '5']) && (text.contains("Security ID:") || text.contains("Account Name:")) => "Microsoft-Windows-Security-Auditing",
+        _ => return None,
+    })
+}
+
 /// What to add to this row, empty when it is no Windows event or has its fields already
 fn one(r: &Row, names: &mut Names) -> Row {
     let val = |k: &str| r.get(k).cloned().unwrap_or(Val::Null);
@@ -360,6 +378,16 @@ fn one(r: &Row, names: &mut Names) -> Row {
     }
     if more.is_empty() && yes("ProviderName") && there("Id") && r.has("Message") {      // Get-WinEvent
         put(&mut more, &[("EventID", "Id"), ("Provider_Name", "ProviderName"), ("Channel", "LogName"), ("Computer", "MachineName"), ("Message", "Message")]);
+    }
+    if more.is_empty() && there("Id") && !r.has("ProviderName") && (r.has("TimeCreated") || r.has("LevelDisplayName")) {
+        // Get-WinEvent with a few columns only: the text of the event says who wrote it
+        if let Some(by) = author(strip(&val("Id").to_text()), &val("Message").to_text()) {
+            put(&mut more, &[("EventID", "Id"), ("Channel", "LogName"), ("Computer", "MachineName"), ("Message", "Message")]);
+            more.set("Provider_Name", by.into());
+        }
+    }
+    if more.is_empty() && yes("Channel") && there("EventID") && yes("SourceName") && yes("message") && !r.has("EventData") {      // Graylog
+        put(&mut more, &[("EventID", "EventID"), ("Provider_Name", "SourceName"), ("Channel", "Channel"), ("Message", "message")]);
     }
     if more.is_empty() && yes("log_name") && there("event_id") && yes("source_name") {  // Winlogbeat up to version 6
         put(&mut more, &[("EventID", "event_id"), ("Provider_Name", "source_name"), ("Channel", "log_name"), ("Computer", "computer_name")]);
@@ -634,6 +662,36 @@ fn intune(rows: &mut [Row]) {
     });
 }
 
+/// The sign-ins that the Entra portal saves as CSV, under the names of Microsoft Graph
+fn entra(rows: &mut [Row]) {
+    const NAMES: [(&str, &str); 11] = [("userPrincipalName", "Username"), ("userDisplayName", "User"), ("appDisplayName", "Application"), ("clientAppUsed", "Client app"),
+        ("ipAddress", "IP address"), ("resourceDisplayName", "Resource"), ("userAgent", "User agent"), ("status.errorCode", "Sign-in error code"),
+        ("status.failureReason", "Failure reason"), ("authenticationRequirement", "Authentication requirement"), ("conditionalAccessStatus", "Conditional Access")];
+    let is = |r: &Row| r.has("Sign-in error code") && r.has("Username") && r.has("Application");
+    if !rows.iter().take(50).any(is) {
+        return;
+    }
+    rows.par_iter_mut().with_min_len(64).filter(|r| is(r)).for_each(|r| {
+        for (graph, portal) in NAMES {
+            let v = strip(&text(r.get(portal))).to_string();
+            let v = match (graph, v.as_str()) {
+                ("status.errorCode", "" | "None") if text(r.get("Status")) == "Success" => "0".into(),
+                ("conditionalAccessStatus", "Not Applied") => "notApplied".into(),
+                ("conditionalAccessStatus", _) => lower(&v),
+                ("authenticationRequirement", "Single-factor authentication") => "singleFactorAuthentication".into(),
+                ("authenticationRequirement", "Multifactor authentication") => "multiFactorAuthentication".into(),
+                _ => v,
+            };
+            if !v.is_empty() {
+                r.set_default(graph, v.into());
+            }
+        }
+        if let Some(country) = text(r.get("Location")).rsplit(',').next().map(strip).filter(|c| c.len() == 2) {
+            r.set_default("location.countryOrRegion", country.into());
+        }
+    });
+}
+
 /// The list of events of vCenter: saved from its page (Description, Task, Target, User) or by PowerCLI (FullFormattedMessage, UserName)
 fn vcenter(rows: &mut [Row], word: &(dyn Fn(&str) -> String + Sync)) {
     let has = |l: &[&str]| rows.iter().take(50).any(|r| l.iter().all(|n| r.iter().any(|(k, _)| word(k) == *n)));
@@ -651,7 +709,7 @@ fn vcenter(rows: &mut [Row], word: &(dyn Fn(&str) -> String + Sync)) {
 }
 
 /// What `one` reads, and Wazuh
-const ASKED: [&str; 14] = ["_extra1", "event_id", "StringInserts", "EventRecordID", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID",
+const ASKED: [&str; 15] = ["SourceName", "_extra1", "event_id", "StringInserts", "EventRecordID", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID",
     "action_evtlog_event_id", "winEventId"];
 
 /// `fields`: the rows, each Windows event with its fields
@@ -676,10 +734,21 @@ pub fn fields(rows: &mut [Row]) {
             more.into_iter().flatten().for_each(|(k, v)| r.set_default(k, v.into()));
         });
     }
+    // Kibana's CSV has the number under the general name, and the rules ask for the one of Windows
+    if rows.iter().take(50).any(|r| r.has("winlog.channel") && r.has("event.code") && !r.has("winlog.event_id")) {
+        rows.par_iter_mut().with_min_len(64).filter(|r| r.has("winlog.channel")).for_each(|r| {
+            for (to, from) in [("winlog.event_id", "event.code"), ("winlog.provider_name", "event.provider")] {
+                if let Some(v) = r.get(from).filter(|v| v.truthy()).cloned() {
+                    r.set_default(to, v);
+                }
+            }
+        });
+    }
     table(rows, &word);
     vcenter(rows, &word);
     salesforce(rows);
     intune(rows);
+    entra(rows);
     if rows.iter().take(50).any(|r| log_of(r).is_some()) {
         rows.par_iter_mut().with_min_len(64).for_each(|r| {
             if let Some((channel, by)) = log_of(r) {

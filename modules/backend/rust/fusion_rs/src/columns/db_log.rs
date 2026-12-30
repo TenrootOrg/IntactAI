@@ -284,7 +284,7 @@ pub fn facts(row: &Row) -> Row {
 }
 
 pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> C) -> Row {
-    let ours = |n: &str| LINE.contains(&n) || STATEMENT.contains(&n) || n.ends_with("request.statement") || n.ends_with("request.query") || n.contains("serverprincipalname") || n == "errorseverity";
+    let ours = |n: &str| LINE.contains(&n) || STATEMENT.contains(&n) || n.ends_with("request.statement") || n.ends_with("request.query") || n.contains("serverprincipalname") || n == "errorseverity" || n.starts_with("generaldata.") || n.starts_with("connectiondata.");
     if !cells().any(|(k, _)| ours(&norm_of(k))) {
         return Row::new();
     }
@@ -302,6 +302,16 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
         let db = if kind.contains("mysql") || q(&["queryid"]).is_some() { "mysql" } else if kind.contains("sqlserver") { "sqlserver" } else { "postgresql" };
         return done(db, Said { user: q(&["user", "serverprincipalname"]), name: q(&["database", "databasename"]), client: q(&["ip", "clientip"]),
                                sql: q(&["statement", "query"]).unwrap_or_default(), ..Default::default() });
+    }
+    // MySQL's own audit log as JSON
+    if let (Some(class), Some(_)) = (get("class").filter(|_| get("connectionid").is_some()), first(&["account.user", "login.user"])) {
+        let failed = !matches!(all(&["connectiondata.status"]).as_str(), "" | "0");
+        let event = match (&*class.to_text(), &*all(&["event"])) {
+            ("connection", "connect") => if failed { "login-failed" } else { "login" },
+            _ => "",
+        };
+        return done("mysql", Said { event, user: g(&["login.user", "account.user"]), name: g(&["connectiondata.db", "tableaccessdata.db"]), client: g(&["login.ip", "account.host"]),
+                                    sql: all(&["generaldata.query", "tableaccessdata.query"]), ..Default::default() });
     }
     let who = first(&["serverprincipalname", "serverprincipalnames", "properties.serverprincipalname"]).filter(|v| v.truthy());
     if let Some(who) = who.filter(|_| first(&["actionid", "actionname", "actionids", "actionnames", "properties.actionid", "properties.actionname"]).is_some()) {

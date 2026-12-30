@@ -114,6 +114,33 @@ class Fetch(unittest.TestCase):
         self.assertTrue(ans.startswith("On WS1"))                        # the analyst reads real names
 
 
+    def test_a_name_that_only_a_raw_row_holds_stays_hidden_in_the_next_turn(self):
+        from services.data_anonymizer import DataAnonymizer
+        from services.fusion import store
+        case, sent = {"masking": {"enabled": True}}, []
+
+        def turn(replies, history):
+            it = iter(replies)
+
+            def fake_llm(system, user, **kw):
+                sent.append(user)
+                return next(it)
+            mask = DataAnonymizer(custom_patterns=[])
+            mask._row_names = dict(case.get("mask_names") or {})
+            with mock.patch.object(llm_sim, "_real_llm", fake_llm), mock.patch.object(llm_sim, "_llm_available", return_value=True), \
+                 mock.patch.object(llm_sim, "_case_event"), mock.patch.object(llm_sim, "_log_mask_audit"), \
+                 mock.patch.object(store, "get_case", lambda cid: case), \
+                 mock.patch.object(store, "_merge_case_details", lambda cid, patch: case.update(patch)), \
+                 mock.patch.object(investigate, "_safe_tool", lambda *a: {"rows": [{"text": "account created user=svc-report by=mlevin"}]}):
+                return llm_sim.chat(_graph(), Q, history=history, full_context=True, require_llm=True, tool_case="case_1", mask=mask)
+        first = turn(['{"tool":"logs","args":{"query":"created"}}', "Username1 was created by Username2."], [])
+        self.assertIn("svc-report", first)
+        self.assertIn("mlevin", first)
+        turn(["ok"], [{"role": "user", "content": Q}, {"role": "assistant", "content": first}])
+        for text in sent:
+            self.assertNotIn("svc-report", text)
+            self.assertNotIn("mlevin", text)
+
 
 class AToolRequestIsNeverShownAsTheAnswer(unittest.TestCase):
     """A live chat answer read: {"tool":"search","args":{...}} plus one stray

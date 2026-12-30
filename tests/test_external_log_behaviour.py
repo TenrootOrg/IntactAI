@@ -514,6 +514,14 @@ class NewNetwork(unittest.TestCase):
     def parts(parts, **p):
         return [(r["n"]["user"], r["n"]["src_ip"]) for r in lib._new_networks(parts, p)]
 
+    def test_the_records_of_a_program_over_several_files(self):
+        """A program with eight processes writes eight files: each has only each eighth record."""
+        def files(ids):
+            rows = [{"n": {"ts": iso(BASE + i * 5)}, "raw": {"text": f"Incoming request: /api/model/customer/get/{n}"}} for i, n in enumerate(ids)]
+            return [r["n"]["url"] for r in lib._new_networks([rows[k::8] for k in range(8)], {})]
+        self.assertEqual(["/api/model/customer/get/"], files(range(1, 41)))
+        self.assertEqual([], files(range(5000, 5060)))
+
     def week(self, user="ann", ip="203.0.113.7", days=5):
         return [self.act(d * self.DAY, user, ip) for d in range(days)]
 

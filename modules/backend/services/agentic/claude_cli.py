@@ -176,12 +176,16 @@ def run_prompt(prompt, system_prompt=None, model=None, timeout=None, extra_args=
     picture = sub.IMAGE_INPUT.get()
     if picture:
         import base64
-        args += ["--input-format", "stream-json"]
+        # The CLI takes a picture only as a stream, and then answers only as one (its last line is the result).
+        args[args.index("json")] = "stream-json"
+        args += ["--input-format", "stream-json", "--verbose"]
         blocks = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
                    "data": base64.b64encode(picture[1]).decode("ascii")}}, {"type": "text", "text": prompt}]
         prompt = json.dumps({"type": "user", "message": {"role": "user", "content": blocks}}) + "\n"
     r = _run(args, int(timeout or ONLINE_LLM_TIMEOUT_SECONDS), stdin_data=prompt)
     out = (r.stdout or "").strip()
+    if picture:
+        out = next((x for x in reversed(out.splitlines()) if '"type":"result"' in x.replace(" ", "")), out)
     try:
         data = json.loads(out[out.find("{"):]) if "{" in out else {}
     except ValueError:

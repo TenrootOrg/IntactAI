@@ -1070,6 +1070,20 @@ def _members(path, what, tmp, grow=lambda n: None):
                 grow(len(chunk))
                 out.write(chunk)
         return tmp
+
+    def before_damage(src):
+        """The file as far as it can be unpacked, then the error."""
+        why = None
+        with open(tmp, "wb") as out:
+            try:
+                while chunk := src.read1(1 << 16):         # read() drops what it has when the data ends too early
+                    grow(len(chunk))
+                    out.write(chunk)
+            except (EOFError, OSError, zlib.error, lzma.LZMAError, tarfile.TarError) as e:
+                if getattr(e, "errno", None) or not out.tell():
+                    raise
+                why = e
+        return tmp, why
     if what == "zip":
         with zipfile.ZipFile(path) as z:
             infos = [i for i in z.infolist() if not i.is_dir() and (i.file_size or i.compress_size > 2)]
@@ -1108,16 +1122,22 @@ def _members(path, what, tmp, grow=lambda n: None):
         with op(path, "rb") as f, tarfile.open(fileobj=_Names(f), mode="r|") as t:      # one pass: it cannot seek
             for i in t:
                 if i.isfile() and i.size:
+                    why = None
                     try:
                         t.fileobj.fileobj.left = i.size + _Names.left
-                        got = save(t.extractfile(i))
+                        got, why = before_damage(t.extractfile(i))
                     except Unreadable as e:
                         got = e
                     yield i.name, got
+                    if why:
+                        raise why
     else:
         op = {"gzip": gzip.open, "bzip2": bz2.open, "xz": lzma.open}[what]
         with op(path, "rb") as src:
-            yield None, save(src)
+            got, why = before_damage(src)
+            yield None, got
+            if why:
+                raise why
 
 
 _BIG = r"\.(?:e01|vmdk|vhdx?|qcow2|vdi|mem|vmem|lime|dmp|raw|dd|img)$"
@@ -1226,7 +1246,7 @@ def parts(path, name, workdir, *, helper, stopped=lambda: False, room=lambda n: 
         except Exception as e:                             # noqa: BLE001 -- a damaged archive fails in many ways
             if stopped() or isinstance(e, OSError) and e.errno or isinstance(e, MemoryError):    # not the archive
                 raise
-            yield Part(name, kind, None, note=f"the archive is damaged: the files after this point are missing ({e})",
+            yield Part(name, kind, None, note=f"the archive is damaged: the data after this point is missing ({e})",
                        depth=_depth)
         finally:
             if os.path.exists(tmp):

@@ -48,7 +48,7 @@ _INV_TOOLS = {
     "evidence": '{"finding_id":"<id>"} -> the raw rows behind a finding; total_rows is the real count',
     "pivot": '{"value":"<account|host|process|ip>","window":{"start":"ISO","end":"ISO"}} -> raw events mentioning the value',
     "clusters": '{} -> suspicious (host group, time window) hotspots, the phases on the page',
-    "logs": '{"query":"<ip|account|host|hash|words>","window":{...}} -> rows of attached log exports and incident notes: one row for each kind, how many are like it, first and last time',
+    "logs": '{"query":"<ip|account|host|hash|words> OR <other words>","window":{"start":"ISO","end":"ISO"},"file":"<optional name>"} -> rows of attached log exports and incident notes: one row for each kind, how many are like it, first and last time',
 }
 
 
@@ -96,27 +96,27 @@ ROLES = {
     "endpoint": ("Endpoint forensics",
                  "what ran on the hosts: processes and command lines (decode encoded ones), services, "
                  "scheduled tasks, run keys and other persistence, files written and deleted",
-                 ["search", "evidence", "pivot", "count", "raw_sources", "raw_query"]),
+                 ["search", "evidence", "pivot", "count", "raw_sources", "raw_query", "logs", "read_file", "table"]),
     "identity": ("Identity and Active Directory",
                  "which accounts did what and where: new or privileged accounts, group changes, logons "
                  "(4624/4625/4648/4672), Kerberos, an account appearing on a host it never used",
-                 ["search", "evidence", "pivot", "count", "identities", "raw_query"]),
+                 ["search", "evidence", "pivot", "count", "identities", "raw_query", "logs", "read_file", "table"]),
     "network": ("Network, C2 and exfiltration",
                 "external IPs and domains, beaconing, remote access (RDP, VPN, tunnels), data leaving; "
                 "what the network logs the case lacks would show",
-                ["search", "pivot", "logs", "evidence", "missing_data"]),
+                ["search", "pivot", "logs", "read_file", "table", "evidence", "missing_data"]),
     "malware": ("Malware and execution",
                 "payloads and tools: hashes, injection, LOLBins, encoded scripts, dropped binaries, "
                 "what each one did and where it ran first",
-                ["search", "evidence", "pivot", "count", "raw_query"]),
+                ["search", "evidence", "pivot", "count", "raw_query", "logs", "read_file", "table"]),
     "scope": ("Scope and timeline",
               "the attack chains end to end: every host and account in each likely chain, first and "
               "last activity, patient zero; propose the markings a whole chain supports",
-              ["stories", "risk", "clusters", "list_findings", "count", "raw_sources", "raw_query", "propose"]),
+              ["stories", "risk", "clusters", "list_findings", "count", "raw_sources", "raw_query", "logs", "read_file", "table", "propose"]),
     "cloud_mail": ("Cloud and mail",
                    "cloud audit and mailbox activity, phishing delivery -- only when the case holds "
                    "cloud scans or mail logs",
-                   ["logs", "search", "missing_data"]),
+                   ["logs", "read_file", "table", "search", "missing_data"]),
 }
 
 # Vendor CLIs that run their own agent over our MCP tools (agent_mcp.py).
@@ -174,12 +174,22 @@ def sizing(case_id=None):
 
 # --- prompts ------------------------------------------------------------------------
 
+# Unknown business data, 2026-12-30: no rule matched, the helpers searched for words, and a purchase of
+# 2.2 million went unseen: it was the largest number of a column that nobody listed.
+UNKNOWN_DATA = (
+    "\nDATA WITHOUT DETECTIONS: for a file that no rule knows, do not search for attack words. Use `table`: first the "
+    "columns, then who did what (`by` the account), the largest and the smallest amounts, and values that differ much for "
+    "the same thing (sort spread: one product with two prices). Compare the odd row with its normal neighbours, follow its "
+    "number through the other files, and look at who changed a value before and after it, and who both ordered and "
+    "received. A row of the odd value counts more than an automatic account with thousands of equal rows. Give such "
+    "files to at least two helpers: one for the changes that people made, one for the amounts.")
+
 _RULES = (
     "HARD RULES: ground every claim in tool results; label each point FACT (a tool showed "
     "it) or INFERENCE (your reasoning); never invent a host, account, hash, IP or time. "
     "Prefer NARROW raw queries (one host, a short time window, one value) over wide ones: "
     "the raw data is large. Propose a collection (collect_artifact / run_collection / "
-    "run_hunt) only when the data the question needs is genuinely missing from the case.\n"
+    "run_hunt; collect_timeline for the disk of a host over time, containment_collect_memory for its memory) only when the data the question needs is genuinely missing from the case.\n"
     # KESTREL with GPT (2026-12-20): every chain was found and named, yet nothing proposed --
     # "the raw rows are absent" was read as "no evidence", and withholding a card was read as
     # caution. Neither is: a card is the analyst's decision, not the model's conclusion.
@@ -187,7 +197,7 @@ _RULES = (
     "shows linking steps (a shared or new account, a host never seen before, the same domain "
     "or IP, quiet hours). Missing raw rows lower confidence -- they do not cancel a detection. "
     "Weigh the stories tool's strength (very likely / likely / possible) as the case engine's "
-    "own judgement, then say where you agree or disagree and why.")
+    "own judgement, then say where you agree or disagree and why.\n" + llm_sim.MISSING_PIECES + UNKNOWN_DATA)
 
 LEAD_PLAN_SYSTEM = (
     "You are the LEAD investigator of a DFIR case. You do not look at data yourself: you "
@@ -204,7 +214,8 @@ LEAD_PLAN_SYSTEM = (
     "a simple question is one helper. Fill focus only with hosts/values/times the question "
     "or the analyst context names. Give `propose` to a helper whose goal is to "
     "check whether a change the analyst stated, or the evidence shows, should be made. On a "
-    "large case start with the stories tool: its chains are where the attack is.\n"
+    "large case start with the stories tool: its chains are where the attack is. A goal names the "
+    "missing piece, your idea of what happened there and what would prove it -- never \"look at the logs\".\n"
     # head-to-head, 2026-12-21: the lead reported 4 of KESTREL's 7 story hosts, and the engine's
     # routine set-aside hid an intruder that a count of the host and the account exposed
     "On a question about the whole case, the CASE PICTURE lists every story: give EVERY story "
@@ -269,7 +280,8 @@ LEAD_MERGE_SYSTEM = (
     "A story marked only_dual_use_and_nothing_new_from_outside -- every step something IT also "
     "does, nothing from outside new to the case -- is not an attack on the detections alone: it "
     "is a question for the organisation (who ran it, was it planned), unless a helper found "
-    "evidence it is not theirs; do not put its hosts or accounts among the attack ones.\n"
+    "evidence it is not theirs; do not put its hosts or accounts among the attack ones."
+    + llm_sim.HOW_SURE + "\n"
     "{more}")
 
 # The same helper when a vendor CLI runs the loop (agent_mcp.py): the tools are real MCP
@@ -339,6 +351,8 @@ def _plan(raw, reg, max_helpers):
         focus = {"hosts": [str(x) for x in (f.get("hosts") or [])][:10] if isinstance(f.get("hosts"), list) else [],
                  "start": str(f.get("start") or ""), "end": str(f.get("end") or ""),
                  "values": [str(x) for x in (f.get("values") or [])][:10] if isinstance(f.get("values"), list) else []}
+        # Without these a helper answered "I cannot read the file" (2026-12-30): the plan had left them out.
+        ts += [t for t in ("logs", "table", "read_file", "raw_sources") if t in reg]
         out.append({"goal": str(h["goal"]).strip()[:400], "tools": list(dict.fromkeys(ts)), "focus": focus,
                     "role": role})
     return out
@@ -367,7 +381,7 @@ def _tool_step(case_id, tool, targs, allowed, reg, mask, steps, on_step, result_
     on_step(len(steps))
     with _MASK_LOCK:
         investigate._enrich_mask_from_result(mask, res)
-        if mask and tool in actions.PROSE_READS:       # prose: strictly, see actions.PROSE_READS
+        if mask and (tool in actions.PROSE_READS or "error" in res):       # prose: strictly, see actions.PROSE_READS
             res = llm_sim._mask_human(res, mask)
         txt = investigate.fit_json(llm_sim._with_decoded(res), result_chars)
         return llm_sim._apply_mask(txt, mask) if mask else txt
@@ -597,10 +611,12 @@ def _context_text(case_id, d):
         ctx = llm_sim.analyst_context(d.get("dispositions") or None, d.get("timeline_validations") or None,
                                       d.get("manual_timeline_events") or None, store.view_graph(case_id, d),
                                       d.get("disposition_checklist") or None, reported=store._reported(case_id))
+        if files := llm_sim._files_of(case_id):            # first: the text is cut at its end
+            ctx = {"files_of_the_case": files, **(ctx or {})}
         if d.get("excluded_hosts"):
             ctx = {**(ctx or {}), "excluded_hosts": list(d["excluded_hosts"])[:50]}
         if store.rules_behind(d):
-            ctx = {**(ctx or {}), "findings_built_by_older_rules": "These findings were built by an earlier version of the detection rules; rules fixed since may title or rate some of them differently (a claim like C2 or a critical severity may not hold today). Treat titles and severities as unverified, and say so when they matter."}
+            ctx = {**(ctx or {}), "findings_built_by_older_rules": llm_sim.OLDER_RULES}
     except Exception:                                      # noqa: BLE001 -- a help, never a blocker
         return picture
     return picture + (("ANALYST CONTEXT (the analyst's own decisions -- take them as given):\n"
@@ -635,7 +651,7 @@ def _merge(case_id, convo, reg, mask, legend, hunt, tool_list, max_helpers, more
         # (real-model eval, 2026-12-20). It may describe only these, or propose first.
         made = [a.get("title") for a in actions.turn_proposals()]
         with _MASK_LOCK:
-            cards = llm_sim._apply_mask("; ".join(made), mask) if (made and mask) else "; ".join(made)
+            cards = llm_sim._mask_human("; ".join(made), mask)
         note = (f"\n\nCARDS ALREADY PROPOSED (describe only these): {cards}" if made else
                 "\n\nCARDS ALREADY PROPOSED: none. To propose a change, reply with the propose JSON "
                 "first -- never write that something was proposed when no card exists.")
@@ -659,9 +675,8 @@ def _merge(case_id, convo, reg, mask, legend, hunt, tool_list, max_helpers, more
                 with _MASK_LOCK:
                     p = investigate._revert_obj(p, mask)
                 outs.append(_propose(case_id, p))
-            res = json.dumps(outs, default=str)
             with _MASK_LOCK:
-                res = llm_sim._apply_mask(res, mask) if mask else res
+                res = json.dumps(llm_sim._mask_human(outs, mask), default=str)
             convo += f"\n\nPROPOSAL RESULTS: {res}\n\nNow write the answer in markdown."
             continue
         if isinstance(obj.get("answer"), str):
@@ -703,7 +718,7 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
     if not (llm_sim._use_real() or llm_sim._llm_available()):
         return fail(llm_sim._llm_unavailable_reason() or "missing_key")
     mask = investigate._mask_for_case(d, store.load_graph(case_id), case_id)
-    legend = llm_sim._MASK_IDENTITY_LEGEND if mask else ""
+    legend = llm_sim._mask_legend(mask) if mask else ""
     from . import case_mode as _mode
     # Threat Hunting's rule AND the operator's own Steering, as the chat gets them: the lead
     # had the hunt rule only (audit 2026-12-20). The Steering is the operator's prose: masked.
@@ -714,8 +729,9 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
     tool_list = "\n".join(f"  {n}: {spec[1]}" for n, spec in reg.items())
     # The question is prose a person (or autopilot) wrote: masked strictly, every known
     # name anywhere -- "on fileserver" went out in clear under the evidence rule (review 2026-12-20).
+    investigate._enrich_mask_from_result(mask, llm_sim._files_of(case_id))
     head = (f"CASE: {case_id}\nQUESTION: {llm_sim._mask_human(str(question or ''), mask)}\n\n"
-            + llm_sim._apply_mask(_context_text(case_id, d), mask))
+            + llm_sim._apply_mask(llm_sim._mask_human(_context_text(case_id, d), mask), mask))
 
     try:
         raw = llm_sim._real_llm(legend + LEAD_PLAN_SYSTEM.format(n=max_helpers, tools=tool_list, roles=_roles_text()) + hunt,
@@ -747,6 +763,7 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
                  "\n\n".join(f"- {r['goal']}: {r['masked']}" for r in results)
     with _MASK_LOCK:
         answer = llm_sim._revert_mask(answer, mask)
+        investigate.keep_row_names(case_id, mask)
     props = actions.turn_proposals()
     out = {"answer": answer, "plan": investigate._revert_obj(plan, mask),
            "helpers": [{k: r.get(k) for k in ("goal", "role", "tools", "steps", "result", "status")} for r in results],

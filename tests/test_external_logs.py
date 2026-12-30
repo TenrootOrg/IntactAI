@@ -391,6 +391,14 @@ def _told(rows, names=()):
         return [r["n"] for r in list(X._read_piece("c", "r", "\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows), lambda *a: None)[0])]
 
 
+def _over_all(rows):
+    """The findings that need all parts of an upload."""
+    counts = X.native.sigma().counts()
+    with unittest.mock.patch.object(X._module, "_model", lambda *a: None):
+        counts.add(X._read_piece("c", "r", "\n".join(rows), lambda *a: None)[1].get("counted"))
+    return [r["n"] for r in counts.rows()]
+
+
 def _loud(rows):
     return {d for n in rows if n.get("severity") in ("medium", "high", "critical") for d in n.get("detected_by") or []}
 
@@ -483,6 +491,102 @@ class SmallTables(unittest.TestCase):
         self.assertNotIn("behaviour: web-bulk-read", _loud(_told(shop)))
         self.assertNotIn("behaviour: web-bulk-read", _loud(_told(calls([n * 37 % 1009 for n in range(1, 31)]))))
         self.assertNotIn("behaviour: web-bulk-read", _loud(_told(calls(range(0, 300, 10)))))
+
+    def test_one_client_calls_one_page_very_many_times(self):
+        def calls(ip, n, seconds, agent="Mozilla/5.0 (X11; Linux x86_64)", page="/api/confirm"):
+            return [f'{ip} - - [20/Dec/2026:10:{(s := i * seconds // n) // 60:02}:{s % 60:02} +0000] "POST {page} HTTP/1.1" 200 145 "-" "{agent}"' for i in range(n)]
+        others = [c for k in range(5) for c in calls(f"198.51.100.{k}", 300, 3000)]
+        found = [n for n in _told(calls("203.0.113.9", 21000, 3000) + others) if "behaviour: web-flood" in (n.get("detected_by") or [])]
+        self.assertEqual([("203.0.113.9", "medium")], [(n["src_ip"], n["severity"]) for n in found])
+        self.assertIn("The next client called it 300 times", found[0]["message"])
+        for what, rows in (("a page that all clients call often", calls("203.0.113.9", 21000, 3000) + calls("198.51.100.1", 2000, 3000)),
+                           ("a server inside", calls("10.0.0.9", 21000, 3000) + others),
+                           ("a monitor", calls("203.0.113.9", 21000, 3000, "UptimeRobot/2.0") + others),
+                           ("a busy page of a normal program", calls("203.0.113.9", 3000, 3000) + others)):
+            self.assertNotIn("behaviour: web-flood", {d for n in _told(rows) for d in n.get("detected_by") or []}, what)
+
+    def test_new_addresses_go_on_after_a_block(self):
+        name = "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0"
+        def calls(ip, n, hour, status=200, agent=name):
+            return [f'{ip} - - [20/Dec/2026:{hour}:{i // 60:02}:{i % 60:02} +0000] "POST /api/confirm HTTP/1.1" {status} 145 "-" "{agent}"' for i in range(n)]
+        usual = calls("198.51.100.1", 30, "06", agent="Mozilla/5.0 (Windows NT 10.0)")
+        block = calls("203.0.113.9", 300, 10) + calls("203.0.113.9", 150, 11, 429)
+        new = [c for k in range(4) for c in calls(f"192.0.2.{k}", 40, 12)]
+        rule = "behaviour: web-block-evaded"
+        found = [n for n in _told(usual + block + new) if rule in (n.get("detected_by") or [])]
+        self.assertEqual([("203.0.113.9", 4)], [(n["src_ip"], len(n["ips"])) for n in found])
+        self.assertIn(rule, {d for n in _told(calls("203.0.113.9", 150, 11, 429) + new) for d in n.get("detected_by") or []}, "the log begins with the block")
+        people = [c for k in range(4) for i in range(40) for c in (calls(f"192.0.2.{k}", 40, 12)[i], calls(f"192.0.2.{k}", 40, 12)[i].replace("POST /api/confirm", f"GET /img/{i}.png"))]
+        for what, rows in (("a usual browser", usual + [c for k in range(3) for c in calls(f"198.51.100.{k + 10}", 5, "07")] + block + new),
+                           ("people with a browser", block + people),
+                           ("an app", [c.replace(name, "shop/3.1 okhttp/4.12") for c in block + new]),
+                           ("no block", usual + calls("203.0.113.9", 450, 10) + new),
+                           ("other browsers", usual + block + [c.replace("Linux", f"Linux {k}") for k in range(4) for c in calls(f"192.0.2.{k}", 40, 12)])):
+            self.assertNotIn(rule, {d for n in _told(rows) for d in n.get("detected_by") or []}, what)
+
+    def test_the_records_of_a_program_read_one_after_the_other(self):
+        def asks(ids, step=5, word="Incoming request: "):
+            return [f"[26/12/20@{10 + i * step // 3600}:{i * step // 60 % 60:02}:{i * step % 60:02}.000+0000] P-1 T-1 1 4GL APPL           {word}/api/model/customer/get/{n}" for i, n in enumerate(ids)]
+        walk = [x for n in range(1, 41) for x in (n, 700 + n * 37 % 91)]           # others work at the same time
+        rule = "behaviour: record-walk"
+        found = [n for n in _over_all(asks(walk)) if rule in (n.get("detected_by") or [])]
+        self.assertEqual(["/api/model/customer/get/"], [n["url"] for n in found])
+        self.assertIn("1 to 40", found[0]["message"])
+        self.assertTrue(found[0]["ts"].startswith("2026-12-20T10:00"), found[0]["ts"])
+        for what, rows in (("new records, opened when they exist", asks(range(5000, 5060))), ("work of a person", asks([n * 37 % 101 for n in range(60)])),
+                           ("files", asks(range(1, 60), word="open /proc")), ("one each hour", asks(range(1, 41), step=1200))):
+            self.assertNotIn(rule, {d for n in _over_all(rows) for d in n.get("detected_by") or []}, what)
+
+
+class UnknownTables(unittest.TestCase):
+    """Data of a business system: no time, user or address column that a rule knows (2026-12-30)."""
+    HEAD = "Belegnummer,Angelegt von,Material,Menge,Preis,Menge"
+    ROWS = [f"45000000{i:02d},A{i % 3},AA-R0{i % 4},{100 + i},5.{i:02d},EA" for i in range(20)] + ["4500000099,A2,AA-R03,490700,4.52,KG"]
+
+    def read(self, head):
+        return X._read_piece("c", "r", "\n".join([head, *self.ROWS]), lambda *a: None, use_model=False)
+
+    def test_columns_that_nobody_knows_stay_columns(self):
+        rows, summary = self.read(self.HEAD)
+        self.assertEqual((summary["format"], len(rows)), ("csv", 21))
+        self.assertEqual(rows[-1]["raw"]["Menge"], "490700")
+        self.assertEqual(rows[-1]["raw"]["Menge (2)"], "KG")          # the same name twice
+
+    def test_a_table_in_a_package_is_read_as_a_table(self):
+        from services.fusion import file_types
+        table = "Beleg,Position,Werk,Menge,Preis\n" + "".join(f"{i},10,AA,{i + 4},5.2\n" for i in range(1, 9))
+        letter = "Dear all, as agreed, we meet on Monday, not Tuesday.\nBring the list, the 2 keys, and the plan, please.\n"
+        for text, kind in ((table, "log"), (letter, "text")):
+            raw = text.encode()
+            self.assertEqual(file_types.identify("x/a.csv", len(raw), raw)["type"], kind)
+
+    def test_names_with_commas_colons_or_no_name(self):
+        head = 'Belegnummer,"Preis: fest, je Stück",,Menge?,Auftr.art,Werk'
+        lines = [f"45000000{i:02d},5.{i:02d},,{i + 7},A{i % 3},AA" for i in range(9)]
+        rows, summary = X._read_piece("c", "r", "\n".join([head, *lines]), lambda *a: None, use_model=False)
+        self.assertEqual((summary["format"], len(rows)), ("csv", 9))
+        self.assertEqual(rows[1]["raw"]["Preis: fest, je Stück"], "5.01")
+
+    def test_a_log_with_commas_is_no_table(self):
+        lines = [f"started,job,{i},ok,done" for i in range(20)]
+        _rows, summary = X._read_piece("c", "r", "\n".join(lines), lambda *a: None, use_model=False)
+        self.assertNotEqual(summary.get("via"), "parser")
+
+    def test_the_table_tool_finds_the_odd_value(self):
+        rows, _ = self.read(self.HEAD)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write('{\n"External.forensic": [\n' + ",\n".join(json.dumps({"n": r["n"], "raw": {**r["raw"], "_file": "EKPO.csv"}}) for r in rows) + "\n]}\n")
+        from services.fusion import store
+        with unittest.mock.patch.object(X, "_attached", lambda c: [("r", {"file_name": "erp.zip", "inside": 1, "files": [{"file": "EKPO.csv"}]})]), \
+                unittest.mock.patch.object(store, "_raw_results_path", lambda *a: f.name):
+            head = X.table("c", "EKPO.csv")
+            self.assertEqual(next(c for c in head["columns"] if c["name"] == "Menge")["highest"], 490700)
+            by = X.table("c", "EKPO.csv", by="Material", value="Menge", sort="spread")
+            self.assertEqual(by["table"][0][0], "AA-R03")
+            top = X.table("c", "ekpo.csv", value="Menge", columns=["Belegnummer", "Angelegt von"], where={"Material": "aa-r03"})
+            self.assertEqual(top["table"][0], ["4500000099", "A2"])
+            self.assertIn("error", X.table("c", "nothing.csv"))
+        os.unlink(f.name)
 
 
 class SignInExport(unittest.TestCase):
@@ -714,8 +818,45 @@ class IngestAndSearch(unittest.TestCase):
             from services import raw_results
             self.assertTrue(raw_results.ensure_streamed(fp))         # what a fuse does to the file
             self.assertEqual(1, X.search("c", "sekurlsa ws01")["total_matches"], "still found after a fuse")
+            r = X.search("c", "sekurlsa OR whoami", file="alerts")
+            self.assertEqual(2, r["total_matches"], "one or the other")
+            self.assertEqual(0, X.search("c", "ws01", file="other.log")["total_matches"], "only the file asked for")
             runs[0]["details"]["use_in_analysis"] = False
             self.assertEqual(0, X.search("c", "ws01")["total_matches"], "a switched-off log is not searched")
+
+    def test_a_file_is_read_from_a_time_on_and_named_to_the_model(self):
+        """The line that answers a question can be in a file that no rule marked (2026-12-30)."""
+        from unittest import mock
+        from services.fusion import keys, store
+        rows = [{"n": {"ts": f"2026-12-17T03:0{m}:00", "message": t}, "raw": {"_file": f}} for m, f, t in (
+            (1, "web/access.log", "GET /login 200"), (4, "api/app.log", "account created user=new1 by=boss"),
+            (6, "api/app.log", "audit log deleted by user=new1"), (6, "web/access.log", "GET /x 200"))]
+        rows += [{"n": {"ts": "2026-12-18T09:00:00", "message": "login ok user=new1"}, "raw": {"_file": "api/app.log"}}]
+        X._write("external_log_1", {"External.forensic": rows})
+        fp = os.path.join(self.tmp, "external_log_1", "raw_results.json")
+        from services import raw_results
+        raw_results.ensure_streamed(fp)
+        note = os.path.join(self.tmp, "note.txt")
+        with open(note, "w") as f:
+            f.write("first\nthe server was sold\n")
+        det = {"file_name": "shop.zip", "data_type": "forensic", "rows": 5, "alerts": 0, "first_ts": "2026-12-17T03:01:00",
+               "last_ts": "2026-12-18T09:00:00", "inside": 2, "files": [{"file": "api/app.log", "rows": 3, "alerts": 0}]}
+        case = {"case_files": [{"id": "a" * 12, "file_name": "note.txt", "kind": "text", "ai": True, "description": "what IT said"}]}
+        with mock.patch("services.workflow_service.get_automation_runs_by_case",
+                        lambda cid: [{"run_id": "external_log_1", "automation_type": "external_log", "details": det}]), \
+                mock.patch.object(store, "_raw_results_path", lambda rid, d: fp), mock.patch.object(store, "get_case", lambda cid: case), \
+                mock.patch("services.fusion.case_files.path_of", lambda cid, fid: note):
+            self.assertEqual([("shop.zip", 5, 0), ("note.txt", None, None)], [(f["file"], f.get("rows"), f.get("detections")) for f in X.overview("c")])
+            at = keys.to_utc_dt("2026-12-17T03:02:00Z")
+            r = X.read_file("c", "app.log", at)
+            self.assertEqual(["account created user=new1 by=boss", "audit log deleted by user=new1"], [x["text"] for x in r["rows"]])
+            r = X.read_file("c", "app.log", at, limit=1)
+            self.assertEqual((1, "2026-12-17T03:06:00"), (r["shown"], r["go_on_from"]))
+            r = X.read_file("c", "app.log", keys.to_utc_dt("2026-12-17T04:00:00Z"))
+            self.assertIn("2026-12-18T09:00:00", r["note"], "the next row is named")
+            self.assertEqual(3, X.read_file("c", "shop.zip", at)["shown"], "the whole attachment")
+            self.assertEqual([{"line": 2, "text": "the server was sold"}], X.read_file("c", "note.txt", contains="sold")["rows"])
+            self.assertIn("shop.zip", X.read_file("c", "nothing.log", at)["files"])
 
 
 ENDPOINT = "asset:endpoint:C.1"

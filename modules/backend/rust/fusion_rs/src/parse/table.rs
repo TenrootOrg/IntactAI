@@ -520,6 +520,52 @@ pub fn names_columns(line: &str) -> bool {
     COLUMNS_LINE.is_full(line.trim_end_matches(crate::value::is_space))
 }
 
+/// The separator of a table whose first line names five columns or more, also when no name is known: no cell of it is
+/// a number or stands again below, the rows have the same number of cells, and they have numbers. A name can hold
+/// anything in quotes, and some can be empty.
+pub fn titles_a_table(lines: &[&str]) -> Option<u8> {
+    let first = lines.first()?.trim_end_matches(|c| c == '\r' || c == '\n');
+    let d = DELIMITERS.iter().copied().filter(|d| *d != b' ').max_by_key(|d| first.bytes().filter(|b| b == d).count())?;
+    let cells = |l: &str| Csv::excel(d).record(&[l], true, &mut Fields::default()).unwrap_or_default();
+    let number = |v: &Str| v.chars().any(|c| c.is_ascii_digit()) && !v.chars().any(char::is_alphabetic);
+    let head = cells(first);
+    let named = head.iter().filter(|v| !strip(v).is_empty()).count();
+    if named < 5 || named * 5 < head.len() * 4 || head.iter().any(|v| number(v) || matches!(shape(v), Some(Shape::Ip | Shape::Time))) {
+        return None;
+    }
+    let rows = &lines[1..lines.len().min(6)];
+    let good = rows.iter().filter(|l| {
+        let v = cells(l);
+        v.len() == head.len() && v.iter().any(number) && !v.iter().zip(&head).any(|(a, b)| a == b && !strip(a).is_empty())
+    }).count();
+    (good * 2 > rows.len()).then_some(d)
+}
+
+/// How many lines stand before the line that names the columns: the line for Excel ("sep=;"), and the title of a report
+/// ("Export of the Security log", "Created by: ..."). 0 for a file that starts with its columns, or has none.
+pub fn title_lines(lines: &[&str]) -> usize {
+    let excel = |l: &str| strip(l).trim_matches('"').strip_prefix("sep=").is_some_and(|s| s.chars().count() < 2);     // strip() takes a tab
+    let from = usize::from(lines.first().is_some_and(|l| excel(l)));
+    if lines.get(from).is_none_or(|l| names_columns(l)) {
+        return from;
+    }
+    let end = lines.len().saturating_sub(1).min(from + 20);
+    for i in from + 1..end {
+        let line = lines[i].trim_end_matches(crate::value::is_space);
+        let Some(c) = COLUMNS_LINE.full(line) else { continue };
+        let Some(d) = c.get(2) else { continue };
+        let cells = |l: &str| l.matches(d).count();
+        let names = line.split(d).filter(|n| known(strip(n).trim_matches('"')).is_some()).count();
+        // The titles are no rows of the same table, and rows follow. (A cell with line breaks ends on a later line.)
+        let row = |l: &str| cells(l) >= cells(line) || l.matches('"').count() % 2 == 1;
+        if names > 1 && lines[from..i].iter().all(|l| cells(l) < cells(line) && !l.starts_with(['{', '<'])) && row(lines[i + 1]) {
+            return i;
+        }
+        break;
+    }
+    from
+}
+
 fn numbered(n: usize) -> Vec<Str> {
     (1..=n).map(|i| format!("c{i}").into()).collect()
 }
@@ -547,7 +593,7 @@ pub fn delimited(lines: &[&str]) -> Option<Read> {
     let dialect = certain.and_then(|c| {
         let d = c.get(2)?;
         Some(Csv { skip_space: first.contains(&format!("{d} ")), ..Csv::excel(d.as_bytes()[0]) })
-    }).or_else(|| Some(Csv { doubled: true, ..(few > 0).then(|| sniff(&sample[..few].join("\n"))).flatten()? })).or_else(|| {
+    }).or_else(|| titles_a_table(&body).map(Csv::excel)).or_else(|| Some(Csv { doubled: true, ..(few > 0).then(|| sniff(&sample[..few].join("\n"))).flatten()? })).or_else(|| {
         // Rows of different lengths: the separator most lines carry.
         let with = |d: u8| sample.iter().filter(|l| l.as_bytes().contains(&d)).count();
         let best = DELIMITERS.iter().fold((b',', with(b',')), |b, d| if with(*d) > b.1 { (*d, with(*d)) } else { b });
@@ -649,8 +695,20 @@ fn by_dialect(d: &Csv, body: &[&str]) -> Option<Read> {
     }
     let looks_data = first.iter().any(|v| matches!(shape(v), Some(Shape::Ip | Shape::Time)));
     let mut names = if looks_data { numbered(first.len()) } else { first };
-    if names.iter().collect::<FxHashSet<_>>().len() != names.len() || names.iter().any(|n| strip(n).is_empty()) {
-        return None;
+    if names.iter().any(|n| strip(n).is_empty()) || names.iter().collect::<FxHashSet<_>>().len() != names.len() {
+        // A business system can have a column name twice, or none. In a log, such a first line is data.
+        if titles_a_table(body) != Some(d.delim) {
+            return None;
+        }
+        names.iter_mut().enumerate().filter(|(_, n)| strip(n).is_empty()).for_each(|(i, n)| *n = format!("column {}", i + 1).into());
+        let mut seen: FxHashSet<Str> = FxHashSet::default();
+        for n in names.iter_mut() {
+            let (word, mut k) = (n.clone(), 1);
+            while !seen.insert(n.clone()) {
+                k += 1;
+                *n = format!("{word} ({k})").into();
+            }
+        }
     }
     let lines = &body[usize::from(!looks_data)..];
     let lines = &lines[..lines.len().min(MAX_ROWS)];

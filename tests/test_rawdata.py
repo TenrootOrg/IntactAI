@@ -14,6 +14,7 @@ What is pinned here:
 import json
 import os
 import sys
+import types
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -337,6 +338,24 @@ class TestCollectArtifact(Base):
         self.velo.defs = [dict(DEF[0], type="SERVER")]
         with self.assertRaisesRegex(actions.ActionError, "not one that runs on a host"):
             self.prep()
+
+    def test_a_hunt_with_one_artifact_has_the_same_checks(self):
+        self.velo.defs = DEF
+        prep = lambda **a: actions._prep_hunt("c1", {}, self.st.g, dict({"artifact": "Windows.EventLogs.EvtxHunter"}, **a))
+        stored, title, rows, _ = prep(parameters={"IocRegex": "10.0.0.5"}, labels=["finance"])
+        self.assertEqual(stored, {"artifact": "Windows.EventLogs.EvtxHunter", "parameters": {"IocRegex": "10.0.0.5"}, "labels": ["finance"]})
+        self.assertIn(("Parameter IocRegex", "", "10.0.0.5"), rows)
+        sent, views = [], types.ModuleType("routes.velociraptor_routes")
+        views.run_bestpractice_hunts = object()
+        with mock.patch.dict(sys.modules, {"routes.velociraptor_routes": views}), mock.patch.object(actions, "_watch", lambda c, r: r), \
+                mock.patch.object(actions, "_call_view", lambda v, body, **k: sent.append(body) or {"run_id": "r1", "hunt_id": "H.1"}):
+            self.assertEqual(actions._apply_hunt("c1", stored), ["r1"])
+        self.assertEqual((sent[0]["artifacts"], sent[0]["artifact_params"]),
+                         (["Windows.EventLogs.EvtxHunter"], {"Windows.EventLogs.EvtxHunter": {"IocRegex": "10.0.0.5"}}))
+        self.assertNotIn("blueprint_id", sent[0])
+        self.velo.defs = [dict(DEF[0], required_permissions=["EXECVE"])]
+        with self.assertRaisesRegex(actions.ActionError, "runs programs"):
+            prep()
 
     def test_the_chat_never_runs_commands_or_changes_an_endpoint(self):
         # Velociraptor's own flag (EXECVE) refuses PowerShell/CmdShell/BashShell/Quarantine

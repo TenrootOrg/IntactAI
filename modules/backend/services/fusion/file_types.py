@@ -49,6 +49,7 @@ _SYSTEM = {".ds_store", "thumbs.db", "desktop.ini", ".gitattributes", ".gitignor
 _ROOT = rb"(?:PK\x01\x02.{42}|PK\x03\x04.{26})"
 _COLLECTION = re.compile(_ROOT + rb"data\.zip|collection_context\.json", re.S)
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?")
+_EVENT_XML = re.compile(r"<Event[\s>]")
 _TIMED = re.compile(r"^\W{0,3}(?:[A-Z][a-z]{2} )?(?:[A-Z][a-z]{2} +\d{1,2}(?: \d{4})?|\d{4}[/.-]\d{2}[/.-]\d{2}"
                     r"|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})[ T,]+\d{1,2}:\d{2}")
 _KAPE = re.compile(rb"C(?:%3A)?[/\\](?:(?:Windows|Users|ProgramData)[/\\]|\$)")
@@ -152,6 +153,8 @@ def identify(name, size, head, tail=b"") -> dict:
         return _yes("autostart file")
     if _SCRIPT.search(base):
         return _yes("script")
+    if start[:1] == "<" and _EVENT_XML.search(start[:2000]):
+        return _yes("log")                                  # Event Viewer saves all its events on one line, which can be very long
     cut = len(head) < size or len(head) >= 1 << 18          # possibly in the middle of a line
     if cut:
         text = text[:text.rfind("\n") + 1] or text
@@ -206,10 +209,10 @@ def _has_log_rows(text, base, cut=False) -> bool:
         doc = True
         if one:
             first = native.lib._first_records(text)
-            if first is None:
+            if first is None and cut:
                 # Not one complete record in 64 KB: a log of large records, if it has a time.
-                return cut and bool(_ISO.search(text))
-            text = first
+                return bool(_ISO.search(text))
+            text = first or text                           # None: the document is one event, saved on many lines
     else:
         # The CSV reader crawls on a line of 20,000 characters (a script on one line).
         text = "\n".join(ln for ln in text.splitlines() if len(ln) <= 20_000)
@@ -227,6 +230,10 @@ def _has_log_rows(text, base, cut=False) -> bool:
             return True
         if timed and fmt not in ("", "space"):
             return True
+        if fmt in ("csv", "tsv"):                           # a table of a business system: no time, no name that a log has
+            _, s = external_logs._read_piece("", "", "\n".join(text.splitlines()[:60]), lambda *a: None, use_model=False, quiet=True)
+            if s.get("format") == fmt and s.get("via") == "parser":
+                return True
     if doc:
         return False
     lines = [ln for ln in text.splitlines()[:60] if ln.strip()]

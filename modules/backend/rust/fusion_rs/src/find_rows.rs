@@ -1,4 +1,4 @@
-//! The rows of a raw_results.json that hold every word of a question (external_logs.search). Such a file can have
+//! The rows of a raw_results.json that hold every word of one of the parts of a question (external_logs.search). Such a file can have
 //! gigabytes: Python needed minutes for each question of the chat or of a report's helper.
 use crate::map_other::external::fill;
 use memchr::memmem;
@@ -7,10 +7,10 @@ use std::collections::VecDeque;
 use std::path::Path;
 
 /// Case is ignored for ASCII only: json.dumps wrote each other letter as \uXXXX.
-fn holds(line: &[u8], low: &mut Vec<u8>, words: &[memmem::Finder]) -> bool {
+fn holds(line: &[u8], low: &mut Vec<u8>, parts: &[Vec<memmem::Finder>]) -> bool {
     low.clear();
     low.extend(line.iter().map(u8::to_ascii_lowercase));
-    words.iter().all(|w| w.find(low).is_some())
+    parts.iter().any(|words| words.iter().all(|w| w.find(low).is_some()))
 }
 
 /// The row's own time (`n.ts`, ISO in UTC) is in the window. A quote in a text is escaped: `"ts": "` is always a key.
@@ -29,9 +29,9 @@ fn inside(line: &[u8], lo: &[u8], hi: &[u8]) -> bool {
 
 /// (number of rows, the first and the last of them, `cap` in all, as (row number in its list, text)); None: not one row
 /// on each line. The end counts as much as the start: what an attacker did last matters most.
-/// `words`: lower case, as json.dumps writes them. `lo`, `hi`: "2026-12-17T02:00:00" or "".
-pub fn find_rows(path: &Path, words: &[String], lo: &str, hi: &str, cap: usize) -> Option<(usize, Vec<(usize, String)>)> {
-    let words: Vec<_> = words.iter().map(|w| memmem::Finder::new(w.as_bytes())).collect();
+/// `parts`: the words of each, lower case, as json.dumps writes them. All in one pass: a case can have 14 GB of rows. `lo`, `hi`: "2026-12-17T02:00:00" or "".
+pub fn find_rows(path: &Path, parts: &[Vec<String>], lo: &str, hi: &str, cap: usize) -> Option<(usize, Vec<(usize, String)>)> {
+    let parts: Vec<Vec<_>> = parts.iter().map(|p| p.iter().map(|w| memmem::Finder::new(w.as_bytes())).collect()).collect();
     let mut f = std::fs::File::open(path).ok()?;
     let (mut buf, mut next) = (Vec::new(), Vec::new());
     let (mut total, mut out, mut late, mut row, mut first) = (0, vec![], VecDeque::new(), 0usize, true);
@@ -49,7 +49,7 @@ pub fn find_rows(path: &Path, words: &[String], lo: &str, hi: &str, cap: usize) 
         }
         // A row starts with { and is longer than the bracket that opens the file; a list starts with its name.
         let hits: Vec<bool> = lines.par_iter().with_min_len(512).map_init(Vec::new, |low, l| {
-            l.len() > 1 && l[0] == b'{' && inside(l, lo.as_bytes(), hi.as_bytes()) && holds(l, low, &words)
+            l.len() > 1 && l[0] == b'{' && inside(l, lo.as_bytes(), hi.as_bytes()) && holds(l, low, &parts)
         }).collect();
         for (l, hit) in lines.iter().zip(hits) {
             if l[0] == b'"' && l.ends_with(b": [") {

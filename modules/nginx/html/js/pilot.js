@@ -70,13 +70,13 @@ const Pilot = (()=>{
       const pics=d.files.filter(x=>x.url);
       if(pics.length){
         const hint=document.createElement('label');
-        if(vision && pics.length===1 && /\.(png|jpe?g|webp)$/i.test(pics[0].file.name)){
+        if(vision && pics.every(x=>/\.(png|jpe?g|webp)$/i.test(x.file.name))){
           const check=document.createElement('input');
-          check.id='reviewImage';check.type='checkbox';check.style.width='auto';check.disabled=d.sending;
-          hint.append(check,` Send a copy of this image and message to ${_modelName(vision)} for visual analysis (the model must be able to read images). This shares all visible details with the model.`);
+          check.id='reviewImage';check.type='checkbox';check.checked=d.look!==false;check.onchange=()=>{d.look=check.checked;};check.style.width='auto';check.disabled=d.sending;
+          hint.append(check,` ${_modelName(vision)} looks at the image and answers open questions from it. The model gets all details that you can see in the image.`);
         }else{
           hint.textContent=curInfo.masking?.enabled?'The image stays local. Text masking cannot hide data in pictures.':
-            'The image stays local. A visual review must have one PNG, JPEG or WebP, a configured AI model, and masking off (masking does not work on pictures).';
+            'The image stays local. To let the AI look at it, use PNG, JPEG or WebP, set an AI model and turn masking off (masking does not work on pictures).';
         }
         box.append(hint);
       }
@@ -134,7 +134,7 @@ const Pilot = (()=>{
         delete item.pct;
       }
       d.files=failed;
-      if(!failed.length) d.note='';
+      if(!failed.length){d.note='';delete d.look;}
       if(!here(id)) return;
       $('#q').value=d.note;
       if(failed.length) toast('Files that were not sent stay in the draft. Click Send to try again.','error');
@@ -267,19 +267,26 @@ const Pilot = (()=>{
             +(c.against?.length?`<div class="against"><b>Against it</b><ul>${c.against.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'');
         }catch(err){slot.textContent='Evidence is not available: '+err.message;}
       }
-      box.innerHTML=`<div class="row"><b>Questions for the organisation</b>
-        <p>Intact asks who did or approved specific activity. With an AI model, a large case takes several minutes and several AI requests.</p>
-        <button id="pilotAnswer" data-needs="write" title="Without a model, the questions come from the Timeline. Yes and No answers change the Timeline.">Create questions</button>
-        <details><summary>Share or import</summary>
-        <button class="ghost" id="pilotImport" data-needs="write">Import answers</button>
-        <input hidden type="file" accept=".html,.htm" id="pilotFile">
-        ${['en','he'].map((l,i)=>`<a class="dlbtn" href="${path(id)}/timeline/questions?lang=${l}" onclick="return qDownload(event,this.href)">${i?'עברית':'Export English'}</a>`).join('')}</details></div>
+      const asked=list.actions.filter(a=>a.status==='asked');
+      const changed=list.actions.filter(a=>a.origin==='autopilot'&&a.status==='applied'&&a.undoable!==false&&!collect(a)).slice(-20).reverse();
+      const decide=cards.filter(a=>!collect(a)), gather=cards.filter(collect);
+      el.querySelector('header strong').textContent=cards.length?'Decisions and questions':'Questions for the organisation';
+      box.innerHTML=`<div class="orgSend">${cards.length?'<h2>Questions for the organisation</h2>':''}
+        <p>1. Send the questions. The organisation answers them in a browser and saves the file.</p>
+        <div class="row"><select id="orgLang" aria-label="Language"><option value="en">English</option><option value="he">עברית</option></select>
+        <button id="orgDownload" data-needs="write">Download</button>
+        <button class="ghost" id="orgCopy" data-needs="write" title="For an e-mail or a message">Copy as text</button></div>
+        <p id="orgState" role="status"></p>
+        <p>2. Get the answers. Import the saved file, or paste the reply in the chat. The chat also reads pictures and logs that show an answer. You approve each change.</p>
+        <div class="row"><button class="ghost" id="pilotImport" data-needs="write">Import the answers</button>
+        <button class="ghost" id="pilotAnswer" data-needs="write">Answer the questions here</button></div>
+        <input hidden type="file" accept=".html,.htm" id="pilotFile"></div>
         ${findings?`<details open><summary>Latest AI findings${findings.finished_at?` (${esc(findings.finished_at)})`:''}</summary><article dir="auto" class="md">${typeof mdToHtml==='function'?mdToHtml(findings.answer):esc(findings.answer)}</article></details>`:''}
-        ${group('Decisions',cards.filter(a=>!collect(a)))}
-        ${(()=>{const asked=list.actions.filter(a=>a.status==='asked');return asked.length?`<details><summary>Waiting for the organisation (${asked.length})</summary>${group('Sent to the organisation',asked)}</details>`:'';})()}
-        ${group('Evidence requests',cards.filter(collect))}
-        <details><summary>Open leads (${last?.questions?.length||0})</summary>${(last?.questions||[]).map(q=>`<article>${esc(q)}</article>`).join('')||'None recorded'}</details>
-        <details><summary>Recent automatic changes</summary>${group('Changes that you can undo',list.actions.filter(a=>a.origin==='autopilot'&&a.status==='applied'&&a.undoable!==false&&!collect(a)).slice(-20).reverse())}</details>
+        ${decide.length?group('Decisions',decide):''}
+        ${asked.length?`<details><summary>Waiting for the organisation (${asked.length})</summary>${group('Sent to the organisation',asked)}</details>`:''}
+        ${gather.length?group('Evidence requests',gather):''}
+        ${last?.questions?.length?`<details><summary>Open leads for the analyst (${last.questions.length})</summary>${last.questions.map(q=>`<article>${esc(q)}</article>`).join('')}</details>`:''}
+        ${changed.length?`<details><summary>Recent automatic changes (${changed.length})</summary>${group('Changes that you can undo',changed)}</details>`:''}
         `;
       {
         // Present just one decision. Defer never calls the decision endpoint.
@@ -287,7 +294,7 @@ const Pilot = (()=>{
         if(items.length){
           const lane=document.createElement('div');
           const more=document.createElement('details');
-          more.innerHTML='<summary>Other questions and previous changes</summary>';
+          more.innerHTML='<summary>More</summary>';
           const controls=box.firstElementChild; while(controls.nextSibling) more.append(controls.nextSibling);
           // the decision first, the questionnaire under it: its text sat above the card (2026-12-21)
           box.prepend(lane); box.append(more);
@@ -307,11 +314,11 @@ const Pilot = (()=>{
           }
           items.forEach(a=>a.remove());
           more.querySelectorAll('h2').forEach(t=>{if(t.textContent.startsWith('Decisions')||t.textContent.startsWith('Evidence requests')) t.remove();});
+          if(more.children.length===1) more.remove();
           show();
         }
       }
-      el.dataset.questionnaire='1';
-      showQuestionnaire(id);
+      orgSend(id,el);
       $('#pilotAnswer').onclick=()=>answers(id);
       $('#pilotImport').onclick=()=>$('#pilotFile').click();
       $('#pilotFile').onchange=async e=>{
@@ -368,14 +375,58 @@ const Pilot = (()=>{
     }catch(e){note.textContent=e.message;}
     finally{delete el.dataset.busy;}
   }
+  const orgUrl=(id,lang,more)=>path(id)+'/timeline/questions?lang='+lang+(more||'');
+  // The window first shows that Intact prepares the questions, and then the page. The server keeps the result until
+  // the case changes, so an unchanged case has nothing to wait for.
+  function orgSend(id,el){
+    const lang=el.querySelector('#orgLang'), state=el.querySelector('#orgState');
+    if(curInfo?.language==='he') lang.value='he';
+    const tell=(l,text)=>{if(el.open&&lang.value===l) state.textContent=text;};
+    const block=el.querySelector('.orgSend'), wait=document.createElement('div');
+    wait.className='orgWait'; wait.setAttribute('role','status');
+    block.before(wait);
+    const page=[]; for(let x=block;x;x=x.nextElementSibling) page.push(x);
+    const show=ready=>{wait.hidden=ready; if(!ready) wait.textContent=''; page.forEach(x=>{x.hidden=!ready;});};
+    const got=async more=>{
+      const r=await questionnaireResponse(orgUrl(id,lang.value,'&quick=1'+(more||'')),()=>{});
+      return {text:await r.text(),name:/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition')||'')?.[1]||'organisation-questions.html'};
+    };
+    async function search(){
+      const l=lang.value;
+      show(false); tell(l,'');
+      try{
+        await questionnaireResponse(orgUrl(id,l),msg=>{
+          if(lang.value===l) wait.innerHTML=`<h2>Intact prepares the questions…</h2><p>Intact analyzes the full case to find the most accurate questions${esc(/ \(\d+m \d+s\)/.exec(msg)?.[0]||'')}.</p><p>You can close this window. Intact does this again only after the case changes.</p>`;
+        });
+        tell(l,'Intact removed the questions that the files answer: see the case log.');
+      }catch(e){tell(l,'The questions come from the rules only. The search of the files failed: '+e.message);}
+      if(lang.value===l) show(true);
+    }
+    lang.onchange=search;
+    if(_actCanWrite()) search();
+    el.querySelector('#orgDownload').onclick=async()=>{
+      try{
+        const page=await got(), a=document.createElement('a');
+        a.href=URL.createObjectURL(new Blob([page.text],{type:'text/html'}));a.download=page.name;
+        document.body.append(a);a.click();a.remove();
+        setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+      }catch(e){el.querySelector('footer').textContent='Questionnaire not available. '+e.message;}
+    };
+    el.querySelector('#orgCopy').onclick=async()=>{
+      try{
+        // The browser permits a copy only close to the click, so it gets the promise and not the text.
+        const text=got('&text=1').then(p=>new Blob([p.text],{type:'text/plain'}));
+        await navigator.clipboard.write([new ClipboardItem({'text/plain':text})]);
+        toast('Intact copied the questions as text.');
+      }catch(e){el.querySelector('footer').textContent='The copy failed: '+e.message;}
+    };
+  }
   async function answers(id){
     if(!here(id)) return;
     const el=dialog('Answer organisation questions'), box=el.querySelector('section');
     try{
       // The export records allowed findings and watermarks. Read only its JSON.
-      box.textContent='Intact reviews the case and previous answers for missing information…';
-      const r=await questionnaireResponse(path(id)+'/timeline/questions',msg=>{box.textContent=msg;});
-      if(!r.ok) throw Error((await r.json()).error);
+      const r=await questionnaireResponse(orgUrl(id,curInfo?.language==='he'?'he':'en','&quick=1'),msg=>{box.textContent=msg;});
       const text=await r.text(), open='<script type="application/json" id="intact-answers">';
       const i=text.indexOf(open)+open.length, j=text.indexOf('</script>',i);
       const meta=JSON.parse(text.slice(i,j));
@@ -392,10 +443,11 @@ const Pilot = (()=>{
         <span class="step">Question ${k+1} of ${qs.length}, for: ${esc(q.who||'Organisation')}</span>
         <div class="prompt" dir="auto">${esc(q.question||q.title)}</div>
         ${q.host?`<p dir="auto">Host: ${esc(q.host)}</p>`:''}${q.when?`<p dir="auto">Time: ${esc(q.when)}</p>`:''}
+        ${q.table?.length?`<details><summary>Show the machines (${q.table.length})</summary>${q.table.map(r=>`<div dir="ltr">${esc(r[0])}: ${esc(r[1])}</div>`).join('')}</details>`:''}
         ${q.times?.length>1?`<details><summary>Show recorded times (${q.times.length})</summary><div dir="ltr" style="max-height:180px;overflow:auto">${q.times.map(t=>`<div>${esc(t)}</div>`).join('')}</div></details>`:''}
         ${q.why_it_matters?`<details><summary>Why this matters</summary>${esc(q.why_it_matters)}</details>`:''}
-        ${q.kind==='yes_no'?['yes','no','unknown'].map((a,i)=>`<label class="choice">
-          <input name="org${k}" type="radio" value="${a}">${['Yes','No','I do not know'][i]}
+        ${['yes_no','fleet'].includes(q.kind)?['yes','no','unknown'].map((a,i)=>`<label class="choice">
+          <input name="org${k}" type="radio" value="${a}">${['Yes',q.kind==='fleet'?'Not all of it':'No','I do not know'][i]}
           ${q.finding_ids?.length?['(expected activity)','(true positive)','(stays open)'][i]:''}</label>`).join(''):''}
         <input id="note${k}" dir="auto" maxlength="2000" placeholder="${q.kind==='yes_no'?'Optional context':'Your answer'}" aria-label="Context">
         </article>`).join('')+`<div class="row">

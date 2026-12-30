@@ -85,7 +85,7 @@ class Lookup(unittest.TestCase):
             self.assertIn("302", store.get_evidence_rows("c", "f1")[-1]["row"]["n"]["message"])
 
     def test_rust_did_it(self):
-        self.assertEqual(native.run("_find_rows", self.data.path, ["mlevin"], "", "", 10)[0], 1)
+        self.assertEqual(native.run("_find_rows", self.data.path, [["mlevin"]], "", "", 10)[0], 1)
 
 
 if __name__ == "__main__":

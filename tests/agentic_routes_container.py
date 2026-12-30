@@ -227,14 +227,13 @@ try:
         answer = json.dumps([dict(question="Who approved the work?", why="Determine ownership",
                                   who="IT", refs=[1])])
         def scripted(system, raw, **kw):
-            if "reusable user-confirmation" in system:
-                return json.dumps([dict(question="Who approved this activity?", why="Confirm ownership",
-                                        who="IT", refs=[n]) for n, _, _ in json.loads(raw)])
             return answer
         with mock.patch.object(llm_sim, "_llm_available", return_value=True), mock.patch.object(
                 llm_sim, "_real_llm", side_effect=scripted):
             url = f"/api/cases/{case}/timeline/questions"
             start = c.post(url + f"?lang={lang}&background=1")
+            if start.status_code == 200:                   # the finished one, of an unchanged case
+                return start
             check("questionnaire starts without holding the connection", start.status_code == 202)
             job = start.get_json()["job"]
             for _ in range(100):
@@ -249,21 +248,37 @@ try:
         page = r.get_data(as_text=True)
         check(f"questionnaire page ({lang})", r.status_code == 200 and ("dir=\"rtl\"" in page) == (lang == "he"),
               (r.status_code, page[:200]))
+        url = f"/api/cases/{cid}/timeline/questions?lang={lang}&background=1"
+        with mock.patch.object(llm_sim, "_llm_available", return_value=True), mock.patch.object(
+                llm_sim, "_real_llm", side_effect=AssertionError("no second review of an unchanged case")):
+            store.log_case_event(cid, "Looked at", "info")
+            # a restart, or a card that only waits, is no change either
+            sys.modules["routes.case_routes"]._QUESTION_JOBS.clear()
+            store._merge_case_details(cid, {"case_actions": (store.get_case(cid).get("case_actions") or []) + [{"id": "act:w", "status": "pending", "action": "set_host_status", "title": "t", "why": "w", "args": {}, "created_at": "2026-01-01T00:00:00"}]})
+            again = c.post(url)
+        check(f"opened again: the finished questionnaire ({lang})", again.status_code == 200 and again.get_data(as_text=True) == page, again.status_code)
+    store._merge_case_details(cid, {"case_note_for_test": "new"})
+    with mock.patch.object(llm_sim, "_llm_available", return_value=True), mock.patch.object(
+            llm_sim, "_real_llm", side_effect=AssertionError("the instant page asks no model")):
+        quick = c.post(url + "&quick=1")
+        check("the instant page, with a model", quick.status_code == 200 and quick.get_data(as_text=True) != page, quick.status_code)
+        check("the instant page is one round", c.post(url + "&quick=1").get_data(as_text=True) == quick.get_data(as_text=True))
+    checked = questionnaire(cid, "en").get_data(as_text=True)
+    check("a changed case gets a new questionnaire", checked != page)
+    with mock.patch.object(llm_sim, "_llm_available", return_value=True):
+        check("after the search, the download is the checked page", c.post(f"/api/cases/{cid}/timeline/questions?lang=en&background=1&quick=1").get_data(as_text=True) == checked)
 
     # no model configured: the rule-built questionnaire, never a model call, and a "No" is a
     # verdict again -- an offline box got "Configure an AI model" (review 2026-12-21)
     with mock.patch.object(llm_sim, "_llm_available", return_value=False), mock.patch.object(
             llm_sim, "_real_llm", side_effect=AssertionError("no model call without a model")):
         url = f"/api/cases/{cid}/timeline/questions"
-        job = c.post(url + "?lang=en&background=1").get_json()["job"]
-        for _ in range(100):
-            off = c.get(url + "?job=" + job)
-            if off.status_code != 202:
-                break
-            time.sleep(0.05)
+        off = c.post(url + "?lang=en&background=1")           # nothing to wait for
+        text = c.post(url + "?lang=en&background=1&text=1").get_data(as_text=True)
     off_page = off.get_data(as_text=True)
     check("questionnaire without a model", off.status_code == 200 and 'value="yes"' in off_page,
           (off.status_code, off_page[:200]))
+    check("the questions as text", text.count("\n1. ") == 1 and "<" not in text and "Yes (we know about this)" in text, text[:300])
     import re as _re0
     mo = _re0.search(r'(<script type="application/json" id="intact-answers">)(.*?)(</script>)', off_page, _re0.S)
     meta0 = json.loads(mo.group(2))
@@ -289,12 +304,7 @@ try:
     check("a card goes to the organisation", rk.status_code == 200 and rk.get_json()["action"]["status"] == "asked",
           rk.get_data(as_text=True)[:300])
     with mock.patch.object(llm_sim, "_llm_available", return_value=False):
-        job = c.post(url + "?lang=en&background=1").get_json()["job"]
-        for _ in range(100):
-            off1 = c.get(url + "?job=" + job)
-            if off1.status_code != 202:
-                break
-            time.sleep(0.05)
+        off1 = c.post(url + "?lang=en&background=1")
     p1 = off1.get_data(as_text=True)
     mo1 = _re0.search(r'(<script type="application/json" id="intact-answers">)(.*?)(</script>)', p1, _re0.S)
     meta1 = json.loads(mo1.group(2))

@@ -35,7 +35,9 @@ from . import render, secret_args, story
 # does not know and comes back), so this is the whole page, not a first batch -- kept small
 # (20) so the few that matter are not buried; the rest, if any, come after this page returns
 # and the case is re-ranked. Was 40 split into rounds of 12 (ROUND_SIZE) before 2026-12-22.
-MAX_QUESTIONS = 20
+MAX_QUESTIONS = 30
+# The same activity of one account on this many computers or more is one question with a table.
+FLEET_HOSTS = 3
 FLOOR = ("critical", "high")
 KIND = "intact-it-questions"
 _ANS = {"yes": "known", "no": "true_positive"}
@@ -96,8 +98,8 @@ CATEGORIES = (
       "problem; attackers do it so they are not seen.",
       "הגנת אבטחה או יומנים כובו או נמחקו. צוות IT עושה זאת לפעמים בזמן תיקון תקלה; תוקפים עושים זאת כדי לא להיראות.")),
     ("hidden_script", r"encoded|base64|-enc\b|obfuscat|hidden window", (), True, "user",
-     ("On {when}, did someone on your side run a script on the computer {host}{acct}?",
-      "האם מישהו אצלכם הריץ סקריפט במחשב {host}{acct}, ב-{when}?"),
+     ("On {when}, did {who_did} write and run {script} on {host}{acct_not_person}?",
+      "האם {who_did} כתב/ה והריץ/ה {script} במחשב {host}{acct_not_person}, ב-{when}?"),
      ("PowerShell ran a hidden (encoded) command. Admin scripts sometimes do this, but it is also a "
       "common way to run attacker code without showing what it does.",
       "PowerShell הריץ פקודה מוסתרת (מקודדת). סקריפטים של ניהול עושים זאת לפעמים, אבל זו גם דרך נפוצה "
@@ -162,8 +164,8 @@ CATEGORIES = (
       "being taken.", "קבצים נארזו או נשלחו החוצה. זה יכול להיות גיבוי או העברה רגילה; זה יכול גם להיות מידע שנלקח.")),
     ("script", r"powershell|script|cmd\.exe|wscript|cscript|mshta|rundll32|regsvr32",
      ("T1059", "T1218"), True, "user",
-     ("On {when}, did someone on your side run a script or command on the computer {host}{acct}?",
-      "האם מישהו אצלכם הריץ סקריפט או פקודה במחשב {host}{acct}, ב-{when}?"),
+     ("On {when}, did {who_did} run {script} on {host}{acct_not_person}?",
+      "האם {who_did} הריץ/ה {script} במחשב {host}{acct_not_person}, ב-{when}?"),
      ("A script or a built-in Windows program was used to run something. That is part of normal "
       "administration; the question is whether this one was expected, at this time, by this account.",
       "נעשה שימוש בסקריפט או בתוכנה מובנית של Windows כדי להריץ משהו. זה חלק מניהול רגיל; השאלה היא "
@@ -171,6 +173,11 @@ CATEGORIES = (
 )
 _FALLBACK = ("On {when}, on the computer {host}{acct}: was this expected? ({what})",
              "במחשב {host}{acct} זוהה {what}, ב-{when}. האם זה היה צפוי?")
+# What nobody but the organisation knows about an address: a supplier, an office, a planned test.
+_ADDRESS = ("On {when}, {host} connected to {address}. Does your organisation use this address? ({what})",
+            "ב-{when} המחשב {host} התחבר לכתובת {address}. האם הארגון שלכם משתמש בכתובת הזו? ({what})")
+_ADDRESS_LOG = ("Is {address} an address of your organisation, of a supplier or of a planned test? On {when}: {said}",
+                "האם {address} היא כתובת של הארגון שלכם, של ספק או של מבדק מתוכנן? ב-{when}: {said}")
 _FALLBACK_MEANING = ("A security detection fired here. Your answer tells us whether it was normal work.",
                      "כאן הופעל זיהוי אבטחה. התשובה שלכם תגיד לנו אם זו הייתה עבודה רגילה.")
 _WHO = {"user": ("The person who uses the account {user}, or their manager",
@@ -213,13 +220,19 @@ def plain_question(title, user, host, when, lang="en", mitre=(), program="") -> 
     dropped rather than printed as "an unknown time" (QA against raw data, 2026-12-22)."""
     c, i = category(title, mitre), _li(lang)
     acct = (f" (account {user})" if i == 0 else f" עם החשבון {user}") if user else ""
+    # A person can say "I wrote it". A service or the system cannot: somebody answers for it.
+    person = user and not _SERVICE.search(user) and not _SYSTEM_ACCOUNT.search(user) and "," not in user
+    ps = re.search(r"powershell|pwsh|\.ps1\b", f"{title} {program}", re.I)
+    script = (("this PowerShell script", "this script or command"), ("את הסקריפט הזה של PowerShell", "את הסקריפט או הפקודה האלה"))[i][0 if ps else 1]
     when = human_when(when, lang)
     unknown_when = when in ("", "an unknown time")
     what = re.sub(r"^(SIGMA|YARA|Hayabusa|Chainsaw):\s*", "", (title or "").rsplit(" on ", 1)[0]).strip()
     who_acct = user or ("the user of this computer" if i == 0 else "המשתמש/ת במחשב הזה")
     tpl = c[5][i] if c else _FALLBACK[i]
     q = tpl.format(when="" if unknown_when else when, host=host, acct=acct,
-                   acct_paren=(", " + acct.strip(" ()") if user else ""), who_acct=who_acct, what=what)
+                   acct_paren=(", " + acct.strip(" ()") if user else ""), who_acct=who_acct, what=what,
+                   who_did=user if person else ("someone on your side", "מישהו אצלכם")[i], script=script,
+                   acct_not_person="" if person else acct)
     if unknown_when:
         q = _without_time(q, i)
     if program and program.lower() not in q.lower():
@@ -448,6 +461,40 @@ def technical(graph, f) -> dict:
     return out
 
 
+_IP = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\d)")
+
+
+def _address(graph, f) -> str:
+    """The address that a row without a category is about, or ""."""
+    for e in f.entity_ids or []:
+        x = graph.entities.get(e)
+        if x is not None and x.type == "ioc" and (x.attrs or {}).get("ioc_kind") != "hash":
+            return str(x.label or "")
+    m = _IP.search(_said(f))
+    return m[0] if m else ""
+
+
+def _said(f) -> str:
+    """What a rule over a log says it saw: "198.51.100.77 was refused 240 times at /login"."""
+    text = str(getattr(f, "summary", "") or "")
+    return text.split(" log: ", 1)[1].split(". ", 1)[-1].strip()[:300] if " log: " in text else ""
+
+
+def _address_question(g, fs, host, lang) -> str:
+    i, first = _li(lang), fs[0]
+    said = _said(first)
+    what = "; ".join(dict.fromkeys(detection_name(f.title) for f in fs))[:200]
+    when = human_when(_when(first.ts), lang)
+    q = (_ADDRESS_LOG if said else _ADDRESS)[i].format(when=when, host=host, address=g["address"], what=what, said=said)
+    return q if first.ts else _without_time(q, i)
+
+
+def script_of(cmd, fs) -> str:
+    """The script that a command runs, else the program: "invoice.ps1" says more than "powershell.exe"."""
+    m = re.search(r"[\w.-]+\.(?:ps1|vbs|bat|cmd|js|py|sh)\b", cmd or "", re.I)
+    return m[0] if m else program_of(fs)
+
+
 def _question(title, user, host, when) -> str:
     low = (title or "").lower()
     who = user or "the user of this computer"
@@ -477,7 +524,7 @@ def select(graph, d, *, stories=None, limit=MAX_QUESTIONS, lang="en") -> list:
                 in_story[i] = st["n"]
     ran, _logons = story._relations(graph)
     norm = render._title_normaliser(graph)
-    groups = {}
+    groups, whole = {}, {}
     for f in graph.findings:
         # row_verdict, not the row's own ids: a part the analyst marked True positive
         # decides the row, and IT's "Yes" must not override it (review 2026-12-02).
@@ -490,34 +537,64 @@ def select(graph, d, *, stories=None, limit=MAX_QUESTIONS, lang="en") -> list:
                        | {story._uname(story._user(e)) for e in (f.entity_ids or []) if e.startswith("account:") and story._user(e)})
         hosts = [render._host_label(graph, a) for a in (f.asset_ids or [])]
         rule = story._TAIL.sub("", render._rule_key(norm, f)).strip()
-        key = (rule, tuple(hosts), tuple(users[:1]))
-        g = groups.setdefault(key, {"fs": [], "sev": sev, "users": users, "hosts": hosts, "rule": rule})
+        c = category(f.title, f.mitre)
+        addr = "" if c else _address(graph, f)
+        # One answer closes all rows with the same address, so it is one question.
+        key = ("address", in_story.get(f.id), addr) if addr else (rule, tuple(hosts), tuple(users[:1]))
+        g = groups.setdefault(key, {"fs": [], "sev": sev, "users": users, "hosts": [], "rule": rule, "address": addr})
+        g["hosts"] += [h for h in hosts if h not in g["hosts"]]
+        if c and f.id not in in_story:
+            whole.setdefault((c[0], tuple(users)), {})[key] = g
         g["fs"].append(f)
         if render.sev.rank(sev) > render.sev.rank(g["sev"]):
             g["sev"] = sev
+    # The same work of one account on many computers: 17 questions "did someone change an account on WS-0xx?" buried
+    # the ones that decide the case (2026-12-30). A step of an attack story keeps its own question.
+    for same in whole.values():
+        if len({h for g in same.values() for h in g["hosts"]}) >= FLEET_HOSTS:
+            first = next(iter(same.values()))
+            fs = [f for g in same.values() for f in g["fs"]]
+            for key in same:
+                del groups[key]
+            groups[("fleet", *(f.id for f in fs[:1]))] = {**first, "fs": fs, "hosts": [h for g in same.values() for h in g["hosts"]],
+                "sev": max((g["sev"] for g in same.values()), key=render.sev.rank),
+                "table": sorted([", ".join(g["hosts"]), _when(min(f.ts or "~" for f in g["fs"]).strip("~")),
+                                 _when(max(f.ts or "" for f in g["fs"])), len(g["fs"])] for g in same.values())}
     for g in groups.values():
-        g["dual"] = dual_use(g["fs"][0].title, g["fs"][0].mitre)
+        g["dual"] = bool(g["address"]) or dual_use(g["fs"][0].title, g["fs"][0].mitre)
     # A story reads in its own order; among the rest, dual-use first.
     rank = lambda g: (min((in_story.get(f.id, float("inf")) for f in g["fs"])),  # noqa: E731
                       not g["dual"] and not any(f.id in in_story for f in g["fs"]),
                       -render.sev.rank(g["sev"]), min(f.ts or "~" for f in g["fs"]))
     out = []
-    ranked = sorted(groups.values(), key=rank)
+    # "Was this expected? (name of a rule)" on a row outside the attack: hardly anybody can answer it, so only when
+    # there is nothing better to ask.
+    ranked = sorted([g for g in groups.values() if g["dual"] or g["sev"] == "critical" or category(g["fs"][0].title, g["fs"][0].mitre)
+                     or any(f.id in in_story for f in g["fs"])] or groups.values(), key=rank)
     select.total = len(ranked)            # said on the page: "N of total", never a silent cap
     for g in ranked[:limit]:
         fs = sorted(g["fs"], key=lambda f: f.ts or "")
         first = fs[0]
         det = (render.finding_detail(graph, first, max_details=1).get("evidence_details") or [{}])[0]
         cmd = secret_args.hide(str(det.get("ev_cmdline") or ""))[0][:400]
-        host = ", ".join(g["hosts"][:3]) or "an unknown host"
+        n = len(set(g["hosts"]))
+        host = (f"{n} computers" if lang != "he" else f"{n} מחשבים") if g.get("table") else ", ".join(g["hosts"][:3]) or "an unknown host"
         user = ", ".join(g["users"][:2])
+        text = (_address_question(g, fs, host, lang) if g["address"] else
+                plain_question(first.title, user, host, "" if g.get("table") else _when(first.ts), lang, first.mitre,
+                               program=script_of(cmd, facts(graph, first))))
+        same = next((q for q in out if q["question"] == text and not g.get("table")), None)
+        if same:                                 # two rules on one act: one question decides both
+            same["finding_ids"] += [f.id for f in fs]
+            same["watermarks"].update({f.id: f.watermark() for f in fs})
+            same["count"] += len(fs)
+            continue
         out.append({"id": f"q{len(out) + 1}", "finding_ids": [f.id for f in fs],
                     "watermarks": {f.id: f.watermark() for f in fs},
                     "title": first.title, "host": host, "user": user, "when": _when(first.ts),
                     "count": len(fs), "severity": g["sev"], "story": in_story.get(first.id),
-                    "facts": (fx := facts(graph, first)),
-                    "question": plain_question(first.title, user, host, _when(first.ts), lang, first.mitre,
-                                               program=program_of(fx)),
+                    "facts": facts(graph, first), "question": text,
+                    **({"table": g["table"], "answer_kind": "fleet"} if g.get("table") else {}),
                     "detection": detection_name(first.title), "techniques": list(first.mitre or [])[:3],
                     # the people behind the rows: a "No" proposes them compromised (store.
                     # _apply_org_answers). Only people questions carried them, so an answered
@@ -564,7 +641,7 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
     meta = {"kind": KIND, "version": 1, "case_id": case_id, "export_id": eid, "exported_at": now,
             "product_version": product_version, "questions": [
                 {**{k: q.get(k, d) for k, d in (("id", ""), ("finding_ids", []), ("watermarks", {}), ("title", ""),
-                                                 ("host", ""), ("when", ""), ("times", []), ("source", ""), ("accounts", []), ("who", ""), ("why_it_matters", ""))},
+                                                 ("host", ""), ("when", ""), ("times", []), ("source", ""), ("accounts", []), ("table", []), ("who", ""), ("why_it_matters", ""))},
                  # what an import needs to file a written answer as a note (plan())
                  "question": _text(q)[:500], "kind": q.get("answer_kind") or "yes_no"} for q in questions],
             "answers": {}, "answered_by": "", "answered_at": ""}
@@ -686,6 +763,24 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
                   # each question's answer kind as exported: the returned page's own copy is
                   # not trusted to turn a written-answer question into a Yes/No (review 2026-12-20)
                   "kinds": {str(q.get("id")): q.get("answer_kind") or "yes_no" for q in questions}}
+
+
+def as_text(page, lang="en") -> str:
+    """The questions of an exported page as plain text, for an e-mail or a message. The reply goes into the chat:
+    questionnaire.match_answers finds the round by its export record."""
+    t, qs = _UI["he" if lang == "he" else "en"], parse(page)["questions"]
+    out = [t["text_how"], t["proof"], ""]
+    for n, q in enumerate([q for q in qs if q.get("kind") != "file"], 1):
+        out.append(f"{n}. {q['question']}")
+        if q.get("table"):
+            out.append("   " + ", ".join(str(r[0]) for r in q["table"][:60]))
+        if q.get("who"):
+            out.append(f"   {t['who']} {q['who']}")
+        out.append("")
+    files = [q["question"] for q in qs if q.get("kind") == "file"]
+    if files:
+        out += [t["files_h"] + ":", *(f"- {x}" for x in files)]
+    return "\n".join(out).strip() + "\n"
 
 
 def _tech_html(x, t) -> str:
@@ -998,7 +1093,7 @@ def org_questions(case_id, d, g, *, pending_actions=None, stories=None, limit=MA
     base = select(g, d, stories=stories, limit=limit, lang=lang)
     total = select.total
     for q in base:
-        q.update(text=q["question"], why_it_matters=plain_why(q, lang), answer_kind="yes_no", source="timeline")
+        q.update(text=q["question"], why_it_matters=plain_why(q, lang), answer_kind=q.get("answer_kind") or "yes_no", source="timeline")
     acts = pending_actions if pending_actions is not None else actions.list_actions(d, status="pending")
     by_finding = {f.id: f for f in g.findings}
     covered = {i: q for q in base for i in q["finding_ids"]}
@@ -1173,6 +1268,8 @@ first (we will ask again next time, and leave it open meanwhile), <b>Not sure</b
 is a fine answer. When you are done, press <b>Save answers</b> at the bottom and send the saved file back.""",
            "yes": "Yes — we know about this / it was expected", "no": "No — nobody here did this",
            "checking": "I'll check and update",
+           "proof": "A picture or a log that shows the answer also helps. Send it with your answers.",
+           "text_how": "Write the answer below each question: Yes (we know about this), No (nobody here did this), I'll check, or Not sure. Then reply to this message. All times are UTC.",
            "pending_check": "{n} item(s) you marked “I’ll check” last time are still open — they are included again below.",
            "dk": "Not sure", "note": "Not sure? Who would know? (optional)", "answer": "Your answer",
            "fleet_yes": "Yes, this is ours", "fleet_no": "Not all of it", "fleet_note": "Which computers or times do you not recognise? (optional)",
@@ -1202,6 +1299,8 @@ is a fine answer. When you are done, press <b>Save answers</b> at the bottom and
 <br>כל השעות בדף הן לפי שעון UTC.""",
            "yes": "כן — אנחנו יודעים על זה / זה היה צפוי", "no": "לא — אף אחד אצלנו לא עשה זאת",
            "checking": "אבדוק ואעדכן",
+           "proof": "גם תמונה או יומן שמראים את התשובה עוזרים. שלחו אותם יחד עם התשובות.",
+           "text_how": "כתבו את התשובה מתחת לכל שאלה: כן (אנחנו יודעים על זה), לא (אף אחד אצלנו לא עשה זאת), אבדוק, או לא בטוח/ה. אחר כך השיבו להודעה הזו. כל השעות הן לפי שעון UTC.",
            "pending_check": "{n} פריטים שסימנתם “אבדוק” בפעם הקודמת עדיין פתוחים — הם מופיעים שוב למטה.",
            "dk": "לא בטוח/ה", "note": "לא בטוחים? מי יודע? (לא חובה)", "answer": "התשובה שלך",
            "fleet_yes": "כן, זה שלנו", "fleet_no": "לא הכול", "fleet_note": "אילו מחשבים או זמנים אינכם מזהים? (לא חובה)",
@@ -1266,7 +1365,7 @@ button{{font:inherit;padding:11px 20px;border:0;border-radius:8px;background:var
 <header class="cover">{logo}<h1>{h1}</h1>
 <p class="lead">{case} · {nq} {lead_q} · {nf} {nf_lbl} · {lead_prep} {when}</p>{round_line}</header>
 <main>
-<div class="box">{box}
+<div class="box">{box}<br>{proof}
 <p><label>{name} <input type="text" id="who" autocomplete="name"></label></p></div>
 <h2>{qs_h}</h2>
 <div id="paging" hidden><span id="position" role="status"></span>

@@ -88,10 +88,11 @@ _QUESTION_OPENERS = ("who", "what", "which", "where", "when", "why", "how",
                      "summarize", "summarise", "describe")
 
 
-def _disp_attribution(q: str) -> str:
+def _disp_attribution(question: str) -> str:
+    q = question.lower()
     if "service account" in q:
         return "service_account"
-    if "it admin" in q or "sysadmin" in q or " it " in q or "helpdesk" in q or "admin" in q:
+    if "it admin" in q or "sysadmin" in q or re.search(r"\bIT\b", question) or "helpdesk" in q or "admin" in q:
         return "it_admin"
     if "employee" in q or "staff" in q or "user" in q:
         return "employee"
@@ -152,7 +153,7 @@ def detect_disposition(graph, question: str, verdict_hint=None):
     if not target:
         return None
     return {"target": target, "label": label, "verdict": verdict,
-            "attribution": _disp_attribution(q), "scope": scope}
+            "attribution": _disp_attribution(question), "scope": scope}
 
 SIMULATED = True   # default; per-call mode resolves from frontend_config (see _use_real)
 
@@ -443,15 +444,56 @@ CHAT_SYSTEM_PROMPT = (
     "OPEN your answer by stating which one you're answering on (e.g. \"On DESKTOP-566AT85:\") "
     "so a mis-resolved name is caught, then answer scoped to it."
 )
+# "No machine can be called confirmed compromised", in the answer that proposed five of them as
+# compromised and listed each step of the chain (chat test, 2026-12-30). No braces: .format().
+HOW_SURE = (
+    "\n\nHOW SURE: begin with what most probably happened, and say it in these words. COMPROMISED: an "
+    "attacker's tool, logon or change is seen on the host or with the account. LIKELY COMPROMISED: an "
+    "account, an address, a file or the time links it to such activity. NOT SHOWN: neither. The first "
+    "two need no confirmation by a person and no further data: name what is missing once, after the "
+    "conclusion, and only when it could change the conclusion. The main attack is the chain with the "
+    "most linked steps, not the loudest alert. The answer and the cards agree: never write that "
+    "nothing is compromised when a card or your own facts say that it is. An alert with an ordinary "
+    "explanation (a planned test, an administration tool, a deployment) and no link to an attacker's "
+    "activity is NOT a compromise: call it an open question. "
+    # a no-attack case: the announced test of "pentest-svc" became two hosts "compromised" (2026-12-30)
+    "The same holds for a whole chain, also with attack tools and a high rating, when the name of its account, "
+    "host or tool says that it is a test, a scan, a backup or a deployment and no step comes from outside: "
+    "write ACTIVITY TO CONFIRM, name the person to ask, and propose no compromised or true positive card "
+    "before the answer.")
+CHAT_SYSTEM_PROMPT += HOW_SURE
+OLDER_RULES = (
+    "These findings were built by an earlier version of the detection rules; rules fixed since may title or "
+    "rate some of them differently (a claim like C2 or a critical severity may not hold today). Say this one "
+    "time, for a title or a severity that your conclusion rests on alone. It is no reason to doubt a step that "
+    "other steps support, and none to call the whole case unverified.")
 
 # Appended only when the chat can run tools (a case is attached). The analyst's
 # question reaches the model exactly as typed; the MODEL decides whether the case
 # overview is enough or it needs the explicit data behind it.
+# The chat said "no log shows a deletion" and a report "an external transfer is not established", with the
+# line that shows it in an attached file that nobody had opened (2026-12-30). No braces: this goes through .format().
+MISSING_PIECES = (
+    "MISSING PIECES: the detections are the main pieces of the puzzle, but most of what an attacker does "
+    "fires no rule. Put the pieces in order of time and name what is missing between them: how they got in, "
+    "how they got each account, how they came to each machine, whether an action worked, what was read, "
+    "changed or taken and where it went, what lets them come back, what the same account or address did "
+    "before the first and after the last detection. Think of what probably happened at the gap and which log "
+    "line would show it, then look for exactly that: the names beside the gap, the time beside the gap, the "
+    "file that would hold it (files_of_the_case; a file without a detection can hold it too). Follow a new "
+    "account, address or name that you find: attackers change address and account, so before you say that "
+    "they stopped or did not come back, find each account that they used, got or made and look for it later, "
+    "from any address. Do not search for what a detection already shows and do not read "
+    "files from end to end. Stop when the piece is found, or after two different searches that find nothing. "
+    "Only after such a search may you write that something is unknown, not shown or did not happen, and then "
+    "say what was searched.")
 CHAT_TOOLS_PROMPT = (
-    "\n\nFETCHING MORE: the attached graph is a SUMMARY of the case. If it is enough, "
-    "answer straight away. If the question needs the explicit data behind it — the raw "
+    "\n\nFETCHING MORE: the attached graph is a SUMMARY of the case. If it shows the whole answer, "
+    "answer straight away. If a part of the answer is missing in it, or you are about to write that "
+    "something is not shown, or the question needs the explicit data behind it — the raw "
     "rows of a finding, every event for an account or host, findings the summary left "
-    "out — fetch it first: reply with ONLY one JSON object and nothing else,\n"
+    "out — fetch it first. Answer each part of the question. Never write that you will look something up: "
+    "do it now.\n" + MISSING_PIECES + "\nTo fetch, reply with ONLY one JSON object and nothing else,\n"
     "  {\"tool\":\"<name>\",\"args\":{...}}\n"
     "and you will get the result, then may fetch again or answer. Tools:\n"
     "  search({\"query\":\"...\"}) -> findings matching the words, ranked.\n"
@@ -461,7 +503,7 @@ CHAT_TOOLS_PROMPT = (
     "  pivot({\"value\":\"<account|host|process|ip>\",\"window\":{\"start\":\"ISO\",\"end\":\"ISO\"}}) -> raw events "
     "mentioning that value (window optional).\n"
     "  clusters({}) -> the case's phases (host-cluster, time-window hotspots).\n"
-    "  logs({\"query\":\"<ip|account|host|hash|words>\",\"window\":{...}}) -> rows of the log data attached "
+    "  logs({\"query\":\"<ip|account|host|hash|words> OR <other words>\",\"window\":{\"start\":\"ISO\",\"end\":\"ISO\"},\"file\":\"<optional name>\"}) -> rows of the log data attached "
     "to the case (SIEM / firewall / EDR / IdP exports), including rows not in the summary, and "
     "the lines of incident notes (what the customer said -- reported, not evidence).\n"
     "Fetch only what the question needs — at most {n} fetches. When you answer, write it "
@@ -469,7 +511,7 @@ CHAT_TOOLS_PROMPT = (
 )
 # 6, not 4: with raw-data lookups (one host, one window, one value) an answer can need a
 # sources list, a query and a narrower second query on top of the case lookups.
-MAX_CHAT_FETCHES = 6
+MAX_CHAT_FETCHES = 8
 
 # The grounded analyst pass. Anti-hallucination discipline mirrors the agentic HARD
 # RULES (FACT vs INFERENCE, cite only what's in the graph). The deterministic findings
@@ -903,6 +945,18 @@ _MASK_IDENTITY_LEGEND = (
     "same letters, case and digits, no space before the number, no plural -- because the "
     "real values are put back by exact match.\n\n"
 )
+_NAME_SAYS = re.compile(r"(?i)(?<![a-z])(pen-?test|red-?team|test|scan(?:ner)?|backup|deploy(?:ment)?)(?![a-z])")
+
+
+def _mask_legend(mask) -> str:
+    """The legend, and what a hidden name says in plain words: the account of an announced
+    penetration test was only "SAM1", and the model called the test an attack (2026-12-30)."""
+    says = {ps: m.group(1).lower() for name, ps in (getattr(mask, "mapping", None) or {}).items()
+            if str(ps).startswith(("SAM", "Username", "Hostname")) and (m := _NAME_SAYS.search(name))}
+    if not says:
+        return _MASK_IDENTITY_LEGEND
+    return (_MASK_IDENTITY_LEGEND + "WHAT A HIDDEN NAME SAYS: " + ", ".join(f'{p} has "{w}" in its name' for p, w in
+            list(says.items())[:40]) + ". An attacker can choose such a name too: it is a reason to ask the owner, not a proof.\n\n")
 
 
 def _norm_domain(d: str) -> str:
@@ -994,6 +1048,10 @@ def _build_mask_mapping(graph, mask):
     except Exception:
         SYSTEM_ACCOUNTS = set()
         _CRED_FLAG_RE = re.compile(r"(?!)")
+    # `graph` is what this view shows, but story titles, logon lists and the chat history name hosts outside
+    # it too: the names are the whole case's, first, so that each view gives a name the same number.
+    whole = getattr(mask, "_case_graph", None)
+    ents = list({**(whole.entities if whole is not None else {}), **graph.entities}.values())
     rows = []
     accounts = []
     org_roots: set = set()        # known org-domain netbios roots (evidence DOMAIN\user gate)
@@ -1102,7 +1160,7 @@ def _build_mask_mapping(graph, mask):
         same machine goes by elsewhere (ALDC01.AdatumLab.local -> ALDC01)."""
         if _mask_noise(nm) or _IPV4_RE.fullmatch(nm):
             return
-        if "." in nm:
+        if "." in nm and " " not in nm:           # "Collected files log: x.zip" made "zip" a domain
             short = nm.split(".", 1)[0]
             _add_org_domain(nm.split(".", 1)[1])
             if len(short) >= 3 and not _mask_noise(short):
@@ -1121,7 +1179,7 @@ def _build_mask_mapping(graph, mask):
     # name CAN carry a real name, so those are deliberately not collected.
     tech: set = set()
     tool_words: set = set()
-    for e in graph.entities.values():
+    for e in ents:
         if e.type == "event":
             fl, at = e.flags or [], e.attrs or {}
             name = at.get("title") if "sigma" in fl else \
@@ -1134,7 +1192,7 @@ def _build_mask_mapping(graph, mask):
                                   if re.search(r"[a-z][A-Z]|[A-Z]{2}[a-z]", w))
     mask._tech_phrases = frozenset(tech)
     mask._tech_words = frozenset(tool_words)
-    for e in graph.entities.values():
+    for e in ents:
         # AWS resource names (instances, snapshots, key pairs ... rust/fusion_rs/src/map_other/cloud.rs) name the
         # customer's servers the way hostnames do -- masked as hostnames.
         _res = (e.attrs or {}).get("cloud_resources")
@@ -1161,6 +1219,9 @@ def _build_mask_mapping(graph, mask):
             rows.append({"ipaddress": lbl})
         elif e.type == "ioc" and (e.attrs or {}).get("ioc_kind") == "ip":
             rows.append({"ipaddress": lbl})       # IOC domains/hashes: kept (threat intel)
+    for nm in getattr(mask, "_excluded_hosts", None) or []:      # the graph no longer has these at all
+        host_roots.add(str(nm).lower().split(".", 1)[0])
+        _host(str(nm))
     # Accounts: domain'd forms FIRST (establish identities), then bare SAMs so they
     # can stem-link to an already-numbered identity.
     for lbl in accounts:
@@ -1179,7 +1240,7 @@ def _build_mask_mapping(graph, mask):
     # blobs only add regex backtracking — and (b) dedupe identical evidence, which
     # recurs verbatim across thousands of same-type events.
     _ev_seen: set = set()
-    for e in graph.entities.values():
+    for e in ents:
         # Processes too: their command lines reach the model, and one carried
         # "\\aldc01\c$\..." -- a host the case never collected -- in clear.
         if e.type not in ("event", "process"):
@@ -1247,7 +1308,7 @@ def _build_mask_mapping(graph, mask):
     # account domain 'desktop-566at85' from DESKTOP-566AT85\\user) onto ONE pseudonym,
     # preferring the asset-label casing — so case-insensitive masking reverts to the
     # real value cleanly instead of producing two pseudonyms for one machine.
-    asset_labels = {e.label for e in graph.entities.values()
+    asset_labels = {e.label for e in ents
                     if e.type == "asset" and e.label}
     groups: dict[str, list] = {}
     for orig in list(mask.mapping):
@@ -1263,6 +1324,10 @@ def _build_mask_mapping(graph, mask):
             if old and old != cp:
                 mask.reverse_mapping.pop(old, None)
         mask.reverse_mapping[cp] = canon
+    known = {k.lower() for k in mask.mapping}              # names that earlier turns read in raw rows
+    for name, cat in (getattr(mask, "_row_names", None) or {}).items():
+        if name.lower() not in known:
+            mask._get_or_create_pseudo(name, cat)
 
 
 # Identifier characters that are part of ONE token, so a match can't run across
@@ -1528,8 +1593,9 @@ def _revert_mask(text, mask):
         return text
     # Same left-side rule as the mask, or "PAExec-7032-Hostname5" would come back
     # un-restored in the operator's report.
+    # A '-' may stand before any pseudonym here: the model wrote "it-admin-to-SAM3".
     text = pat.sub(lambda m: rev[m.group(0)] if m.group(0) in rev and _left_ok(
-        m.string, m.start(), m.group(0).startswith("Hostname")) else m.group(0), text)
+        m.string, m.start(), True) else m.group(0), text)
     return _revert_misspelled(text, rev)
 
 
@@ -2303,17 +2369,19 @@ def _script_addresses(script, depth=0) -> list:
     return [a for a in found if not a.startswith(("0.", "127.", "255."))][:8]
 
 
-def _investigated(graph, run_id, mask, master_prompt, should_continue):
+def _investigated(graph, run_id, mask, master_prompt, should_continue, sp=None):
     """The helpers' notebook for this report (report_agents.py), or None: outside a real case, with no
     story to examine, or after a failure -- the report is then written from the detections, as before."""
     from . import report_agents as _report_agents         # it imports this module
-    sp = render._STORIES.get()
+    own = sp is not None                                  # the questionnaire brings the stories itself
+    sp = sp or render._STORIES.get()
     if not sp or not str(run_id or "").startswith("case_"):
         return None
     try:
         if mask:
             _build_mask_mapping(graph, mask)
-        return _report_agents.investigate_case(run_id, graph, sp, mask=mask, master_prompt=master_prompt, should_continue=should_continue)
+        return _report_agents.investigate_case(run_id, graph, sp, mask=mask, master_prompt=master_prompt, should_continue=should_continue,
+                                               for_questions=own)
     except GenerationStopped:
         raise
     except Exception as e:                               # noqa: BLE001
@@ -3901,7 +3969,7 @@ def _chat_tool_call(ans):
 
 
 _FETCH_LABEL = {"search": "search", "list_findings": "findings list", "evidence": "raw evidence",
-                "pivot": "pivot", "clusters": "phases", "logs": "attached logs", "propose": "proposal",
+                "pivot": "pivot", "clusters": "phases", "logs": "attached logs", "read_file": "attached file", "table": "attached table", "propose": "proposal",
                 "blueprints": "collection blueprints"}
 
 
@@ -3912,6 +3980,15 @@ class ChatEscalate(Exception):
     def __init__(self, question):
         super().__init__("investigate")
         self.question = question
+
+
+def _files_of(case_id) -> list:
+    """external_logs.overview, or nothing: a help for the model, never a reason to fail."""
+    try:
+        from . import external_logs
+        return external_logs.overview(case_id)
+    except Exception:                                      # noqa: BLE001
+        return []
 
 
 def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_output_tokens=None):
@@ -3936,7 +4013,7 @@ def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_
         else:
             res = _inv._safe_tool(case_id, call["tool"], args)
         _inv._enrich_mask_from_result(mask, res)
-        if mask and call["tool"] in _act.PROSE_READS:
+        if mask and (call["tool"] in _act.PROSE_READS or "error" in res):
             res = _mask_human(res, mask)
         res_txt = _inv.fit_json(_with_decoded(res), _inv._MAX_TOOL_RESULT_CHARS * 2)
         if mask:
@@ -4066,7 +4143,9 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
             if rules_behind:
                 # the findings come from older rules (store.rules_behind): the chat stated a
                 # stale "Injected process with C2" as fact (2026-12-21)
-                _ac["findings_built_by_older_rules"] = "These findings were built by an earlier version of the detection rules; rules fixed since may title or rate some of them differently (a claim like C2 or a critical severity may not hold today). Treat titles and severities as unverified, and say so when they matter."
+                _ac["findings_built_by_older_rules"] = OLDER_RULES
+            if tool_case:
+                _ac["files_of_the_case"] = _files_of(tool_case)
             if cards_now:
                 # The cards as they are NOW: the chat said "16 cards still pending" from an old
                 # message in its history after every one was applied (evaluation, 2026-12-20).
@@ -4094,21 +4173,27 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
             if mask:                                  # anonymize the LLM input too
                 _build_mask_mapping(graph, mask)
                 _log_mask_audit(run_id, mask, user)
+                from . import investigate as _inv
+                _inv._enrich_mask_from_result(mask, _ac.get("files_of_the_case"))
                 # The question, the earlier turns and the analyst's notes are prose
                 # people wrote: strict. The evidence payload: the normal rule.
                 user = (_apply_mask(json.dumps({**payload, **_mask_human(_ac, mask)}), mask) + "\n\n"
                         + _apply_mask(_mask_human(f"{turns}Q: {question}", mask), mask))
                 if master_prompt:                     # the Steering, typed by the operator
                     system = system.replace(master_prompt.strip(), _mask_human(master_prompt.strip(), mask))
-                system = _MASK_IDENTITY_LEGEND + system
+                system = _mask_legend(mask) + system
             ans = _real_llm(system, user, run_id=run_id, max_output_tokens=max_output_tokens, purpose="chat")
             if not (ans or "").strip():
                 # A reasoning model that spent its allowance thinking: the chat showed an
                 # empty bubble (fault-injection pass, 2026-10-20). Say so, as the report does.
                 raise LLMUnavailable("empty_reply")
             if tool_case:
-                ans, fetched = _chat_fetch_loop(tool_case, system, user, ans, mask=mask, run_id=run_id,
-                                                max_output_tokens=max_output_tokens)
+                try:
+                    ans, fetched = _chat_fetch_loop(tool_case, system, user, ans, mask=mask, run_id=run_id,
+                                                    max_output_tokens=max_output_tokens)
+                finally:
+                    from . import investigate as _inv
+                    _inv.keep_row_names(tool_case, mask)
                 ans = _revert_mask(ans, mask)
                 if fetched:
                     looked = [f for f in fetched if f != "proposal"]   # a proposal is a card, not a lookup

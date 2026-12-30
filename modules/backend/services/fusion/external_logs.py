@@ -18,6 +18,7 @@ fusion mapper reads one shape and evidence drill-down shows the original.
 from __future__ import annotations
 
 import csv
+import gzip
 import io
 import itertools
 import contextlib
@@ -25,11 +26,12 @@ import json
 import os
 import re
 import threading
+import zlib
 from urllib.parse import unquote
 
 from services import archive_guard
 
-from . import native
+from . import keys, native
 
 DATA_TYPES = {"siem": "SIEM", "firewall": "Firewall", "edr": "EDR", "idp": "Identity provider",
               "proxy": "Proxy / DNS", "cloud": "Cloud audit log", "other": "Logs", "notes": "Incident notes",
@@ -55,7 +57,9 @@ _SEV_WORDS = {"critical": "critical", "crit": "critical", "high": "high", "mediu
               "info": "informational", "information": "informational", "malicious": "high",
               "suspicious": "medium"}
 
-MAX_ROWS = 2_000_000           # rows kept per file; the rest is said, not silently dropped
+MAX_ROWS = 2_000_000           # rows kept of an upload; the rest is said, not silently dropped. After that each file
+#                                still keeps its first tenth of it, to twice the number: one web log of 4.4 million rows
+#                                took all of them, and nobody could search the sign-in log next to it (2026-12-30)
 
 
 # -- reading ----------------------------------------------------------------------
@@ -775,8 +779,8 @@ def extract_facts(lines, *, call, mask=None, revert=None) -> tuple[list, dict]:
 
 def _ingest_notes(case_id, run_id, text, log) -> tuple[list, list, dict]:
     """(rows, facts, summary) for incident notes. Rows keep every line with what it
-    names, for search and for the hosts / accounts it links to; no detection rule
-    reads them -- a customer writing "mimikatz" is not a detection."""
+    names, for search and for the hosts / accounts it links to. The detection rules read only
+    a log or an e-mail (_note_detections): a customer writing "mimikatz" is not a detection."""
     lines = text.splitlines()
     rows = indicator_rows(lines)
     summary = {"format": "text", "via": "notes", "lines": sum(1 for ln in lines if ln.strip())}
@@ -805,6 +809,38 @@ def _ingest_notes(case_id, run_id, text, log) -> tuple[list, list, dict]:
             "they name; nothing is condensed", "info")
     summary["facts"] = len(facts)
     return rows, facts, summary
+
+
+# "[09:12] Dana Levi: ...": a person speaks. A level word there is a program's line.
+_SAYS = re.compile(r"^\W*(?:\[[^\]]{1,40}\]\s*|\d{1,2}[:.]\d{2}(?::\d{2})?\s*(?:[AaPp][Mm])?\s*[-,]?\s*)"
+                   r"(?!(?:Error|Warning|Warn|Info|Information|Debug|Notice|Critical|Fatal|Trace|Alert)\b)[A-Z][a-z][\w'.-]{0,30}(?: [A-Z][\w'.-]{0,30}){0,2}\s*(?:\([^)]{0,80}\))?\s*:")
+
+
+def _note_detections(case_id, run_id, path, name, text, log) -> tuple[list, int]:
+    """(rows, alerts) of a text file or an e-mail from the chat, read as External data reads it: a log that
+    somebody saved as .txt, or the attachments of an e-mail, can hold an attack. Nothing for prose or a conversation."""
+    import shutil
+    from . import file_types
+    from .file_readers import ends
+    kind = file_types.identify(name, os.path.getsize(path), *ends(path))["type"]
+    lines = [ln for ln in text[:1 << 16].splitlines() if ln.strip()][:200]
+    if kind not in ("log", "e-mail", "mailbox") or sum(1 for ln in lines if _SAYS.match(ln)) >= 0.3 * max(1, len(lines)):
+        return [], 0
+    rows, alerts, work = [], 0, os.path.join(downloads_dir(run_id), "inside")
+    os.makedirs(work, exist_ok=True)
+    try:
+        for out, s in _batches(case_id, run_id, path, name, work, log, use_model=False):
+            alerts += s["alerts"]
+            new = out if isinstance(out, list) else out.rows()
+            for r in new:
+                if (r.get("raw") or {}).get("example_rows"):
+                    r["raw"]["example_rows"] = [i + len(rows) for i in r["raw"]["example_rows"]]
+            rows += new[:max(0, MAX_ROWS - len(rows))]
+    except ValueError as e:                                # the notes stay
+        log(f"Intact could not examine the file with the detection rules: {e}", "warning")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return rows, alerts
 
 
 def reported_facts(case_id, limit=FACTS_IN_CONTEXT) -> list:
@@ -847,8 +883,12 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
     if hunt is not None:
         return _ingest_hunt(run_id, path, hunt, data_type, log)
     if data_type == NOTES:
-        out, facts, summary = _ingest_notes(case_id, run_id, read_text(path), log)
-        summary.update(data_type=NOTES, rows=len(out), alerts=0, row_errors=0,
+        text = read_text(path)
+        out, facts, summary = _ingest_notes(case_id, run_id, text, log)
+        found, alerts = _note_detections(case_id, run_id, path, name or os.path.basename(path), text, log)
+        # First the rows that point at each other by their number
+        out = found + out
+        summary.update(data_type=NOTES, rows=len(out), alerts=alerts, row_errors=0,
                        first_ts=None, last_ts=None)
         _write(run_id, {artifact_name(NOTES): out, FACTS_KEY: facts})
         return summary
@@ -864,7 +904,7 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
                 _add_summary(early, s)                     # nothing in it says yet what the data is
                 continue
             if w is None:
-                summary = s
+                summary = {k: v for k, v in s.items() if k != "rows_before"}
                 if data_type not in DATA_TYPES:            # "auto": the analyst left it to us
                     data_type = s.get("data_type") or guess_type(out)
                     log(f"this looks like {DATA_TYPES[data_type]} data", "info")
@@ -875,16 +915,17 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
             if no > 1:
                 _room(run_id)
             base = w.counts[artifact_name(data_type)]
+            most = 2 * MAX_ROWS if s.get("rows_before", MAX_ROWS) < MAX_ROWS // 10 else MAX_ROWS
             at = None if isinstance(out, list) else 0
             while at is not None:                          # the Rust reader's rows, a block at a time
-                lines, n, left_out, at = out.block(at, base, MAX_ROWS)
+                lines, n, left_out, at = out.block(at, base, most)
                 w.lines(lines, n)
                 unsaved += left_out
             for r in out if isinstance(out, list) else ():
                 raw = r.get("raw")
                 if isinstance(raw, dict) and raw.get("example_rows"):
-                    raw["example_rows"] = [i + base for i in raw["example_rows"]] if base < MAX_ROWS else []
-                if base < MAX_ROWS or r["n"].get("severity") in ("low", "medium", "high", "critical"):
+                    raw["example_rows"] = [i + base for i in raw["example_rows"]] if base < most else []
+                if base < most or r["n"].get("severity") in ("low", "medium", "high", "critical"):
                     w.row(r)
                 else:
                     unsaved += 1
@@ -908,7 +949,7 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
     if unsaved:
         summary["rows_not_kept"] = unsaved
         log(f"the detection rules read all {summary['rows']:,} row(s). {unsaved:,} row(s) with no detection, after "
-            f"the first {MAX_ROWS:,}, are not kept: chat cannot search them", "warning")
+            f"the first {MAX_ROWS:,}, are not kept: chat cannot search them. Intact kept the start of each file", "warning")
     if summary.get("copies"):
         log(f"{summary['copies']:,} event(s) are in more than one file of the upload. Intact read each event one time", "info")
     if summary.get("repeated_lines"):
@@ -1001,15 +1042,15 @@ def _expected(path) -> dict:
         return {}
 
 
-def _batches(case_id, run_id, path, name, work, log, window=None):
+def _batches(case_id, run_id, path, name, work, log, window=None, use_model=True):
     """(rows, summary) of a file, a batch at a time: a log's pieces, or what file_readers
     finds in it."""
     from .file_readers import Helper
     with contextlib.closing(Helper()) as helper:
-        yield from _file_batches(case_id, run_id, path, name, work, log, helper, window)
+        yield from _file_batches(case_id, run_id, path, name, work, log, helper, window, use_model)
 
 
-def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
+def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, model=True):
     from services.workflow_service import is_cancelled
     from . import file_readers as fr
     from .storage_check import text_of
@@ -1081,9 +1122,12 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
                                  quiet=part.quiet or key in fr.QUIET_SETS, where=known, about=f"{part.name} {key or ''}",
                                  window=None if key in fr.QUIET_SETS else limit)
             counts.add(s.pop("counted", None))
+            damage.append(s.pop("damaged", ""))
             outside += s.get("outside_window", 0)
             if part.kind == "script":                      # found, not seen running
                 out.soften()
+            if part.sets is None and not source:           # before the tag: a line of text with it is no line of text
+                s["source"] = rules.source_of(out)
             out.tag(None if alone else part.name, key if key and len(sets) > 1 else None)
             if part.kind == "spreadsheet or document":       # a log saved as a workbook, or a letter
                 table = key not in (*fr.QUIET_SETS, "macro", "active content")
@@ -1096,11 +1140,12 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
                 machines.saw(root, part.name, out)
             return out, s
 
-        why = part.note
+        why, damage = part.note, []
         try:
             if part.sets is not None:
                 for key, chunk in part.batches():
                     out, s = read((part.kind, chunk), key)
+                    s["rows_before"] = rows
                     rows, alerts = rows + s["rows"], alerts + s["alerts"]
                     file.update(rows=rows, alerts=alerts)
                     yield out, s
@@ -1114,29 +1159,36 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
                 for text in once((pieces if part.kind == "log" else fr.readable)(part.path)):
                     no += 1
                     # The model reads the start of a file only: one description, not one per piece.
-                    out, s = read(text, use_model=alone and no == 1 and fr.for_model(part.name, text))
+                    out, s = read(text, use_model=model and alone and no == 1 and fr.for_model(part.name, text))
+                    s["rows_before"] = rows
                     rows, alerts = rows + s["rows"], alerts + s["alerts"]
                     file.update(rows=rows, alerts=alerts)
                     if not source:
-                        source = rules.source_of(out)
+                        source = s.pop("source", "")
                         if source and (of > 1 or alone):
                             log(f"{part.name}: {source}", "info")
                     read_rows += s["rows"]
-                    if part.kind == "log" and read_rows > _THIN_FROM:
+                    # In a table of a business system the rows differ only in their numbers, and each one counts.
+                    if part.kind == "log" and read_rows > _THIN_FROM and (s.get("format") not in ("csv", "tsv") or recognized(out)):
                         s["repeated_lines"] = waste.thin(out)
                     yield out, s
                     if of > 1:
                         log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)"
                             + progress(no / of), "info")
+            why = why or next(filter(None, damage), "")
             if part.sets is not None and alone and not rows and not outside:
                 raise fr.Damaged("no records were found in it")
         except Exception as e:                             # noqa: BLE001 -- one file, not the whole archive
             if is_cancelled(run_id) or getattr(e, "errno", None) == 28 or isinstance(e, MemoryError):
                 raise
+            # The unpacker sees damage late, and a wrong sum does not tell where it is.
+            read_until = ". Some of its lines can be wrong" if isinstance(e, gzip.BadGzipFile) else \
+                ". Intact read the part before the damage. The last lines of it can be wrong" if isinstance(e, zlib.error) else \
+                ". Intact read the part before the damage"
             why = str(e)[:300] if isinstance(e, ValueError) and str(e) else \
                 f"the engine of Intact stopped on this file ({str(e)[:200]})" if isinstance(e, RuntimeError) else \
-                f"the file is damaged or not complete ({type(e).__name__})"
-            if not rows and not isinstance(e, fr.Unreadable) or isinstance(e, fr.Damaged):
+                f"the file is damaged or not complete{read_until if rows else ''} ({type(e).__name__})"
+            if not rows and not outside and not isinstance(e, fr.Unreadable) or isinstance(e, fr.Damaged):
                 # A damaged file still holds readable text.
                 quiet, part.quiet = part.quiet, True
                 for key, chunk in fr.Part(part.name, part.kind, part.path, sets=fr.rows_of("binary file", part.path, part.name)).batches():
@@ -1154,7 +1206,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
             f = {"file": part.name, "type": part.kind, "size": size, **ids, **({"note": why} if why else {})}
             n = {"message": f"file {part.name}", **({"hash": ids["sha256"], "hashes": [ids["md5"], ids["sha1"]]} if ids else {}),
                  **{k: v for k, v in known.items() if v}}
-            yield [{"n": n, "raw": f}], {"format": part.kind, "via": "reader", "rows": 1, "alerts": 0, "row_errors": 0,
+            yield [{"n": n, "raw": f}], {"format": part.kind, "via": "reader", "rows": 1, "rows_before": 0, "alerts": 0, "row_errors": 0,
                                          "data_type": _KIND_TYPE.get(part.kind, "forensic") if alone else "forensic"}
         if not alone or why:
             if copies and not rows:
@@ -1325,7 +1377,7 @@ def start(case_id, item, data_type, replaces=None) -> str:
                 case_files._drop_log_run(case_id, replaces)
             update_run_status(rid, "completed", progress=100, details=s)
             log(f"done — {s['facts']:,} fact(s) from {s['lines']:,} line(s); chat and the report read them "
-                f"as the customer's account" if data_type == NOTES else
+                f"as the customer's account" + (f". {s['alerts']:,} alert(s); Refusion adds them to the case" if s["alerts"] else "") if data_type == NOTES else
                 f"done — {s['rows']:,} row(s), {s['alerts']:,} alert(s); Refusion adds them to the case", "success")
         except Exception as e:                             # noqa: BLE001
             if replaces:                                   # its rows are still there
@@ -1345,47 +1397,250 @@ def start(case_id, item, data_type, replaces=None) -> str:
 
 
 # -- chat: search the attached rows ---------------------------------------------------
+SEARCH_PARTS = 6          # "a OR b OR ..."
+READ_ROWS = 60            # rows of one read_file()
+OVERVIEW_FILES = 40
 _SEARCH_ROWS = 4000       # of the hits, the first and the last: what is looked at to name the kinds
 _VARIES = re.compile(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b[0-9a-f]{16,}\b|\d+", re.I)
 
 
-def _hits(rid, det, words, lo, hi):
-    """(number of rows of a run with every word, the first and the last of them as (row number, row))."""
+def _hits(rid, det, parts, lo, hi):
+    """(number of rows of a run with every word of one of the parts, the first and the last of them as (row number, row))."""
     from . import store
     path = store._raw_results_path(rid, det)
     if not path:
         return 0, []
     text = [t.strftime("%Y-%m-%dT%H:%M:%S") if t else "" for t in (lo, hi)]
-    done = native.run("_find_rows", path, words, *text, _SEARCH_ROWS)
+    done = native.run("_find_rows", path, parts, *text, _SEARCH_ROWS)
     if done is None:                                       # an older layout: loading it writes it again, one row on each line
         store._agentic_collected_data(rid, det)
-        done = native.run("_find_rows", path, words, *text, _SEARCH_ROWS) or (0, [])
+        done = native.run("_find_rows", path, parts, *text, _SEARCH_ROWS) or (0, [])
     return done[0], [(i, json.loads(t)) for i, t in done[1]]
 
 
-def search(case_id, query, lo=None, hi=None, limit=30) -> dict:
+def _attached(case_id) -> list:
+    """[(run id, details)] of the log data that the analysis may use."""
+    from services.workflow_service import get_automation_runs_by_case
+    return [(r["run_id"], r.get("details") or {}) for r in get_automation_runs_by_case(case_id)
+            if r.get("automation_type") == RUN_TYPE and (r.get("details") or {}).get("use_in_analysis") is not False]
+
+
+def _word(s) -> str:
+    return json.dumps(str(s))[1:-1].lower()                # as json.dumps wrote it in the row
+
+
+def _in_file(det, file):
+    """(is it asked for, the word that its rows then hold): `file` names an attachment or a file inside one."""
+    want = str(file or "").strip().lower()
+    return (True, "") if not want or want in str(det.get("file_name") or "").lower() else (bool(det.get("inside")), want)
+
+
+def overview(case_id) -> list:
+    """What each file of the case is, for the model: without it the chat answered "no log shows a deletion"
+    with the log that shows it attached and never opened. A file with rows and no detection is where a
+    missing piece can be."""
+    out = []
+    for _rid, det in _attached(case_id):
+        out.append({"file": det.get("file_name"), "what": DATA_TYPES.get(det.get("data_type"), "Log data"), "rows": det.get("rows"),
+                    "from": det.get("first_ts"), "to": det.get("last_ts"), "detections": det.get("alerts"),
+                    **({"holds": [{"file": f.get("file"), "rows": f.get("rows"), "detections": f.get("alerts")} for f in det["files"][:OVERVIEW_FILES]],
+                        "files_inside": det.get("inside")} if det.get("files") else {}),
+                    **({"events_not_read_outside_the_time_window": det["outside_window"]} if det.get("outside_window") else {})})
+    from . import case_files, store
+    for x in (store.get_case(case_id) or {}).get("case_files") or ():
+        if x.get("kind") == "text" and not x.get("run_id") and x.get("ai", True):
+            out.append({"file": x.get("file_name"), "what": "Text document: " + str(x.get("description") or x.get("name") or "")[:200]})
+    return out[:OVERVIEW_FILES * 2]
+
+
+def read_file(case_id, file, start=None, minutes=10, contains="", line=1, limit=READ_ROWS, question="") -> dict:
+    """One file as it is, from a time on: what stands before and after a hit. search() gives one row for each
+    kind and no order. A text document has no rows: its lines, from `line` on."""
+    from datetime import timedelta
+    words = [_word(w) for w in str(contains or "").split()]
+    minutes, limit = max(1, min(1440, int(minutes or 10))), max(1, min(READ_ROWS, int(limit or READ_ROWS)))
+    if not str(file or "").strip():
+        return {"error": "read_file needs a file name: see the files of the case"}
+    from . import case_files, image_review, store
+    want = str(file).strip().lower()
+    pic = next((x for x in case_files.listing(store.get_case(case_id) or {}) if x.get("kind") == "image" and not x.get("run_id")
+                and want in (str(x.get("file_name") or "").lower(), str(x.get("name") or "").lower())), None)
+    if pic:
+        return image_review.look(case_id, pic, question or contains)
+    rows, after, found, total = [], None, False, 0
+    for rid, det in _attached(case_id):
+        ok, inner = _in_file(det, file)
+        if not ok:
+            continue
+        if start is None:
+            start = keys.to_utc_dt(det.get("first_ts"))
+        end = start + timedelta(minutes=minutes) if start else None
+        mine = lambda r: not inner or inner in str((r.get("raw") or {}).get("_file") or "").lower()      # noqa: E731,B023
+        found = found or not inner or inner in str(det.get("files") or "").lower() or bool(_hits(rid, det, [[_word(inner)]], None, None)[0])
+        n, got = _hits(rid, det, [[*words, *([_word(inner)] if inner else [])]], start, end)
+        got = [r for _i, r in got if mine(r)]
+        total += n if n > _SEARCH_ROWS else len(got)
+        rows += got
+        if not got and end:
+            _n, late = _hits(rid, det, [[*words, *([_word(inner)] if inner else [])]], end, None)
+            after = min([t for t in [after, *(str(r["n"].get("ts") or "") for _i, r in late if mine(r) and r.get("n"))] if t], default=None)
+    if not found:
+        return _document(case_id, file, contains, line)
+    rows.sort(key=lambda r: str((r.get("n") or {}).get("ts") or ""))
+    shown, size = rows[:limit], max(160, 9000 // max(1, min(limit, len(rows))))
+    out = {"file": file, "total_matches": total, "shown": len(shown), "rows": [
+        {**{k: (r.get("n") or {}).get(k) for k in ("ts", "user", "host") if (r.get("n") or {}).get(k)}, "text": str((r.get("n") or {}).get("message") or json.dumps(r.get("raw"), default=str))[:size]} for r in shown]}
+    if len(rows) > limit:
+        out["go_on_from"] = (rows[limit].get("n") or {}).get("ts")
+    if not rows:
+        out["note"] = f"Nothing here in these {minutes} minutes." + (f" The next row is at {after}." if after else " No later row.")
+    return out
+
+
+_NUMERIC = re.compile(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?-?|-?\d+(?:\.\d+)?-?")
+TABLE_COLUMNS, TABLE_GROUPS, TABLE_SECONDS = 60, 30, 40
+
+
+def _amount(v):
+    """A cell as a number, or None ("1,250.50"; "12-" as some systems write a minus)."""
+    s = str(v).strip()
+    if not _NUMERIC.fullmatch(s):
+        return None
+    x = float(s.strip("-").replace(",", ""))
+    return -x if "-" in (s[0], s[-1]) else x
+
+
+def table(case_id, file, by="", value="", where=None, columns=None, sort="max") -> dict:
+    """A file as a table, for data that no rule knows: search() needs a word, and nobody knows which one.
+    Without `by` and `columns`: what the columns hold. `by`: one line for each value. `columns`: the rows.
+    shortcut: reads the rows one after the other for at most TABLE_SECONDS; if big files need more, in Rust."""
+    import time
+    from . import store
+    if not str(file or "").strip():
+        return {"files": overview(case_id), "note": "Call table again with the name of one of them (also a file that a package holds)."}
+    where = {str(k): str(v).strip().lower() for k, v in (where or {}).items()} if isinstance(where, dict) else {}
+    columns = [str(c) for c in columns or []][:12] if isinstance(columns, (list, tuple)) else []
+    stop, read, matched, cut = time.monotonic() + TABLE_SECONDS, 0, 0, False
+    cols, groups, rows = {}, {}, []
+    for rid, det in _attached(case_id):
+        ok, inner = _in_file(det, file)
+        path = store._raw_results_path(rid, det) if ok else None
+        if not path:
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for text in f:
+                if inner and inner not in text.lower():
+                    continue
+                if time.monotonic() > stop:
+                    cut = True
+                    break
+                try:
+                    r = json.loads(text.strip().rstrip(","))
+                except ValueError:                          # the first and the last line of the file
+                    continue
+                raw = r.get("raw") if isinstance(r, dict) else None
+                if not isinstance(raw, dict) or (inner and inner not in str(raw.get("_file") or "").lower()):
+                    continue
+                read += 1
+                if any(str(raw.get(k, "")).strip().lower() != v for k, v in where.items()):
+                    continue
+                matched += 1
+                if by:
+                    g = groups.setdefault(" | ".join(str(raw.get(b.strip(), "")) for b in str(by).split(",")), [0, None, None, 0.0])
+                    g[0] += 1
+                    x = _amount(raw.get(value, "")) if value else None
+                    if x is not None:
+                        g[1], g[2], g[3] = x if g[1] is None else min(g[1], x), x if g[2] is None else max(g[2], x), g[3] + x
+                elif columns:
+                    rows.append((_amount(raw.get(value, "")) if value else None, [str(raw.get(c, ""))[:120] for c in columns]))
+                    if len(rows) > 5000:
+                        rows = _top(rows, value, sort)
+                else:
+                    for k, v in raw.items():
+                        if v in (None, "") or k == "_file":
+                            continue
+                        c = cols.get(k) or cols.setdefault(k, {"n": 0, "values": {}, "low": None, "high": None, "number": True})
+                        c["n"] += 1
+                        v = str(v)[:80]
+                        if v in c["values"]:
+                            c["values"][v] += 1
+                            continue
+                        if len(c["values"]) < 5000:
+                            c["values"][v] = 1
+                        x = _amount(v) if c["number"] else None
+                        if x is None:
+                            c["number"] = False
+                        else:
+                            c["low"], c["high"] = x if c["low"] is None else min(c["low"], x), x if c["high"] is None else max(c["high"], x)
+    out = {"file": file, "rows_read": read, "rows_that_match": matched,
+           **({"note": f"Only the first {read:,} rows: the file is too large to read all of it here."} if cut else {})}
+    if not read:
+        return {**out, "error": "no rows with columns in a file of this name", "files": [f["file"] for f in overview(case_id)]}
+    if by:
+        key = {"count": lambda g: g[0], "sum": lambda g: g[3], "min": lambda g: -(g[1] if g[1] is not None else 1e300),
+               "spread": lambda g: (g[2] / g[1] if g[1] else g[2]) if g[1] is not None else 0}.get(
+                   sort if value else "count", lambda g: g[2] if g[2] is not None else -1e300)
+        top = sorted(groups.items(), key=lambda kv: -key(kv[1]))[:TABLE_GROUPS]
+        return {**out, "groups": len(groups), "columns": [by, "rows", *(["min", "max", "sum"] if value else [])],
+                "table": [[k[:120], g[0], *([g[1], g[2], round(g[3], 2)] if value else [])] for k, g in top]}
+    if columns:
+        return {**out, "columns": columns, "table": [r for _x, r in _top(rows, value, sort)]}
+    same = {k: next(iter(c["values"])) for k, c in cols.items() if len(c["values"]) == 1}
+    varied = [(k, c) for k, c in cols.items() if k not in same]
+    return {**out, "columns": [{"name": k, "filled": c["n"], "different": f"{len(c['values'])}{'+' if len(c['values']) >= 5000 else ''}",
+                                "most_often": [[v[:40], n] for v, n in sorted(c["values"].items(), key=lambda kv: -kv[1])[:3]],
+                                **({"lowest": c["low"], "highest": c["high"]} if c["number"] else {})}
+                               for k, c in varied[:TABLE_COLUMNS]],
+            **({"more_columns": [k for k, _c in varied[TABLE_COLUMNS:]]} if len(varied) > TABLE_COLUMNS else {}),
+            "same_value_in_all_rows": dict(list(same.items())[:20])}
+
+
+def _top(rows, value, sort):
+    """The rows to show: the largest (or the smallest) `value` first, else as they stand in the file."""
+    if value:
+        rows = sorted((r for r in rows if r[0] is not None), key=lambda r: r[0], reverse=sort != "min")
+    return rows[:READ_ROWS]
+
+
+def _document(case_id, file, contains, line) -> dict:
+    from . import case_files, store
+    want, low = str(file).strip().lower(), str(contains or "").lower()
+    for x in (store.get_case(case_id) or {}).get("case_files") or ():
+        path = case_files.path_of(case_id, x["id"]) if x.get("kind") == "text" and x.get("ai", True) and not x.get("run_id") else None
+        if not path or want not in f"{x.get('file_name')} {x.get('name')}".lower():
+            continue
+        lines = read_text(path).splitlines()
+        hits = [(i, t) for i, t in enumerate(lines, 1) if i >= max(1, int(line or 1)) and low in t.lower()]
+        return {"file": x.get("file_name"), "lines_in_file": len(lines), "total_matches": len(hits), "shown": min(len(hits), READ_ROWS),
+                "rows": [{"line": i, "text": t[:400]} for i, t in hits[:READ_ROWS]]}
+    return {"error": "no file of the case has this name", "files": [f["file"] for f in overview(case_id)]}
+
+
+def search(case_id, query, lo=None, hi=None, limit=30, file="") -> dict:
     """Rows of the case's log data (switched-in attachments) holding every word of
-    `query`, optionally inside [lo, hi]. Reads the rows themselves, not the graph:
-    the graph keeps only what met the case, the question may be about the rest.
+    `query` (or of one of its parts: "a b OR c"), optionally inside [lo, hi] and in one file.
+    Reads the rows themselves, not the graph: the graph keeps only what met the case, the
+    question may be about the rest.
     One row for each kind (the same text but for its numbers), in order of time: a list of the first
     15 rows of a client that guessed 240 passwords never came to what it did after the sign-in."""
-    from services.workflow_service import get_automation_runs_by_case
-    from . import store
-    words = [json.dumps(t)[1:-1].lower() for t in str(query or "").lower().split()]
-    if not words:
+    parts = [p for p in ([_word(t) for t in x.split()] for x in re.split(r"\s+OR\s+", str(query or ""))[:SEARCH_PARTS]) if p]
+    if not parts:
         return {"error": "logs needs a query: an IP, account, host, hash or words"}
     kinds, total, looked, files = {}, 0, 0, []
-    for run in get_automation_runs_by_case(case_id):
-        det = run.get("details") or {}
-        if run.get("automation_type") != RUN_TYPE or det.get("use_in_analysis") is False:
+    for rid, det in _attached(case_id):
+        files.append(det.get("file_name") or rid)
+        ok, inner = _in_file(det, file)
+        if not ok:
             continue
-        files.append(det.get("file_name") or run.get("run_id"))
-        n_all, found = _hits(run["run_id"], det, words, lo, hi)
+        n_all, found = _hits(rid, det, [[*p, *([_word(inner)] if inner else [])] for p in parts], lo, hi)
+        if inner:
+            found = [(i, r) for i, r in found if inner in str((r.get("raw") or {}).get("_file") or "").lower()]
+            n_all = n_all if n_all > _SEARCH_ROWS else len(found)
         total, looked = total + n_all, looked + len(found)
         for i, r in found:
             n, raw = r.get("n") or {}, r.get("raw") or {}
             ts = str(n.get("ts") or "")
-            k = kinds.setdefault((run["run_id"], raw.get("_file"), _VARIES.sub("#", str(n.get("message") or json.dumps(raw, default=str)))[:300]),
+            k = kinds.setdefault((rid, raw.get("_file"), _VARIES.sub("#", str(n.get("message") or json.dumps(raw, default=str)))[:300]),
                                  {"file": raw.get("_file") or det.get("file_name"), "row": i, "like_this": 0, "first": ts, "last": ts, "n": n, "raw": raw})
             k["like_this"] += 1
             k["last"] = max(k["last"], ts)

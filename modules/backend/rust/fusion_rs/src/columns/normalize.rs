@@ -23,6 +23,52 @@ pub enum Scale {
 /// Severity column -> its scale, from piece to piece of a file
 pub type Scales = FxHashMap<Str, Scale>;
 
+/// What the dates of a column say about their order, "05/12/2026" being the 5th of December or the 12th of May
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Order {
+    pub day_first: bool,
+    pub month_first: bool,
+    /// a date that can be both
+    pub open: bool,
+}
+
+/// The first two numbers of "10/12/2026 ...", and where the text behind them starts
+fn slashed(s: &str) -> Option<(&str, &str, &str)> {
+    let (a, rest) = s.split_once('/')?;
+    let (b, rest) = rest.split_once('/')?;
+    let short = |x: &str| (1..=2).contains(&x.len()) && x.bytes().all(|c| c.is_ascii_digit());
+    let year = rest.bytes().take_while(u8::is_ascii_digit).count();
+    (short(a) && short(b) && matches!(year, 2 | 4)).then_some((a, b, rest))
+}
+
+impl Order {
+    fn of(text: &str) -> Order {
+        let Some((a, b, rest)) = slashed(strip(text)) else { return Order::default() };
+        let over = |x: &str| x.parse::<u8>().is_ok_and(|n| n > 12);
+        // AM and PM are written where the month comes first.
+        let half = rest.trim_end().as_bytes().last_chunk::<2>().is_some_and(|c| matches!(c.to_ascii_uppercase().as_slice(), b"AM" | b"PM"));
+        Order { day_first: over(a), month_first: over(b) || half && !over(a), open: !over(a) && !over(b) && !half && a.trim_start_matches('0') != b.trim_start_matches('0') }
+    }
+    pub fn add(self, o: Order) -> Order {
+        Order { day_first: self.day_first || o.day_first, month_first: self.month_first || o.month_first, open: self.open || o.open }
+    }
+    /// Every date that shows its order has the day first.
+    pub fn days(self) -> bool {
+        self.day_first && !self.month_first
+    }
+    pub fn unknown(self) -> bool {
+        self.open && !self.day_first && !self.month_first
+    }
+}
+
+/// The order in the time column of these rows. One date that shows it settles it for all of them.
+pub fn day_order(rows: &[Row], mapping: &Mapping) -> Order {
+    let Some(first) = mapping.get("ts") else { return Order::default() };
+    let columns: Vec<&Str> = std::iter::once(first).chain(mapping.alt("ts")).collect();
+    rows.par_iter().with_min_len(1024).map(|r| columns.iter().filter_map(|c| r.get(c).and_then(Val::as_str)).map(Order::of).fold(Order::default(), Order::add))
+        .reduce(Order::default, Order::add)
+}
+
 pub fn severity_scale<'a>(col: &str, vals: impl Iterator<Item = &'a Val>) -> Scale {
     // max() as Python counts it: a NaN stays when it is the first
     let mut part = false;
@@ -458,12 +504,13 @@ struct Plan {
     header: u16,
     severity: Vec<u16>,                                    // its column, then the others of it
     scale: Scale,
+    days: bool,                                            // its dates have the day first
     /// Is the domain column a name that a client asked for: whatever the row has, or with these columns
     asked: [bool; 2],
 }
 
 impl Plan {
-    fn new(mapping: &Mapping, scale: Scale, time: Option<Str>) -> Plan {
+    fn new(mapping: &Mapping, scale: Scale, time: Option<Str>, days: bool) -> Plan {
         let mut slots: Vec<Str> = Vec::new();
         let mut slot = |c: &Str| slots.iter().position(|s| s == c).unwrap_or_else(|| {
             slots.push(c.clone());
@@ -498,7 +545,7 @@ impl Plan {
         let time = time.map_or(NONE, |t| slot(&t));
         let header = slot(&"syslog_header".into());
         let domain = mapping.get("domain").map_or("None", |c| c);
-        Plan { fields, slots, mapped, message, time, header, severity, scale, asked: [asked(domain, 0), asked(domain, 3)] }
+        Plan { fields, slots, mapped, message, time, header, severity, scale, days, asked: [asked(domain, 0), asked(domain, 3)] }
     }
 }
 
@@ -533,6 +580,10 @@ fn norm_row(r: &Row, plan: &Plan, names: &Names) -> Result<Row, Raised> {
             Kind::Ts => {
                 let text = match cell(plan.time).filter(|t| t.truthy()) {
                     Some(t) => format!("{text} {}", t.to_text()).into(),
+                    None => text,
+                };
+                let text = match slashed(strip(&text)).filter(|_| plan.days) {
+                    Some((d, m, rest)) => format!("{m}/{d}/{rest}").into(),
                     None => text,
                 };
                 let z = if has_offset(&text) || is_epoch(strip(&text)) { None } else {
@@ -616,8 +667,8 @@ fn norm_row(r: &Row, plan: &Plan, names: &Names) -> Result<Row, Raised> {
 }
 
 /// `normalize`: each row with its fields. `errors` counts the rows that could not be read: such a row
-/// keeps its indicators and its raw form. `scales` carries the severity scale from piece to piece.
-pub fn normalize(rows: Vec<Row>, mapping: &Mapping, errors: &mut usize, scales: &mut Scales) -> Vec<Item> {
+/// keeps its indicators and its raw form. `scales` carries the severity scale from piece to piece. `days`: its dates have the day first (day_order).
+pub fn normalize(rows: Vec<Row>, mapping: &Mapping, days: bool, errors: &mut usize, scales: &mut Scales) -> Vec<Item> {
     let mut scale = Scale::Top(0.0);
     if let Some(c) = mapping.get("severity") {
         scale = scales.get(c).copied().unwrap_or_else(|| severity_scale(c, rows.iter().take(2000).filter_map(|r| r.get(c)).filter(|v| !v.blank())));
@@ -628,7 +679,7 @@ pub fn normalize(rows: Vec<Row>, mapping: &Mapping, errors: &mut usize, scales: 
     // W3C / IIS / FortiGate split the moment into a "date" and a "time" column.
     let split = mapping.get("ts").is_some_and(|c| norm(c) == "date");
     let time = if split { rows.first().and_then(|r| r.iter().map(|(k, _)| k).find(|k| norm(k) == "time").cloned()) } else { None };
-    let plan = Plan::new(mapping, scale, time);
+    let plan = Plan::new(mapping, scale, time, days);
     let rules = rules::get();
     let (out, bad): (Vec<Item>, Vec<bool>) = rows.into_par_iter().with_min_len(64).map_init(|| Names::with(&rules, &plan.slots, plan.mapped), |names, r| {
         names.read(&r);

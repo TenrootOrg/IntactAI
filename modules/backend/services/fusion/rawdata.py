@@ -470,7 +470,30 @@ def timesketch_query(case_id, a):
             "rows": rows[:limit]}
 
 
+def read_file(case_id, a) -> dict:
+    from . import external_logs
+    return external_logs.read_file(case_id, a.get("file"), keys.to_utc_dt(a["start"]) if a.get("start") else None, a.get("minutes") or 10,
+                              a.get("contains"), a.get("line") or 1, question=a.get("question") or "")
+
+
+def table(case_id, a) -> dict:
+    from . import external_logs
+    return external_logs.table(case_id, a.get("file"), a.get("by") or "", a.get("value") or "", a.get("where"), a.get("columns"),
+                               a.get("sort") or "max")
+
+
 READ_TOOLS = {
+    "table": (_tool(table), "one attached file as a table, also of a kind that no detection knows (a business system, an own "
+                            'application). {}: the files of the case. {"file":"<name>"}: its columns, their most frequent values, lowest and highest number. '
+                            '{"file":"<name>","by":"<column, or two with a comma>","value":"<number column>","sort":"max|min|sum|count|spread"}: '
+                            "one line for each value with count, min, max and sum; spread = the largest difference between min and max. "
+                            '{"file":"<name>","columns":["<column>",...],"value":"<sort by this number>","where":{"<column>":"<value>"}}: '
+                            "the rows, the largest first. `where` also works with `by`"),
+    "read_file": (_tool(read_file), "one attached file in order of time, from a time on: what stands before and after a hit of `logs`, "
+                                    "with or without a detection. files_of_the_case names the files. args "
+                                    '{"file":"<name>","start":"<ISO>","minutes":10,"contains":"<optional words>"}; '
+                                    'a text document: {"file":"<name>","line":1,"contains":"<optional>"}; a picture: '
+                                    '{"file":"<name>","question":"<what to look for in it>"}'),
     "raw_sources": (raw_sources, "what raw data the case's Velociraptor collections hold, per host and "
                                  "artifact source, and whether it reaches the case graph (mapped) or is "
                                  'raw-only. args {"host":"<optional>","artifact":"<optional name part>"}'),
@@ -487,7 +510,8 @@ READ_TOOLS = {
 
 # --- collecting exactly the missing data ------------------------------------------
 
-def _prep_collect_artifact(case_id, d, g, a):
+def checked_artifact(a):
+    """-> (artifact, clean parameters, does it reach the case graph): what a card may run on a host or on the fleet."""
     art = str(a.get("artifact") or "").strip()
     if not _vs().is_valid_artifact_name(art):
         raise ActionError("name one Velociraptor artifact, e.g. Windows.EventLogs.EvtxHunter")
@@ -500,20 +524,9 @@ def _prep_collect_artifact(case_id, d, g, a):
     if _CHANGES.search(art):
         raise ActionError(f"{art} runs commands or changes the endpoint: start it on the Collection page "
                           "if you mean to (the chat only collects evidence)")
-    hosts = a.get("hosts") or []
-    hosts = [hosts] if isinstance(hosts, str) else list(hosts)
-    if not hosts:
-        raise ActionError("name the case hosts to collect from")
-    if len(hosts) > COLLECT_HOSTS_MAX:
-        raise ActionError(f"at most {COLLECT_HOSTS_MAX} hosts: for more, run a hunt")
-    labels = _graph_clients(g)
-    cids = list(dict.fromkeys(_client_of(g, labels, h) for h in hosts))
     params = a.get("parameters") or {}
     if not isinstance(params, dict) or len(params) > 30:
         raise ActionError("parameters must be {name: value} (at most 30)")
-    minutes = 30 if a.get("minutes") is None else a.get("minutes")
-    if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 1440:
-        raise ActionError("minutes must be a whole number between 1 and 1440")
     try:
         defs = _vql(f"SELECT name, type, parameters, required_permissions, implied_permissions "
                     f"FROM artifact_definitions(names=[{_q(art)}])", max_row=5)
@@ -540,6 +553,22 @@ def _prep_collect_artifact(case_id, d, g, a):
         clean[k] = v
     from .mappers import SUPPORTED_ARTIFACTS
     mapped = art.lower() in SUPPORTED_ARTIFACTS
+    return art, clean, mapped
+
+
+def _prep_collect_artifact(case_id, d, g, a):
+    art, clean, mapped = checked_artifact(a)
+    hosts = a.get("hosts") or []
+    hosts = [hosts] if isinstance(hosts, str) else list(hosts)
+    if not hosts:
+        raise ActionError("name the case hosts to collect from")
+    if len(hosts) > COLLECT_HOSTS_MAX:
+        raise ActionError(f"at most {COLLECT_HOSTS_MAX} hosts: for more, run a hunt")
+    labels = _graph_clients(g)
+    cids = list(dict.fromkeys(_client_of(g, labels, h) for h in hosts))
+    minutes = 30 if a.get("minutes") is None else a.get("minutes")
+    if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= 1440:
+        raise ActionError("minutes must be a whole number between 1 and 1440")
     names = [labels.get(c) or c for c in cids]
     return ({"artifact": art, "parameters": clean, "client_ids": cids, "hosts": names, "minutes": minutes},
             f"Collect {art} from {', '.join(names[:3])}" + (f" +{len(names) - 3}" if len(names) > 3 else ""),

@@ -53,9 +53,9 @@ def instruction() -> str:
 # The chat's own fixed replies (store.chat_case), by language.
 TEXT = {
     "en": {
-        "offer": ("_Did you mean to mark_ **{label}** _as {verdict} ({attribution})? Apply it on the card "
-                  "below, or reply_ **confirm**_. Anything else — including 'yes' — leaves the finding "
-                  "exactly as it is._"),
+        "offer": ("Did you mean to mark **{label}** as {verdict} ({attribution})? Apply it on the card "
+                  "below, or reply **confirm**. Anything else — including 'yes' — leaves the finding "
+                  "exactly as it is."),
         "marked_busy": ("Marked **{label}** as {verdict} ({attribution}) — saved. A fuse is already running, "
                         "so the re-fuse that applies it is queued to run when that one finishes."),
         "marked": ("Marked **{label}** as {verdict} ({attribution}). It is suppressed from active findings "
@@ -64,8 +64,8 @@ TEXT = {
         "kept": "Kept **{label}** as-is — nothing was changed.",
     },
     "he": {
-        "offer": ("_האם התכוונת לסמן את_ **{label}** _כ-{verdict} ({attribution})? אפשר לאשר בכרטיס "
-                  "למטה, או להשיב_ **אשר**_. כל תשובה אחרת — כולל 'כן' — משאירה את הממצא כפי שהוא._"),
+        "offer": ("האם התכוונת לסמן את **{label}** כ-{verdict} ({attribution})? אפשר לאשר בכרטיס "
+                  "למטה, או להשיב **אשר**. כל תשובה אחרת — כולל 'כן' — משאירה את הממצא כפי שהוא."),
         "marked_busy": ("**{label}** סומן כ-{verdict} ({attribution}) ונשמר. איחוד נתונים כבר רץ, "
                         "ולכן האיחוד שיחיל את הסימון ירוץ כשהנוכחי יסתיים."),
         "marked": ("**{label}** סומן כ-{verdict} ({attribution}). הוא הוסר מהממצאים הפעילים ואינו משפיע "

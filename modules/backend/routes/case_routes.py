@@ -8,6 +8,7 @@ services/fusion/store.py. Strictly additive; touches no existing pipeline.
 
 from __future__ import annotations
 
+import os
 import re
 
 from flask import Blueprint, g as flask_g, jsonify, request, Response, send_file, session
@@ -2037,38 +2038,88 @@ _QUESTION_JOBS = {}
 _QUESTION_LOCK = threading.Lock()
 
 
+def _question_basis(d):
+    """What a finished questionnaire was made from. The rest changes while people only look at the case, or when a
+    questionnaire is made."""
+    import hashlib
+    import json
+    from services.fusion import llm_sim
+    skip = ("activity_log", "case_version", "it_question_exports", "org_questions_offer", "row_seen", "token_ab", "autopilot_runs")
+    kept = {k: v for k, v in d.items() if k not in skip and (not k.startswith("report_") or k == "report_written_at")}
+    # A card that waits changed nothing yet, and a questionnaire can itself make one.
+    kept["case_actions"] = [a for a in d.get("case_actions") or [] if a.get("status") != "pending"]
+    return hashlib.sha256(json.dumps([bool(llm_sim._llm_available()), kept], sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _question_file(key):
+    """The finished questionnaire stays with the case: a restart or the next day is no reason to make it again."""
+    import hashlib
+    from services.fusion import case_files
+    return os.path.join(case_files._dir(key[0]), "questionnaire-" + hashlib.sha256(repr(key).encode()).hexdigest()[:16] + ".json")
+
+
+def _saved_questionnaire(key, basis):
+    import json
+    try:
+        with open(_question_file(key), encoding="utf-8") as f:
+            x = json.load(f)
+        return x["result"] if x["basis"] == basis else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _save_questionnaire(key, basis, result):
+    import json
+    path = _question_file(key)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump({"basis": basis, "result": result}, f)
+        os.replace(path + ".new", path)
+    except OSError as e:                                 # a full disk: the questionnaire is ready, only not kept
+        print(f"[CASE] questionnaire of {key[0]} not saved: {e}", flush=True)
+
+
 def _question_job(case_id, d):
     import secrets
-    from services.fusion import intake
+    from services.fusion import intake, llm_sim
     me = _caller_name()
     lang = intake.language(d, request.args.get("lang"))
     scope = store._active_scope_id(d)
-    key = (case_id, me, scope, lang)
+    key = (case_id, scope, lang)
     now = _time.monotonic()
     with _QUESTION_LOCK:
         for k, old in list(_QUESTION_JOBS.items()):
-            if now - old.get("finished", now) > 1800:
+            if now - old.get("finished", now) > 8 * 3600:
                 del _QUESTION_JOBS[k]
         if request.method == "GET":
             job = _QUESTION_JOBS.get(request.args.get("job"))
-            if not job or job["key"][:3] != key[:3]:
+            if not job or job["key"][:2] != key[:2]:
                 return jsonify(error="Questionnaire expired or case scope changed. Generate it again."), 404
             if job.get("error"):
                 return jsonify(error=job["error"]), 409
-            if job.get("result"):
-                page, name = job["result"]
-                return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store",
-                                "Content-Disposition": f'attachment; filename="{name}"'})
         else:
-            job = next((v for v in _QUESTION_JOBS.values()
-                        if v["key"] == key and "finished" not in v), None)
-            if not job:
+            # Each opening of the window asks again: the finished one stays good until the case changes, and a new one
+            # costs an AI review of the whole case.
+            basis = _question_basis(d)
+            same = lambda k: next((v for v in reversed(_QUESTION_JOBS.values()) if v["key"] == k      # noqa: E731
+                                   and ("finished" not in v or v.get("result") and v["basis"] == basis)), None)
+            job = same(key)
+            saved = None if job else _saved_questionnaire(key, basis)
+            if saved:
+                job = dict(key=key, id=secrets.token_hex(16), start=now, basis=basis, result=saved, finished=now)
+                _QUESTION_JOBS[job["id"]] = job
+            # Without a model there is no search of the files to wait for.
+            quick = request.args.get("quick") == "1" or not llm_sim._llm_available()
+            if quick and not (job and job.get("result")):
+                job = same((*key, "quick"))
+            if not job and not quick:
                 if len(_QUESTION_JOBS) >= 24:
                     done = [k for k, v in _QUESTION_JOBS.items() if "finished" in v]
                     if not done:
                         return jsonify(error="All questionnaire workers are busy. Try later."), 429
                     del _QUESTION_JOBS[done[0]]
-                job = dict(key=key, id=secrets.token_hex(16), start=now, stage="Reading case data")
+                job = dict(key=key, id=secrets.token_hex(16), start=now, stage="Reading case data", basis=basis)
                 _QUESTION_JOBS[job["id"]] = job
 
                 def run():
@@ -2078,6 +2129,7 @@ def _question_job(case_id, d):
                     try:
                         result = store.it_questions_export(case_id, lang=lang, progress=progress, author=me)
                         update = {"result": result}
+                        _save_questionnaire(key, basis, result)
                     except ValueError as exc:
                         update = {"error": str(exc)}
                     except Exception:
@@ -2085,7 +2137,23 @@ def _question_job(case_id, d):
                     with _QUESTION_LOCK:
                         job.update(update, finished=_time.monotonic())
                 threading.Thread(target=run, daemon=True, name="case-questionnaire").start()
-        return jsonify(job=job["id"], stage=job["stage"], seconds=int(now-job["start"])), 202, {"Cache-Control": "no-store"}
+        if job and not job.get("result"):
+            return jsonify(job=job["id"], stage=job["stage"], seconds=int(now-job["start"])), 202, {"Cache-Control": "no-store"}
+    if not job:
+        # The page to send at once: by the rules, in seconds. Kept, because each new page is a new round.
+        try:
+            result = store.it_questions_export(case_id, lang=lang, author=me, quick=True)
+        except ValueError as e:
+            return jsonify(error=str(e)), 409
+        job = dict(key=(*key, "quick"), id=secrets.token_hex(16), start=now, basis=basis, result=result, finished=_time.monotonic())
+        with _QUESTION_LOCK:
+            _QUESTION_JOBS[job["id"]] = job
+    page, name = job["result"]
+    if request.args.get("text") == "1":
+        from services.fusion import it_questions
+        return Response(it_questions.as_text(page, lang), mimetype="text/plain", headers={"Cache-Control": "no-store"})
+    return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store",
+                    "Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @case_bp.route("/api/cases/<case_id>/timeline/questions", methods=["GET", "POST"])

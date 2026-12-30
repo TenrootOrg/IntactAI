@@ -2497,7 +2497,7 @@ def _group_news(members, fmap, seen, ack) -> dict:
     return {"since": since, "new": new, "grown": grown, "reviewed": bool(acked)}
 
 
-def _case_mask(case_id, d):
+def _case_mask(case_id, d, graph=None):
     """The case's masker, or None when masking is off. ONE builder for every LLM
     path (fuse, report regeneration, chat): the Presidio log hook used to be set
     on the fuse path only, so a Regenerate ran Presidio but its "name = Person1"
@@ -2511,6 +2511,9 @@ def _case_mask(case_id, d):
     except Exception:
         return None
     mask._ner = bool(mk.get("ner"))     # optional NER second pass (presidio_masker)
+    mask._row_names = dict(d.get("mask_names") or {})
+    mask._case_graph = graph or load_graph(case_id)          # every name of the case, also outside the view
+    mask._excluded_hosts = d.get("excluded_hosts")
     # Presidio lifecycle + the "name = Person1" list -> its OWN case-Log
     # section, separate from the pattern masker's, so the operator sees
     # which system hid what. High detail cap so the full list survives.
@@ -2836,7 +2839,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
     except Exception:
         pass
     # masking (customer-facing): anonymize host/user/ip in the report + LLM payload
-    mask = _case_mask(case_id, d)
+    mask = _case_mask(case_id, d, g)
     # host-exclusion: assemble() already removed the excluded hosts. This view filter
     # stays as a safety net for a graph built before that (it is a no-op otherwise).
     def _degrade(step, exc):
@@ -3725,7 +3728,7 @@ def _with_evidence(case_id, report, d) -> str:
         return report
 
 
-def it_questions_export(case_id, lang=None, refine=None, *, progress=None, author=None) -> tuple:
+def it_questions_export(case_id, lang=None, refine=None, *, progress=None, author=None, quick=False) -> tuple:
     # Generate from the current case. Legacy refine flags cannot select a template export.
     from . import it_questions as itq, case_bundle, intake, questionnaire
     d = get_case(case_id) or {}
@@ -3735,7 +3738,8 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     # With a model the questions come from the AI review of the whole case; without one the
     # questionnaire is built by rules, as before it -- Case Analysis must work with no model
     # configured (CLAUDE.md), and an offline box got "Configure an AI model" (review 2026-12-21).
-    ai = bool(llm_sim._llm_available())
+    # `quick`: the page to send at once, by the rules, also with a model.
+    ai = not quick and bool(llm_sim._llm_available())
     qs = questionnaire.generate(case_id, d, g, lang, progress) if ai else _rule_questions(case_id, d, g, lang)
     # One ROUND: the ~12 answers that change the case most, ranked; the rest in the next round,
     # re-ranked once these come back (D16 -- IT will not know everything; 296 questions buried
@@ -3753,10 +3757,9 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
         # the AI review reads the data gaps but writes questions: the "please export ..." list
         # the organisation can act on comes from data_gaps, as on the rule-built page (D12)
         rp["requests"] = data_gaps.as_org_questions(gap_res)[:questionnaire.ROUND_REQUESTS]
-    # The rules set aside as routine: a few each round, after the questions that decide the
-    # case -- less critical, but the organisation still confirms them (itq.routine_questions).
+    # The rules set aside as routine: only when nothing more important is open. A long page is not answered.
     try:
-        routine = itq.routine_questions(case_stories(case_id, d), d, g, asked=routine_answered(d), lang=lang)
+        routine = [] if rp["questions"] else itq.routine_questions(case_stories(case_id, d), d, g, asked=routine_answered(d), lang=lang)
     except Exception as e:                       # noqa: BLE001 -- the round without them
         routine = []
         log_case_event(case_id, "Questions · routine checks left out", "warning", f"{type(e).__name__}: {e}"[:200])
@@ -3805,7 +3808,8 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
                # the cards sent to validate: the import decides each card with their answer
                validations=[{"id": q["id"], "action_id": q["action_id"]} for q in qs if q.get("source") == "validation"],
                # what was asked, for matching an answer that arrives by e-mail or in the chat
-               asked=[{"id": q["id"], "question": str(q.get("question") or q.get("text") or "")[:500],
+               asked=[{**({"hosts": sorted({str(r[0]) for r in q["table"]})[:300]} if q.get("table") else {}),
+                       "id": q["id"], "question": str(q.get("question") or q.get("text") or "")[:500],
                        "finding_ids": q.get("finding_ids") or [], "kind": q.get("answer_kind") or "yes_no"}
                       for q in qs])
     # Authoritative metadata for written answers. Returned HTML is editable. (A rule-built
@@ -4008,6 +4012,7 @@ def _masked_model_call(case_id, d, g):
             return llm_sim._real_llm(system, user, run_id=case_id, purpose="questions")
         return llm_sim._real_llm(llm_sim._MASK_IDENTITY_LEGEND + system, llm_sim._mask_human(user, mask),
                                  run_id=case_id, purpose="questions")
+    call.mask = mask
     call.unmask = (lambda t: llm_sim._revert_mask(t, mask)) if mask else (lambda t: t)
     return call
 
@@ -5641,16 +5646,21 @@ def synthesize_master_prompt(case_id) -> str:
         raise ValueError("no chat history to synthesise — chat about the case first")
     from services.agentic.analyzers import call_llm
     from services.memory.pipeline import _llm_config_from_runtime
-    from . import injection
+    from . import injection, investigate, llm_sim
     # The analyst's own words are never screened; what the model said can quote evidence.
-    transcript = json.dumps([m if not isinstance(m, dict) or m.get("role") == "user"
-                             else {**m, "content": injection.clean_obj(m.get("content"))}
-                             for m in msgs], indent=2, default=str)
+    # Role and text only: who asked and when names the analyst, and says nothing about the case.
+    transcript = json.dumps([{"role": m.get("role"), "content": m.get("content") if m.get("role") == "user"
+                              else injection.clean_obj(m.get("content"))}
+                             for m in msgs if isinstance(m, dict)], indent=2, default=str)
     user = (f"Chat transcript:\n```json\n{transcript[:80000]}\n```\n\n"
             "Write the briefing as described — flowing prose, no bullets/headings.")
-    master = call_llm(user, injection.SYSTEM_NOTE + "\n\n" + _CASE_SYNTH_SYSTEM,
+    mask = investigate._mask_for_case(d, load_graph(case_id), case_id)
+    if (d.get("masking") or {}).get("enabled") and mask is None:
+        raise RuntimeError("Case masking is unavailable. No data was sent.")
+    system = (llm_sim._MASK_IDENTITY_LEGEND if mask else "") + _CASE_SYNTH_SYSTEM
+    master = call_llm(llm_sim._apply_mask(llm_sim._mask_human(user, mask), mask), injection.SYSTEM_NOTE + "\n\n" + system,
                       _llm_config_from_runtime(), run_id=case_id, purpose="master prompt")
-    master = (master or "").strip()
+    master = llm_sim._revert_mask((master or "").strip(), mask)
     if not master:
         raise RuntimeError("synthesis returned empty")
     return master
@@ -8137,8 +8147,9 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
         ans += dm.entity_estimates(question, d, g, run_id=case_id)
         # A detected verdict rides ALONG WITH the answer as an offer. Worst case
         # for a misread is one extra sentence the operator ignores — never a
-        # blocked answer, never a silent mutation.
-        if proposal:
+        # blocked answer, never a silent mutation. Not when the model made its own card from the
+        # same sentence: that was a second card, for another finding (2026-12-30).
+        if proposal and not _actions.turn_proposals():
             _set_pending_disposition(case_id, proposal, user)
             log_case_event(case_id, "Chat · disposition proposed", "info",
                            f"{proposal.get('label')} → {proposal.get('verdict')} "

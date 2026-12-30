@@ -429,25 +429,26 @@ def _record(case_id, out, started) -> None:
 
 # Collection cards one pass may add: each is a question to the analyst, not a queue.
 COLLECT_CARDS_MAX = 3
+_OFFERED = ("collect_artifact", "containment_collect_memory")
 
 
 def _collection_cards(case_id, d, stories, user) -> list:
     """What Velociraptor can still fetch for the stories (data_gaps "system": a host's event
-    logs, its DNS lookups, the domain controller's Security log), each as a collect_artifact
+    logs, its DNS lookups, the domain controller's Security log, its memory), each as a
     card the analyst approves -- never run by autopilot. Asking the organisation for a log
     Velociraptor can read was the wrong way round (QA, 2026-12-20). A collection proposed
     before, whatever became of it (a No included), is not proposed again."""
     from . import data_gaps
-    done = {_collect_key(a.get("args") or {}) for a in actions.list_actions(d) if a.get("action") == "collect_artifact"}
+    done = {_collect_key(a.get("args") or {}) for a in actions.list_actions(d) if a.get("action") in _OFFERED}
     out = []
     for x in data_gaps.gaps(case_id, d, stories=stories).get("system") or []:
         how = x.get("how") or {}
-        if how.get("action") != "collect_artifact" or _collect_key(how["args"]) in done:
+        if how.get("action") not in _OFFERED or _collect_key(how["args"]) in done:
             continue
         if len(out) >= COLLECT_CARDS_MAX:
             break
         try:
-            a = actions.propose(case_id, "collect_artifact", how["args"], user=user, why=x.get("why") or "",
+            a = actions.propose(case_id, how["action"], how["args"], user=user, why=x.get("why") or "",
                                 origin=ORIGIN, thread=chat_thread(d))
             out.append(_brief(a))
         except Exception:                                # noqa: BLE001 -- no client, no permission: no card
@@ -456,7 +457,7 @@ def _collection_cards(case_id, d, stories, user) -> list:
 
 
 def _collect_key(args) -> tuple:
-    return (args.get("artifact"), tuple(sorted(args.get("hosts") or [])),
+    return (args.get("artifact"), tuple(sorted(args.get("hosts") or [args.get("host") or ""])),
             str((args.get("parameters") or {}).get("EvtxGlob") or ""))
 
 

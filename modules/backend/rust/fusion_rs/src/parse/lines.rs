@@ -217,7 +217,95 @@ fn spaced(line: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// `"date=2026-12-10","time=08:00:00","srcip=..."`: a CSV without a line of names, each cell a name and its value (FortiAnalyzer)
+fn named_cells(line: &str, c: &mut Cells) -> Option<Row> {
+    let cells = Csv::excel(b',').record(&[line], false, &mut Fields::default()).ok()?;
+    let pairs: Option<Vec<_>> = cells.iter().filter(|v| !v.is_empty())
+        .map(|v| v.split_once('=').filter(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')))).collect();
+    let pairs = pairs.filter(|p| p.len() > 2)?;
+    let mut row = c.start();
+    pairs.into_iter().for_each(|(k, v)| c.put(&mut row, k, v.trim_matches('"')));
+    Some(row)
+}
+
+/// The slow query log of MySQL and MariaDB: comment lines with the time, the account and the duration, then the statement
+/// on as many lines as it has. One row for each statement; the lines of the server's start are left.
+pub fn mysql_slow(lines: &[&str]) -> Option<Read> {
+    lazy_re!(WHO, r"# User@Host: ([^\s\[]*)\[[^\]]*\] @ +(\S*?) ?\[([^\]]*)\]");
+    lazy_re!(SCHEMA, r"\bSchema: (\S+)");
+    lazy_re!(QUERY, r"# Query_time: ([\d.]+)");
+    lazy_re!(STAMP, r"SET timestamp=(\d{9,10})(?:\.\d+)?;$");
+    lazy_re!(USE, r"(?i)use `?([^`;\s]+)`?;$");
+    let start = &lines[..lines.len().min(60)];
+    if !["# User@Host: ", "# Query_time: "].iter().all(|w| start.iter().any(|l| l.starts_with(w))) {
+        return None;
+    }
+    let (mut c, mut rows, mut left, mut row, mut said) = (Cells::default(), vec![], vec![], Row::new(), Vec::<&str>::new());
+    let mut database = String::new();                      // "use shop;" is written once, not before each statement
+    let mut end = |row: &mut Row, said: &mut Vec<&str>, database: &str| {
+        if row.has("query_time") && !said.is_empty() {
+            let mut row = std::mem::take(row);
+            row.set("statement", said.join("\n").into());
+            row.set("db_engine", "mysql".into());
+            if !database.is_empty() {
+                row.set_default("database", database.into());
+            }
+            rows.push(row);
+        }
+        said.clear();
+    };
+    for line in lines {
+        if let Some(t) = line.strip_prefix("# Time: ") {
+            end(&mut row, &mut said, &database);
+            row = Row::new();
+            let old = strip(t).split_once(is_space).filter(|(d, _)| d.len() == 6);    // before 5.7: 261210  8:00:00, in the server's own time
+            if old.is_none() {
+                c.put(&mut row, "timestamp", strip(t));
+            }
+        } else if let Some(m) = WHO.begin(line) {
+            end(&mut row, &mut said, &database);
+            if row.has("query_time") {
+                row = Row::new();                          // the second statement of the same second has no line with the time
+            }
+            for (k, i) in [("user", 1), ("client", 3), ("client_name", 2)] {
+                if let Some(v) = m.get(i).filter(|v| !v.is_empty()) {
+                    c.put(&mut row, k, v);
+                }
+            }
+            if !row.has("client") {
+                let name = m.get(2).filter(|v| !v.is_empty()).unwrap_or("localhost");
+                c.put(&mut row, "client", name);
+            }
+        } else if line.starts_with('#') {
+            if let Some(m) = QUERY.begin(line) {
+                c.put(&mut row, "query_time", m.get(1)?);
+            }
+            if let Some(m) = SCHEMA.search(line) {
+                c.put(&mut row, "database", m.get(1)?);
+            }
+        } else if !row.has("query_time") {
+            left.push(line.to_string());
+        } else if let Some(m) = STAMP.full(strip(line)).filter(|_| said.is_empty()) {
+            row.set_default("timestamp", m.get(1)?.into());
+        } else if let Some(m) = USE.full(strip(line)).filter(|_| said.is_empty()) {
+            database = m.get(1)?.into();
+        } else if line.starts_with("Tcp port: ") || line.starts_with("Time  ") || line.contains("started with:") {
+            left.push(line.to_string());                   // the server started again
+        } else {
+            said.push(line);
+        }
+    }
+    end(&mut row, &mut said, &database);
+    rows.truncate(MAX_ROWS);
+    (!rows.is_empty()).then(|| ("mysql-slow-log".into(), rows, left))
+}
+
 pub fn kv_row(line: &str, c: &mut Cells) -> Line {
+    if line.starts_with('"') {
+        if let Some(row) = named_cells(line, c) {
+            return Ok(Some(row));
+        }
+    }
     let other = line.contains(',').then(|| spaced(line)).flatten();
     let line = other.as_deref().unwrap_or(line);
     let pairs = kv_pairs(line);
