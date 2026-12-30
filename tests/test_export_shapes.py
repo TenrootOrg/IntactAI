@@ -97,6 +97,12 @@ class Reads(unittest.TestCase):
         s, rows = self.read(many, "x.xml", sizes=20_000)
         self.assertEqual(120, sum(r["raw"].get("EventID") == "4625" for r in rows), "a file of several parts")
 
+    def test_one_event_saved_on_many_lines(self):
+        one = self.read(json.dumps(trail("StopLogging"), indent=2), "e.json")[0]
+        self.assertEqual((1, True), (one["alerts"], self.said("AWS CloudTrail")))
+        settings = json.dumps({"name": "app", "server": {"host": "web01", "user": "svc"}, "ports": [80, 443]}, indent=2)
+        self.assertEqual("text", file_types.identify("settings.json", len(settings), settings.encode())["type"])
+
     def test_titles_and_the_line_for_excel_are_not_the_columns(self):
         rows = [["TimeCreated", "EventID", "Channel", "Computer", "TargetUserName", "IpAddress"]] + \
                [[f"2026-12-10 08:00:{i:02d}", "4625", "Security", "DC01", "admin", "203.0.113.9"] for i in range(25)]

@@ -209,10 +209,10 @@ def _has_log_rows(text, base, cut=False) -> bool:
         doc = True
         if one:
             first = native.lib._first_records(text)
-            if first is None:
+            if first is None and cut:
                 # Not one complete record in 64 KB: a log of large records, if it has a time.
-                return cut and bool(_ISO.search(text))
-            text = first
+                return bool(_ISO.search(text))
+            text = first or text                           # None: the document is one event, saved on many lines
     else:
         # The CSV reader crawls on a line of 20,000 characters (a script on one line).
         text = "\n".join(ln for ln in text.splitlines() if len(ln) <= 20_000)
