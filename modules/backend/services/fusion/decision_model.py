@@ -765,9 +765,12 @@ def mask_for(details, graph):
         return None
     try:
         from services.data_anonymizer import DataAnonymizer
+        from . import store
         from .llm_sim import _build_mask_mapping
         mask = DataAnonymizer(custom_patterns=mk.get("patterns") or [])
         mask._ner = bool(mk.get("ner"))     # optional NER second pass (presidio_masker)
+        mask._case_graph = store.load_graph(graph.case_id)      # `graph` can be one scope
+        mask._excluded_hosts = details.get("excluded_hosts")
         _build_mask_mapping(graph, mask)
         return mask
     except Exception as e:  # noqa: BLE001

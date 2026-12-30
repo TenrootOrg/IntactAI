@@ -368,7 +368,7 @@ def _tool_step(case_id, tool, targs, allowed, reg, mask, steps, on_step, result_
     on_step(len(steps))
     with _MASK_LOCK:
         investigate._enrich_mask_from_result(mask, res)
-        if mask and tool in actions.PROSE_READS:       # prose: strictly, see actions.PROSE_READS
+        if mask and (tool in actions.PROSE_READS or "error" in res):       # prose: strictly, see actions.PROSE_READS
             res = llm_sim._mask_human(res, mask)
         txt = investigate.fit_json(llm_sim._with_decoded(res), result_chars)
         return llm_sim._apply_mask(txt, mask) if mask else txt
@@ -638,7 +638,7 @@ def _merge(case_id, convo, reg, mask, legend, hunt, tool_list, max_helpers, more
         # (real-model eval, 2026-12-20). It may describe only these, or propose first.
         made = [a.get("title") for a in actions.turn_proposals()]
         with _MASK_LOCK:
-            cards = llm_sim._apply_mask("; ".join(made), mask) if (made and mask) else "; ".join(made)
+            cards = llm_sim._mask_human("; ".join(made), mask)
         note = (f"\n\nCARDS ALREADY PROPOSED (describe only these): {cards}" if made else
                 "\n\nCARDS ALREADY PROPOSED: none. To propose a change, reply with the propose JSON "
                 "first -- never write that something was proposed when no card exists.")
@@ -662,9 +662,8 @@ def _merge(case_id, convo, reg, mask, legend, hunt, tool_list, max_helpers, more
                 with _MASK_LOCK:
                     p = investigate._revert_obj(p, mask)
                 outs.append(_propose(case_id, p))
-            res = json.dumps(outs, default=str)
             with _MASK_LOCK:
-                res = llm_sim._apply_mask(res, mask) if mask else res
+                res = json.dumps(llm_sim._mask_human(outs, mask), default=str)
             convo += f"\n\nPROPOSAL RESULTS: {res}\n\nNow write the answer in markdown."
             continue
         if isinstance(obj.get("answer"), str):
@@ -718,7 +717,7 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
     # The question is prose a person (or autopilot) wrote: masked strictly, every known
     # name anywhere -- "on fileserver" went out in clear under the evidence rule (review 2026-12-20).
     head = (f"CASE: {case_id}\nQUESTION: {llm_sim._mask_human(str(question or ''), mask)}\n\n"
-            + llm_sim._apply_mask(_context_text(case_id, d), mask))
+            + llm_sim._apply_mask(llm_sim._mask_human(_context_text(case_id, d), mask), mask))
 
     try:
         raw = llm_sim._real_llm(legend + LEAD_PLAN_SYSTEM.format(n=max_helpers, tools=tool_list, roles=_roles_text()) + hunt,

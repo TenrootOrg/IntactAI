@@ -1012,6 +1012,11 @@ def _build_mask_mapping(graph, mask):
     except Exception:
         SYSTEM_ACCOUNTS = set()
         _CRED_FLAG_RE = re.compile(r"(?!)")
+    # `graph` is what this view shows. A host outside the scope still stands in story titles, logon
+    # lists and the chat history, and went out in clear: the names are the whole case's, first, so
+    # that a second view gives each name the same number (2026-12-30).
+    whole = getattr(mask, "_case_graph", None)
+    ents = list({**(whole.entities if whole is not None else {}), **graph.entities}.values())
     rows = []
     accounts = []
     org_roots: set = set()        # known org-domain netbios roots (evidence DOMAIN\user gate)
@@ -1139,7 +1144,7 @@ def _build_mask_mapping(graph, mask):
     # name CAN carry a real name, so those are deliberately not collected.
     tech: set = set()
     tool_words: set = set()
-    for e in graph.entities.values():
+    for e in ents:
         if e.type == "event":
             fl, at = e.flags or [], e.attrs or {}
             name = at.get("title") if "sigma" in fl else \
@@ -1152,7 +1157,7 @@ def _build_mask_mapping(graph, mask):
                                   if re.search(r"[a-z][A-Z]|[A-Z]{2}[a-z]", w))
     mask._tech_phrases = frozenset(tech)
     mask._tech_words = frozenset(tool_words)
-    for e in graph.entities.values():
+    for e in ents:
         # AWS resource names (instances, snapshots, key pairs ... rust/fusion_rs/src/map_other/cloud.rs) name the
         # customer's servers the way hostnames do -- masked as hostnames.
         _res = (e.attrs or {}).get("cloud_resources")
@@ -1179,6 +1184,9 @@ def _build_mask_mapping(graph, mask):
             rows.append({"ipaddress": lbl})
         elif e.type == "ioc" and (e.attrs or {}).get("ioc_kind") == "ip":
             rows.append({"ipaddress": lbl})       # IOC domains/hashes: kept (threat intel)
+    for nm in getattr(mask, "_excluded_hosts", None) or []:      # the graph no longer has these at all
+        host_roots.add(str(nm).lower().split(".", 1)[0])
+        _host(str(nm))
     # Accounts: domain'd forms FIRST (establish identities), then bare SAMs so they
     # can stem-link to an already-numbered identity.
     for lbl in accounts:
@@ -1197,7 +1205,7 @@ def _build_mask_mapping(graph, mask):
     # blobs only add regex backtracking — and (b) dedupe identical evidence, which
     # recurs verbatim across thousands of same-type events.
     _ev_seen: set = set()
-    for e in graph.entities.values():
+    for e in ents:
         # Processes too: their command lines reach the model, and one carried
         # "\\aldc01\c$\..." -- a host the case never collected -- in clear.
         if e.type not in ("event", "process"):
@@ -1265,7 +1273,7 @@ def _build_mask_mapping(graph, mask):
     # account domain 'desktop-566at85' from DESKTOP-566AT85\\user) onto ONE pseudonym,
     # preferring the asset-label casing — so case-insensitive masking reverts to the
     # real value cleanly instead of producing two pseudonyms for one machine.
-    asset_labels = {e.label for e in graph.entities.values()
+    asset_labels = {e.label for e in ents
                     if e.type == "asset" and e.label}
     groups: dict[str, list] = {}
     for orig in list(mask.mapping):
@@ -1550,8 +1558,9 @@ def _revert_mask(text, mask):
         return text
     # Same left-side rule as the mask, or "PAExec-7032-Hostname5" would come back
     # un-restored in the operator's report.
+    # A '-' may stand before any pseudonym here: the model wrote "it-admin-to-SAM3".
     text = pat.sub(lambda m: rev[m.group(0)] if m.group(0) in rev and _left_ok(
-        m.string, m.start(), m.group(0).startswith("Hostname")) else m.group(0), text)
+        m.string, m.start(), True) else m.group(0), text)
     return _revert_misspelled(text, rev)
 
 
@@ -3967,7 +3976,7 @@ def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_
         else:
             res = _inv._safe_tool(case_id, call["tool"], args)
         _inv._enrich_mask_from_result(mask, res)
-        if mask and call["tool"] in _act.PROSE_READS:
+        if mask and (call["tool"] in _act.PROSE_READS or "error" in res):
             res = _mask_human(res, mask)
         res_txt = _inv.fit_json(_with_decoded(res), _inv._MAX_TOOL_RESULT_CHARS * 2)
         if mask:

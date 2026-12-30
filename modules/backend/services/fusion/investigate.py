@@ -310,6 +310,7 @@ def _mask_for_case(d, graph, run_id):
         from services.data_anonymizer import DataAnonymizer
         mask = DataAnonymizer(custom_patterns=mk.get("patterns") or [])
         mask._ner = bool(mk.get("ner"))     # optional NER second pass (presidio_masker)
+        mask._excluded_hosts = d.get("excluded_hosts")
         mask._row_names = dict(d.get("mask_names") or {})
         llm_sim._build_mask_mapping(graph, mask)
         llm_sim._log_mask_audit(run_id, mask)
@@ -380,8 +381,16 @@ def _enrich_mask_from_result(mask, obj):
 
     def reg(v, cat):
         v = (v or "").strip()
-        if llm_sim._mask_noise(v) or v in SAFE_IPS or v.lower().startswith(_BUILTIN_OWNERS):
-            return                                # "-", 127.0.0.1, SYSTEM: names nobody
+        if llm_sim._mask_noise(v) or v in SAFE_IPS or v.lower().startswith(_BUILTIN_OWNERS) or v[:1] == "(":
+            return                                # "-", 127.0.0.1, SYSTEM, "(no account)": names nobody
+        # HOST.domain or DOMAIN\\user of a domain that the case knows: only the part that is new. As
+        # one name it got a second pseudonym, and the model read one machine as two (2026-12-30).
+        name, dom = (v.split(".", 1) + [""])[:2] if cat == "host" and not llm_sim._IPV4_RE.fullmatch(v) else \
+            v.split("\\", 1)[::-1] if cat == "user" and v.count("\\") == 1 else (v, "")
+        if dom and len(name) >= 3 and {dom.lower(), dom.lower().split(".", 1)[0]} & {k.lower() for k in mask.mapping}:
+            v = name
+            if llm_sim._mask_noise(v) or v.lower() in {k.lower() for k in mask.mapping}:
+                return
         if v not in getattr(mask, "mapping", {}):
             try:
                 mask._get_or_create_pseudo(v, cat)
