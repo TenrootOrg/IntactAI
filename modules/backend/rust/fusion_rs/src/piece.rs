@@ -331,6 +331,7 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
     if let Val::List(l) = &mut left {
         let mut part = Row::new();
         part.set("visits", crate::behaviour::visits(&out, &o.about));
+        part.set("asked", crate::behaviour::asked(&out));
         l.push(Val::Dict(part));
     }
     sum.set("counted", left);

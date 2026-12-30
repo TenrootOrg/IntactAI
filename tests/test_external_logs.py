@@ -391,6 +391,14 @@ def _told(rows, names=()):
         return [r["n"] for r in list(X._read_piece("c", "r", "\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows), lambda *a: None)[0])]
 
 
+def _over_all(rows):
+    """The findings that need all parts of an upload."""
+    counts = X.native.sigma().counts()
+    with unittest.mock.patch.object(X._module, "_model", lambda *a: None):
+        counts.add(X._read_piece("c", "r", "\n".join(rows), lambda *a: None)[1].get("counted"))
+    return [r["n"] for r in counts.rows()]
+
+
 def _loud(rows):
     return {d for n in rows if n.get("severity") in ("medium", "high", "critical") for d in n.get("detected_by") or []}
 
@@ -521,13 +529,13 @@ class SmallTables(unittest.TestCase):
             return [f"[26/12/20@{10 + i * step // 3600}:{i * step // 60 % 60:02}:{i * step % 60:02}.000+0000] P-1 T-1 1 4GL APPL           {word}/api/model/customer/get/{n}" for i, n in enumerate(ids)]
         walk = [x for n in range(1, 41) for x in (n, 700 + n * 37 % 91)]           # others work at the same time
         rule = "behaviour: record-walk"
-        found = [n for n in _told(asks(walk)) if rule in (n.get("detected_by") or [])]
+        found = [n for n in _over_all(asks(walk)) if rule in (n.get("detected_by") or [])]
         self.assertEqual(["/api/model/customer/get/"], [n["url"] for n in found])
         self.assertIn("1 to 40", found[0]["message"])
         self.assertTrue(found[0]["ts"].startswith("2026-12-20T10:00"), found[0]["ts"])
         for what, rows in (("new records, opened when they exist", asks(range(5000, 5060))), ("work of a person", asks([n * 37 % 101 for n in range(60)])),
                            ("files", asks(range(1, 60), word="open /proc")), ("one each hour", asks(range(1, 41), step=1200))):
-            self.assertNotIn(rule, {d for n in _told(rows) for d in n.get("detected_by") or []}, what)
+            self.assertNotIn(rule, {d for n in _over_all(rows) for d in n.get("detected_by") or []}, what)
 
 
 class SignInExport(unittest.TestCase):

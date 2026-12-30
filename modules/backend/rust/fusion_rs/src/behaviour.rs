@@ -1682,41 +1682,53 @@ fn suspicious_burst(rows: &Rows, p: &P) -> Res<Vec<Item>> {
 // "request: /model/customer/get/12" in the log of a program. A path with no such word before it can be a file: /proc/12
 lazy_re!(ASKED, r#"\b(?:request|endpoint|route|ur[il]|path|GET|POST|PUT|DELETE)["']?\s*[:= ]\s*["']?(/[^\s"'?]*/)(\d{1,9})(?=[/?\s"']|$)"#, I);
 
-/// Somebody read the records of a program one after the other, from the first on. The web log shows one address
-/// of the program for all of them, so only the program's own log can tell. A record that is opened as soon as it
-/// exists counts up too, but does not begin with the first ones. Staff in one hour: up to 6 in order (2026-12-30).
-fn record_walk(rows: &Rows, p: &P) -> Res<Vec<Item>> {
-    let (need, gap, first) = (p.num("in_order")?, p.num("gap_s")?, p.num("first")? as usize);
-    let asked: Vec<(f64, (String, usize, Member))> = rows.par_iter().enumerate().filter_map(|(i, (r, t))| {
+/// What `Visits::add` takes from the rows of one part: each record of a program that was asked for, once an hour. Only
+/// the first 10,000 records: a walk begins with the first ones.
+pub fn asked(rows: &[Item]) -> Val {
+    let all: Vec<(String, i64, f64, &Val)> = rows.par_iter().with_min_len(256).filter_map(|r| {
         let line = or(get(&r.raw, "text"), get(&r.raw, "_line")).as_str().filter(|_| !get(&r.n, "http_status").truthy())?;
         let c = ASKED.search(line)?;
-        Some(((*t)?, (c.get(1)?.to_string(), c.get(2)?.parse().ok()?, (get(&r.n, "ts"), i))))
+        let (n, ts) = (c.get(2)?.parse().ok().filter(|n| *n < 10_000)?, get(&r.n, "ts"));
+        Some((c.get(1)?.to_string(), n, if ts.blank() { None } else { ts::to_utc(&ts.to_text()).map(ts::seconds) }?, ts))
     }).collect();
-    let mut groups = Groups::new();
-    for (t, (path, n, m)) in asked {
-        groups.push(path, (t, (n, m)));
+    let mut first: FxHashMap<(&str, i64, i64), (f64, &Val)> = FxHashMap::default();
+    for (path, n, t, ts) in &all {
+        let at = first.entry((path, *n, (t / 3600.0) as i64)).or_insert((*t, ts));
+        if *t < at.0 {
+            *at = (*t, ts);
+        }
     }
+    Val::List(first.into_iter().map(|((path, n, _), (t, ts))| Val::List(vec![path.into(), n.into(), Val::Float(t), ts.clone()])).collect())
+}
+
+/// Somebody read the records of a program one after the other, from the first on. The web log shows one address
+/// of the program for all of them, so only the program's own log can tell, and a program can write several files at
+/// once: eight files had each eighth record (2026-12-30). A record that is opened as soon as it exists counts up
+/// too, but does not begin with the first ones. Staff in one hour: up to 6 in order.
+fn record_walk(asked: &mut FxHashMap<String, Vec<(f64, (i64, Val))>>, p: &P) -> Res<Vec<Item>> {
+    let (need, gap, first) = (p.num("in_order")?, p.num("gap_s")?, p.num("first")? as i64);
     let mut out = Vec::new();
-    for (path, mut l) in groups.1 {
-        by_time(&mut l);
-        // For each number: the walk that ends with it, as (time, where it began, the row). Other visitors come in between.
-        let mut ends: FxHashMap<usize, (f64, usize, Member)> = FxHashMap::default();
-        let mut best: Option<(usize, usize)> = None;
-        for (t, (n, m)) in l {
-            let before = n.checked_sub(1).and_then(|k| ends.get(&k)).filter(|b| t - b.0 <= gap).map(|b| b.1);
-            let began = before.unwrap_or(n);
-            if ends.get(&n).is_some_and(|e| e.1 < began && best.is_some_and(|(_, last)| last >= n)) {
+    for (path, l) in asked {
+        by_time(l);
+        // For each number: the walk that ends with it, as (time, where it began, its time as written). Others work in between.
+        let mut ends: FxHashMap<i64, (f64, i64, &Val)> = FxHashMap::default();
+        let mut best: Option<(i64, i64)> = None;
+        for (t, (n, ts)) in l.iter() {
+            let began = ends.get(&(n - 1)).filter(|b| t - b.0 <= gap).map_or(*n, |b| b.1);
+            if best.is_some_and(|(a, b)| a <= *n && *n <= b && began == *n) {
                 continue;                                  // a number of the walk that is read again
             }
-            ends.insert(n, (t, began, m));
+            ends.insert(*n, (*t, began, ts));
             if began <= first && best.is_none_or(|(a, b)| n - began > b - a) {
-                best = Some((began, n));
+                best = Some((began, *n));
             }
         }
         if let Some((a, b)) = best.filter(|(a, b)| (b - a + 1) as f64 >= need) {
-            let win: Vec<Member> = (a..=b).filter_map(|n| ends.get(&n)).map(|e| e.2).collect();
-            out.push(row("record-walk", "Records of a program read one after the other", p.val("severity"), &win, vec![("url", path.as_str().into())],
-                format!("{} records were read in the order of their numbers, {a} to {b}, from {path}. Examine who asked for them, and if the program checks whose records they are", thousands(b - a + 1))));
+            let win: Vec<Member> = (a..=b).filter_map(|n| ends.get(&n)).enumerate().map(|(i, e)| (e.2, i)).collect();
+            let mut f = row("record-walk", "Records of a program read one after the other", p.val("severity"), &win, vec![("url", path.as_str().into())],
+                format!("{} records were read in the order of their numbers, {a} to {b}, from {path}. Examine who asked for them, and if the program checks whose records they are", thousands((b - a + 1) as usize)));
+            f.raw.set("example_rows", Val::List(Vec::new()));      // they can be rows of several parts
+            out.push(f);
         }
     }
     Ok(out)
@@ -1778,6 +1790,7 @@ struct Act {
 pub struct Visits {
     seen: FxHashMap<String, FxHashMap<String, BTreeMap<i64, f64>>>,      // account -> network -> day -> its first time there
     acts: Vec<Act>,
+    asked: FxHashMap<String, Vec<(f64, (i64, Val))>>,                    // path of a program -> its records, and when they were asked for
 }
 
 /// What `Visits::add` takes from the rows of one part: each account, network and day once, and the same acts of a day once.
@@ -1821,6 +1834,10 @@ impl Visits {
         let Val::List(part) = part else { return };
         for one in part {
             let Val::List(one) = one else { continue };
+            if let [Val::Str(path), Val::Int(n), t, ts] = &one[..] {
+                self.asked.entry(path.to_string()).or_default().push((t.number().unwrap_or(0.0), (*n, ts.clone())));
+                continue;
+            }
             let [Val::Str(user), Val::Str(net), t, ts, name, ip, Val::List(what)] = &one[..] else { continue };
             let Some(t) = t.number() else { continue };
             if !what.is_empty() {
@@ -1841,10 +1858,12 @@ impl Visits {
     /// day), and a network that other accounts used before (an office, a VPN).
     pub fn rows(&mut self, params: &Row) -> Vec<Item> {
         let (settings, off) = settings(params);
-        if off.iter().any(|o| **o == *"new-network") {
-            return Vec::new();
+        let on = |k: &str| !off.iter().any(|o| **o == *k);
+        let mut out = if on("new-network") { self.found(&settings["new-network"]).unwrap_or_default() } else { Vec::new() };
+        if on("record-walk") {
+            out.extend(record_walk(&mut self.asked, &settings["record-walk"]).unwrap_or_default());
         }
-        self.found(&settings["new-network"]).unwrap_or_default()
+        out
     }
 
     fn found(&mut self, p: &P) -> Res<Vec<Item>> {
@@ -1940,7 +1959,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
     let alone: Vec<Val> = found.iter().filter(|f| !f.raw.has("fast")).map(|f| get(&f.n, "src_ip").clone()).collect();
     const RULES: &[&str] = &["brute-force", "distributed-spray", "mfa-fatigue", "reset-then-new-place", "port-scan", "host-sweep", "beaconing", "outbound-flood", "inbound-remote-admin",
         "large-upload", "c2-retry", "cloud-launch-storm", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
-        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike", "record-walk"];
+        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike"];
     let flood = || outbound_flood(&flows, &settings["outbound-flood"]);
     let got: Vec<Option<Res<Vec<Item>>>> = RULES.par_iter().map(|name| {
         let p = &settings[*name];
@@ -1964,7 +1983,6 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
             "cloud-launch-storm" => cloud_launch_storm(&timed, p),
             "dns-ptr-sweep" => dns_ptr_sweep(&timed, p),
             "mail-look-alike" => mail_look_alike(&timed, p),
-            "record-walk" => record_walk(&timed, p),
             "suspicious-burst" => suspicious_burst(&timed, p),
             "ad-acl-change" => ad_acl_change(&timed, p),
             "ad-account-abuse" => ad_account_abuse(&timed, p),
@@ -2040,7 +2058,9 @@ mod bind {
     fn _new_networks<'p>(py: Python<'p>, parts: Vec<Bound<'p, PyAny>>, params: &Bound<'p, PyAny>) -> PyResult<Bound<'p, PyList>> {
         let mut all = Visits::default();
         for part in &parts {
-            all.add(&visits(&items_from(part)?, ""));
+            let part = items_from(part)?;
+            all.add(&visits(&part, ""));
+            all.add(&asked(&part));
         }
         let Val::Dict(params) = from_py(params)? else { return Ok(PyList::empty(py)) };
         items_to(py, &all.rows(&params))

@@ -28,7 +28,7 @@ impl Counts {
         let Val::List(left) = left else { return };
         for one in left {
             if let Val::Dict(of) = one {
-                self.visits.add(of.get("visits").unwrap_or(&Val::Null));
+                ["visits", "asked"].iter().filter_map(|k| of.get(k)).for_each(|v| self.visits.add(v));
                 continue;
             }
             let Val::List(one) = one else { continue };
