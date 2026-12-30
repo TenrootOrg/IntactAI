@@ -58,7 +58,7 @@ from services.storage import init_storage  # noqa: E402
 
 init_storage()
 from services import case_access, users  # noqa: E402
-from services.fusion import store, llm_sim  # noqa: E402
+from services.fusion import actions, store, llm_sim  # noqa: E402
 import importlib.util  # noqa: E402
 
 
@@ -194,6 +194,16 @@ class ChatThreads(Fixture):
         self.assertRegex(q["ts"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$")
         self.assertNotIn("author", th["olga"][1], "the answer is the model's")
         self.assertEqual(store.get_case(self.case).get("chat_messages"), [], "the old list is not written")
+
+    def test_one_sentence_makes_one_card(self):
+        """The model's own card and the keyword offer were two cards, for two findings."""
+        offer = {"target": "f1", "label": "Eventlog Cleared", "verdict": "malicious", "attribution": "other", "scope": "case"}
+        for made, said in (([{"id": "a1"}], False), ([], True)):
+            with mock.patch.object(llm_sim, "detect_disposition", return_value=offer), \
+                 mock.patch.object(actions, "turn_proposals", return_value=made), \
+                 mock.patch.object(actions, "propose", return_value={"id": "a2"}) as card:
+                self.assertEqual("Did you mean to mark" in _body(self.ask(self.olga, "it is the real attack")).get("answer", ""), said)
+                self.assertEqual(card.called, said)
 
     def test_the_model_sees_shared_context(self):
         self.ask(self.olga, "first olga question")

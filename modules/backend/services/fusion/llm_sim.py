@@ -88,10 +88,11 @@ _QUESTION_OPENERS = ("who", "what", "which", "where", "when", "why", "how",
                      "summarize", "summarise", "describe")
 
 
-def _disp_attribution(q: str) -> str:
+def _disp_attribution(question: str) -> str:
+    q = question.lower()
     if "service account" in q:
         return "service_account"
-    if "it admin" in q or "sysadmin" in q or " it " in q or "helpdesk" in q or "admin" in q:
+    if "it admin" in q or "sysadmin" in q or re.search(r"\bIT\b", question) or "helpdesk" in q or "admin" in q:
         return "it_admin"
     if "employee" in q or "staff" in q or "user" in q:
         return "employee"
@@ -152,7 +153,7 @@ def detect_disposition(graph, question: str, verdict_hint=None):
     if not target:
         return None
     return {"target": target, "label": label, "verdict": verdict,
-            "attribution": _disp_attribution(q), "scope": scope}
+            "attribution": _disp_attribution(question), "scope": scope}
 
 SIMULATED = True   # default; per-call mode resolves from frontend_config (see _use_real)
 
@@ -443,6 +444,24 @@ CHAT_SYSTEM_PROMPT = (
     "OPEN your answer by stating which one you're answering on (e.g. \"On DESKTOP-566AT85:\") "
     "so a mis-resolved name is caught, then answer scoped to it."
 )
+# "No machine can be called confirmed compromised", in the answer that proposed five of them as
+# compromised and listed each step of the chain (chat test, 2026-12-30). No braces: .format().
+HOW_SURE = (
+    "\n\nHOW SURE: begin with what most probably happened, and say it in these words. COMPROMISED: an "
+    "attacker's tool, logon or change is seen on the host or with the account. LIKELY COMPROMISED: an "
+    "account, an address, a file or the time links it to such activity. NOT SHOWN: neither. The first "
+    "two need no confirmation by a person and no further data: name what is missing once, after the "
+    "conclusion, and only when it could change the conclusion. The main attack is the chain with the "
+    "most linked steps, not the loudest alert. The answer and the cards agree: never write that "
+    "nothing is compromised when a card or your own facts say that it is. An alert with an ordinary "
+    "explanation (a planned test, an administration tool, a deployment) and no link to an attacker's "
+    "activity is NOT a compromise: call it an open question.")
+CHAT_SYSTEM_PROMPT += HOW_SURE
+OLDER_RULES = (
+    "These findings were built by an earlier version of the detection rules; rules fixed since may title or "
+    "rate some of them differently (a claim like C2 or a critical severity may not hold today). Say this one "
+    "time, for a title or a severity that your conclusion rests on alone. It is no reason to doubt a step that "
+    "other steps support, and none to call the whole case unverified.")
 
 # Appended only when the chat can run tools (a case is attached). The analyst's
 # question reaches the model exactly as typed; the MODEL decides whether the case
@@ -1125,7 +1144,7 @@ def _build_mask_mapping(graph, mask):
         same machine goes by elsewhere (ALDC01.AdatumLab.local -> ALDC01)."""
         if _mask_noise(nm) or _IPV4_RE.fullmatch(nm):
             return
-        if "." in nm:
+        if "." in nm and " " not in nm:           # "Collected files log: x.zip" made "zip" a domain
             short = nm.split(".", 1)[0]
             _add_org_domain(nm.split(".", 1)[1])
             if len(short) >= 3 and not _mask_noise(short):
@@ -4106,7 +4125,7 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
             if rules_behind:
                 # the findings come from older rules (store.rules_behind): the chat stated a
                 # stale "Injected process with C2" as fact (2026-12-21)
-                _ac["findings_built_by_older_rules"] = "These findings were built by an earlier version of the detection rules; rules fixed since may title or rate some of them differently (a claim like C2 or a critical severity may not hold today). Treat titles and severities as unverified, and say so when they matter."
+                _ac["findings_built_by_older_rules"] = OLDER_RULES
             if tool_case:
                 _ac["files_of_the_case"] = _files_of(tool_case)
             if cards_now:

@@ -270,7 +270,8 @@ LEAD_MERGE_SYSTEM = (
     "A story marked only_dual_use_and_nothing_new_from_outside -- every step something IT also "
     "does, nothing from outside new to the case -- is not an attack on the detections alone: it "
     "is a question for the organisation (who ran it, was it planned), unless a helper found "
-    "evidence it is not theirs; do not put its hosts or accounts among the attack ones.\n"
+    "evidence it is not theirs; do not put its hosts or accounts among the attack ones."
+    + llm_sim.HOW_SURE + "\n"
     "{more}")
 
 # The same helper when a vendor CLI runs the loop (agent_mcp.py): the tools are real MCP
@@ -603,7 +604,7 @@ def _context_text(case_id, d):
         if d.get("excluded_hosts"):
             ctx = {**(ctx or {}), "excluded_hosts": list(d["excluded_hosts"])[:50]}
         if store.rules_behind(d):
-            ctx = {**(ctx or {}), "findings_built_by_older_rules": "These findings were built by an earlier version of the detection rules; rules fixed since may title or rate some of them differently (a claim like C2 or a critical severity may not hold today). Treat titles and severities as unverified, and say so when they matter."}
+            ctx = {**(ctx or {}), "findings_built_by_older_rules": llm_sim.OLDER_RULES}
     except Exception:                                      # noqa: BLE001 -- a help, never a blocker
         return picture
     return picture + (("ANALYST CONTEXT (the analyst's own decisions -- take them as given):\n"

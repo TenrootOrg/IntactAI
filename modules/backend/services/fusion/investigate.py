@@ -14,7 +14,7 @@ import re
 from . import store, render, keys
 from . import severity as sev
 from . import llm_sim
-from services.data_anonymizer import SAFE_IPS
+from services.data_anonymizer import SAFE_IPS, SYSTEM_ACCOUNTS
 
 INVESTIGATE_SYSTEM = (
     "You are a senior DFIR analyst INVESTIGATING a correlated incident graph. You do "
@@ -364,6 +364,8 @@ _ROW_NAMES = 5000                                         # names that a case ke
 _NOT_A_DOMAIN = {"files", "windows", "system32", "syswow64", "users", "appdata", "programdata", "desktop",
                  "documents", "downloads", "temp", "authority", "service", "builtin", "hklm", "hkcu", "hku", "hkcr"}
 _NOT_A_PROFILE = {"all users", "default user", "defaultuser0", "networkservice", "localservice"}
+_BUILTIN_NAMES = {n.upper() for n in SYSTEM_ACCOUNTS} | {"ENTERPRISE ADMINS", "SCHEMA ADMINS", "AUTHENTICATED USERS"}
+_BUILTIN_NAMES |= {n.split()[0] for n in _BUILTIN_NAMES}      # "ACME\\Domain Admins" in a text is read up to the space
 _BUILTIN_OWNERS = ("nt authority\\", "nt service\\", "nt virtual machine\\", "window manager\\", "font driver host\\")
 # JSON text that was cut and no longer parses: its "\\" is one backslash, its "\n" a line break.
 _ESCAPED_TEXT = re.compile(r'\s*(?:\{"|\["|\[\{)|.*?(?:\\r\\n|\\n\\n)', re.S)
@@ -383,6 +385,10 @@ def _enrich_mask_from_result(mask, obj):
         v = (v or "").strip()
         if llm_sim._mask_noise(v) or v in SAFE_IPS or v.lower().startswith(_BUILTIN_OWNERS) or v[:1] == "(":
             return                                # "-", 127.0.0.1, SYSTEM, "(no account)": names nobody
+        if v.rsplit("\\", 1)[-1].upper() in _BUILTIN_NAMES:
+            return                                # "Domain Admins": which group it is, is the evidence
+        if cat == "user" and v.endswith("$"):
+            v, cat = v.rsplit("\\", 1)[-1][:-1], "host"      # a machine account is the machine
         # HOST.domain or DOMAIN\\user of a domain that the case knows: only the part that is new. As
         # one name it got a second pseudonym, and the model read one machine as two (2026-12-30).
         name, dom = (v.split(".", 1) + [""])[:2] if cat == "host" and not llm_sim._IPV4_RE.fullmatch(v) else \

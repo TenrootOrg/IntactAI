@@ -5646,9 +5646,10 @@ def synthesize_master_prompt(case_id) -> str:
     from services.memory.pipeline import _llm_config_from_runtime
     from . import injection, investigate, llm_sim
     # The analyst's own words are never screened; what the model said can quote evidence.
-    transcript = json.dumps([m if not isinstance(m, dict) or m.get("role") == "user"
-                             else {**m, "content": injection.clean_obj(m.get("content"))}
-                             for m in msgs], indent=2, default=str)
+    # Role and text only: who asked and when names the analyst, and says nothing about the case.
+    transcript = json.dumps([{"role": m.get("role"), "content": m.get("content") if m.get("role") == "user"
+                              else injection.clean_obj(m.get("content"))}
+                             for m in msgs if isinstance(m, dict)], indent=2, default=str)
     user = (f"Chat transcript:\n```json\n{transcript[:80000]}\n```\n\n"
             "Write the briefing as described — flowing prose, no bullets/headings.")
     mask = investigate._mask_for_case(d, load_graph(case_id), case_id)
@@ -8144,8 +8145,9 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
         ans += dm.entity_estimates(question, d, g, run_id=case_id)
         # A detected verdict rides ALONG WITH the answer as an offer. Worst case
         # for a misread is one extra sentence the operator ignores — never a
-        # blocked answer, never a silent mutation.
-        if proposal:
+        # blocked answer, never a silent mutation. Not when the model made its own card from the
+        # same sentence: that was a second card, for another finding (2026-12-30).
+        if proposal and not _actions.turn_proposals():
             _set_pending_disposition(case_id, proposal, user)
             log_case_event(case_id, "Chat · disposition proposed", "info",
                            f"{proposal.get('label')} → {proposal.get('verdict')} "

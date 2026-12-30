@@ -64,12 +64,13 @@ class TheSteeringDraftIsMasked(unittest.TestCase):
         def model(user, system, *_a, **_k):
             sent.append(system + user)
             return "Host Hostname1 is the domain controller."
-        case = {**D, "chat_messages": [{"role": "user", "content": TEXT}]}
+        case = {**D, "chat_messages": [{"role": "user", "content": TEXT, "author": "analyst.dana"}]}
         with mock.patch.object(store, "get_case", return_value=case), mock.patch.object(store, "load_graph", return_value=WHOLE), \
              mock.patch.object(llm_sim, "_log_mask_audit"), mock.patch("services.agentic.analyzers.call_llm", model), \
              mock.patch("services.memory.pipeline._llm_config_from_runtime", return_value={}):
             draft = store.synthesize_master_prompt("case_t")
         self.assertEqual([], _names_in(sent[0]))
+        self.assertNotIn("analyst.dana", sent[0])
         self.assertIn("ACME-", draft)
 
 
@@ -110,6 +111,19 @@ class OneNameOnePseudonym(unittest.TestCase):
         out = self.seen({"Computer": "www.example-partner.net", "User": "(no account)"})
         self.assertNotIn("example-partner", out)
         self.assertIn("(no account)", out)
+
+    def test_a_builtin_group_stays_and_a_machine_account_is_the_machine(self):
+        out = self.seen({"Group": "x", "TargetUserName": "Domain Admins", "User": "ACME\\Domain Admins",
+                         "SubjectUserName": "ACME-DC01$", "AccountName": "NEWBOX7$", "Host": "NEWBOX7"})
+        self.assertEqual(2, out.count("Domain Admins"), out)
+        self.assertEqual([], _names_in(out) + [n for n in ("newbox7",) if n in out.lower()])
+        self.assertEqual(2, len(set(__import__("re").findall(r"Hostname\d+", out))), out)
+        self.assertNotIn("Username", out)
+
+    def test_a_file_extension_is_no_domain(self):
+        m = DataAnonymizer()
+        llm_sim._build_mask_mapping(_graph(("asset", "Collected files log: shop.zip")), m)
+        self.assertEqual("C:/b/backup.zip", llm_sim._mask_human("C:/b/backup.zip", m))
 
     def test_a_pseudonym_after_a_hyphen_comes_back(self):
         sam = next(p for p in self.m.reverse_mapping if p.startswith("SAM"))
