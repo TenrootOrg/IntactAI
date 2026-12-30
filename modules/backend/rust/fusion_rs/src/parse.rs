@@ -685,6 +685,9 @@ fn by_format<T: Default, F: Fn(&str, &mut T) -> Line + Sync>(lines: &[&str], sam
 
 lazy_re!(FIELDS_LINE, r"#\s*fields:?\s", I);
 
+/// The format of a JSON document of which only the first records can be read
+pub const JSON_CUT: &str = "json-cut";
+
 /// `read`: (format, rows, leftover lines); the format is "" when no structure was found.
 pub fn read(text: &str, names: &mut Names) -> Read {
     let text = text.trim_start_matches('\u{feff}');
@@ -766,6 +769,19 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     }
     if let Some((rows, left)) = by_format(&lines, &sample, 0.8, json_obj) {
         return ("jsonl".into(), rows, left);
+    }
+    // One JSON document that is cut or damaged: its whole records are read, the rest stays as text.
+    // (A whole list with other text behind it is not a cut list.)
+    let cut = one_json_document(s).then(|| crate::files::text::cut_records(s)).flatten();
+    if let Some((recs, from, end, _)) = cut.filter(|(.., whole)| !whole || s.starts_with('{')) {
+        let mut rows = json_text(&recs, names);
+        if !rows.is_empty() {
+            rows.truncate(MAX_ROWS);
+            // A long text before the list is an event of its own, and the list is only a part of it.
+            let around = [if from > 300 { &s[..from] } else { "" }, &s[end..]];
+            let left = around.iter().flat_map(|t| split_lines(t)).filter(|l| !strip(l).is_empty()).map(str::to_string).collect();
+            return (JSON_CUT.into(), rows, left);
+        }
     }
     let formats: [(&str, Reader, f64); 5] = [("syslog-json", lines::json_in_line, 0.8), ("cef", lines::cef_row, 0.6), ("snare", windows::snare_row, 0.6),
                                              ("access-log", lines::clf_row, 0.6), ("colon-kv", lines::colon_row, 0.6)];

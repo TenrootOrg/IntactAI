@@ -1,10 +1,14 @@
 """The ways people save a log: a title above the table, all events on one line, day before month, several logs in one
 file, a log as .txt in the chat. Each must reach the rules of its own product. All data here is invented."""
 import csv
+import gzip
 import io
 import json
+import lzma
 import os
+import random
 import sys
+import tarfile
 import tempfile
 import unittest
 from email.message import EmailMessage
@@ -193,6 +197,54 @@ class Reads(unittest.TestCase):
         self.logs.clear()
         self.read("\n".join([json.dumps(asset)] * 3))
         self.assertFalse(self.said("Dell"), "a column of a table is no product")
+
+    # -- damaged files
+    def damaged(self, data, name, least, more=5):
+        self.logs.clear()
+        s, rows = self.read(data, name)
+        lines = [r for r in rows if "sshd" in json.dumps(r) or "eventName" in r["raw"]]
+        self.assertGreaterEqual(len(lines), least, (name, self.logs))
+        self.assertLessEqual(len(rows) - len(lines), more, (name, "no lines of packed data"))
+        self.assertTrue(self.said("damaged"), (name, self.logs))
+        self.assertFalse(self.said("times larger"), (name, self.logs))
+
+    def test_the_part_before_the_damage_is_read(self):
+        rnd = random.Random(1)
+        text = "".join(f"Dec 10 08:{i // 60 % 60:02d}:{i % 60:02d} web{rnd.randrange(10 ** 9)} sshd[{rnd.randrange(10 ** 5)}]: Failed password for root from 203.0.113.9 port {i} ssh2\n"
+                       for i in range(3000)).encode()
+        z = gzip.compress(text)
+        for name, data, least in (("half.log.gz", z[:len(z) // 2], 1000), ("end.log.gz", z[:-4], 2900), ("sum.log.gz", z[:-8] + b"\0\0\0\0" + z[-4:], 2900),
+                                  ("half.log.xz", lzma.compress(text)[:len(lzma.compress(text)) // 2], 500)):
+            with self.subTest(name):
+                self.damaged(data, name, least)
+        f = io.BytesIO()
+        with tarfile.open(fileobj=f, mode="w:gz") as t:
+            for n in "ab":
+                i = tarfile.TarInfo(n + ".log")
+                i.size = len(text)
+                t.addfile(i, io.BytesIO(text))
+        with self.subTest("a wrong part"):               # the unpacker sees it late: some lines are mixed up
+            self.damaged(z[:len(z) // 2] + rnd.randbytes(3000) + z[len(z) // 2 + 3000:], "bits.log.gz", 1000, more=1000)
+        with self.subTest("a wrong part that can be unpacked"):
+            self.damaged(z[:len(z) // 2] + bytes(300) + z[len(z) // 2 + 300:], "zeros.log.gz", 1500, more=1000)
+            self.assertTrue(self.said("lines can be wrong"), self.logs)
+        with self.subTest("in an archive"):
+            self.logs.clear()
+            self.read(lzma.compress(text), "whole.log.xz")
+            self.assertTrue(self.said("rule(s) for lines of text examine it"), self.logs)
+        with self.subTest("tar"):
+            self.damaged(f.getvalue()[:len(f.getvalue()) * 3 // 4], "logs.tar.gz", 3000)
+
+    def test_a_json_document_that_is_cut(self):
+        for name, doc in (("trail.json", {"Records": [trail("StopLogging", n=i) for i in range(20)]}), ("list.json", [trail("StopLogging", n=i) for i in range(20)])):
+            for how in ({}, {"indent": 2}):
+                with self.subTest(name, how=how):
+                    text = json.dumps(doc, **how)
+                    self.damaged(text[:len(text) * 3 // 4], name, 14)
+                    self.assertTrue(self.said("CloudTrail"), self.logs)
+        self.logs.clear()
+        self.read(json.dumps({"Records": [trail("StopLogging")] * 3}), "whole.json")
+        self.assertFalse(self.said("damaged"), self.logs)
 
 
 if __name__ == "__main__":

@@ -202,12 +202,18 @@ impl Source {
         f.seek(SeekFrom::Start(0))?;
         Ok(if magic == b"\x1f\x8b" { Source::Gzip(Box::new(Gunzip::new(f))) } else { Source::Plain(f) })
     }
-    /// As many bytes as there are, up to the size of `out`.
-    fn fill(&mut self, out: &mut [u8]) -> Res<usize> {
+    /// As many bytes as there are, up to the size of `out`. Damaged gzip data ends there: `broken` tells why.
+    fn fill(&mut self, out: &mut [u8], broken: &mut Option<Fail>) -> Res<usize> {
         let mut n = 0;
         while n < out.len() {
             let got = match self {
-                Source::Gzip(z) => z.read(&mut out[n..])?,
+                Source::Gzip(z) => match z.read(&mut out[n..]) {
+                    Err(e @ (Fail::Eof | Fail::Gzip(_) | Fail::Zlib(_))) => {
+                        *broken = Some(e);
+                        break;
+                    }
+                    r => r?,
+                },
                 Source::Plain(f) => match f.read(&mut out[n..]) {
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     r => r?,
@@ -230,14 +236,18 @@ struct Chars {
     next: String,           // decoded, not given yet
     end: bool,
     stack: Option<Stack>,
+    broken: Option<Fail>,   // the text ends here because the file is damaged
 }
 
 impl Chars {
     fn open(path: &str) -> Res<Chars> {
         let mut src = Source::open(path)?;
-        let mut raw = vec![0; 1 << 20];
-        let n = src.fill(&mut raw)?;
-        let mut c = Chars { src, dec: Decoder::new(encoding_of(&raw[..n])), next: String::new(), end: n < raw.len(), raw, stack: None };
+        let (mut raw, mut broken) = (vec![0; 1 << 20], None);
+        let n = src.fill(&mut raw, &mut broken)?;
+        if let Some(e) = broken.take_if(|_| n == 0) {
+            return Err(e);
+        }
+        let mut c = Chars { src, dec: Decoder::new(encoding_of(&raw[..n])), next: String::new(), end: n < raw.len(), raw, stack: None, broken };
         // A file that is only the start of a mark: Python's reader gives nothing for it.
         if !(c.dec.enc == Encoding::Utf8 && n < 3 && b"\xef\xbb\xbf".starts_with(&c.raw[..n])) {
             c.dec.add(&c.raw[..n], c.end, &mut c.next);
@@ -254,7 +264,7 @@ impl Chars {
         let mut have = count(&self.next);
         out.push_str(&std::mem::take(&mut self.next));
         while have < n && !self.end {
-            let got = self.src.fill(&mut self.raw)?;
+            let got = self.src.fill(&mut self.raw, &mut self.broken)?;
             self.end = got < self.raw.len();
             let from = out.len();
             self.dec.add(&self.raw[..got], self.end, out);
@@ -290,7 +300,11 @@ pub fn read_text(path: &str, limit: Option<usize>) -> Res<String> {
     let (mut total, mut out, mut dec) = (0, String::new(), None);
     loop {
         let want = raw.len().min(limit + 1 - total);
-        let n = src.fill(&mut raw[..want])?;
+        let mut broken = None;
+        let n = src.fill(&mut raw[..want], &mut broken)?;
+        if let Some(e) = broken {
+            return Err(e);
+        }
         total += n;
         if total > limit {
             return Err(Fail::Unreadable(format!("it has more than {} MB of text: divide it, then add the parts", limit >> 20)));
@@ -421,7 +435,8 @@ impl Pieces {
             f.seek(SeekFrom::End(-4))?;
             let mut b = [0; 4];
             f.read_exact(&mut b)?;
-            if u32::from_le_bytes(b) as u64 > max {        // the size gzip wrote at the end
+            // The size gzip wrote at the end. In a file that is cut these are any four bytes.
+            if u32::from_le_bytes(b) as u64 > max && longer(path, max)? {
                 return Err(too_large(bomb.1));
             }
             limit = Some(max);
@@ -592,7 +607,20 @@ impl Iterator for Pieces {
         if !matches!(got, Some(Ok(_))) {
             self.step = Step::Done;
         }
-        got
+        // The text before the damage first, then what is wrong with the file.
+        got.or_else(|| self.text.broken.take().map(Err))
+    }
+}
+
+/// Does the .gz hold more than `max` bytes? It is unpacked, not read.
+fn longer(path: &str, max: u64) -> Res<bool> {
+    let (mut src, mut raw, mut total, mut broken) = (Source::open(path)?, vec![0; 1 << 20], 0, None);
+    loop {
+        let n = src.fill(&mut raw, &mut broken)?;
+        total += n as u64;
+        if total > max || n < raw.len() {
+            return Ok(total > max);
+        }
     }
 }
 
@@ -720,8 +748,14 @@ fn records(buf: &str, mut at: usize) -> (String, usize, bool) {
 
 /// The start of one JSON document: its whole records as a list, none when it has no whole one
 pub fn first_records(buf: &str) -> Option<String> {
-    let recs = records(buf, first_record(buf).ok()?).0;
-    (!recs.is_empty()).then(|| recs + "]")
+    cut_records(buf).map(|(recs, ..)| recs)
+}
+
+/// The same, with the byte where the list starts, the byte behind the last whole record, and if the list ends there
+pub fn cut_records(buf: &str) -> Option<(String, usize, usize, bool)> {
+    let from = first_record(buf).ok()?;
+    let (recs, end, whole) = records(buf, from);
+    (!recs.is_empty()).then(|| (recs + "]", from, end, whole))
 }
 
 /// The end of `"[^"]{1,80}"\s*:\s*\[(?=\s*\{)`, the document's first list of objects. By hand: on a

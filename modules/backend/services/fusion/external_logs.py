@@ -18,6 +18,7 @@ fusion mapper reads one shape and evidence drill-down shows the original.
 from __future__ import annotations
 
 import csv
+import gzip
 import io
 import itertools
 import contextlib
@@ -25,6 +26,7 @@ import json
 import os
 import re
 import threading
+import zlib
 from urllib.parse import unquote
 
 from services import archive_guard
@@ -1120,6 +1122,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, m
                                  quiet=part.quiet or key in fr.QUIET_SETS, where=known, about=f"{part.name} {key or ''}",
                                  window=None if key in fr.QUIET_SETS else limit)
             counts.add(s.pop("counted", None))
+            damage.append(s.pop("damaged", ""))
             outside += s.get("outside_window", 0)
             if part.kind == "script":                      # found, not seen running
                 out.soften()
@@ -1137,7 +1140,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, m
                 machines.saw(root, part.name, out)
             return out, s
 
-        why = part.note
+        why, damage = part.note, []
         try:
             if part.sets is not None:
                 for key, chunk in part.batches():
@@ -1171,15 +1174,20 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, m
                     if of > 1:
                         log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)"
                             + progress(no / of), "info")
+            why = why or next(filter(None, damage), "")
             if part.sets is not None and alone and not rows and not outside:
                 raise fr.Damaged("no records were found in it")
         except Exception as e:                             # noqa: BLE001 -- one file, not the whole archive
             if is_cancelled(run_id) or getattr(e, "errno", None) == 28 or isinstance(e, MemoryError):
                 raise
+            # The unpacker sees damage late, and a wrong sum does not tell where it is.
+            read_until = ". Some of its lines can be wrong" if isinstance(e, gzip.BadGzipFile) else \
+                ". Intact read the part before the damage. The last lines of it can be wrong" if isinstance(e, zlib.error) else \
+                ". Intact read the part before the damage"
             why = str(e)[:300] if isinstance(e, ValueError) and str(e) else \
                 f"the engine of Intact stopped on this file ({str(e)[:200]})" if isinstance(e, RuntimeError) else \
-                f"the file is damaged or not complete ({type(e).__name__})"
-            if not rows and not isinstance(e, fr.Unreadable) or isinstance(e, fr.Damaged):
+                f"the file is damaged or not complete{read_until if rows else ''} ({type(e).__name__})"
+            if not rows and not outside and not isinstance(e, fr.Unreadable) or isinstance(e, fr.Damaged):
                 # A damaged file still holds readable text.
                 quiet, part.quiet = part.quiet, True
                 for key, chunk in fr.Part(part.name, part.kind, part.path, sets=fr.rows_of("binary file", part.path, part.name)).batches():

@@ -179,7 +179,11 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
                 sum.set("outside_window", count(skipped()));
                 return Ok((Vec::new(), sum));
             }
-            let (fmt, rows, left) = parse::read(&text, &mut Default::default());
+            let (mut fmt, rows, left) = parse::read(&text, &mut Default::default());
+            if fmt == parse::JSON_CUT {
+                fmt = "json".into();
+                sum.set("damaged", format!("the JSON is damaged or not complete. Intact read the {} event(s) before the damage", thousands(rows.len())).into());
+            }
             // Fewer than five columns: a plain log with a comma or a "|" in each line looks like that too.
             let unnamed = |r: &Row| r.iter().count() > 4 && r.iter().all(|(k, _)| k.strip_prefix('c').is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
             if known.mapping.is_none() && matches!(&*fmt, "csv" | "tsv") && rows.first().is_some_and(unnamed) {
