@@ -46,6 +46,7 @@ class FakeStore:
         if self.generating:
             raise self.ReportGenerationBusy("a report is already being generated for this case")
         self.calls.append(("start", kw.get("use_llm")))
+        self.fresh = kw.get("fresh")
         return {"status": "started"}
 
     def log_case_event(self, *a, **k):
@@ -53,6 +54,12 @@ class FakeStore:
 
 
 class ForceRegenerate(unittest.TestCase):
+    def test_everything_is_examined_again_only_when_asked(self):
+        for body, want in (({"use_llm": True}, False), ({"use_llm": True, "fresh": True}, True)):
+            st = FakeStore(generating=False)
+            route(st, body)
+            self.assertIs(st.fresh, want)
+
     def test_force_retires_the_stuck_attempt_then_starts_a_new_one(self):
         st = FakeStore(generating=True)
         route(st, {"use_llm": True, "force": True})

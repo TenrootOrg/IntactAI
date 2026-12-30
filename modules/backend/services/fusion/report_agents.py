@@ -18,6 +18,7 @@ Every failure leaves the report as it was without this module.
 import contextvars
 import hashlib
 import json
+import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -273,7 +274,7 @@ def _save(case_id, who, state) -> None:
 def _sig(x) -> str:
     """What makes a step, a file or a finding outside the stories the same one as in the last report."""
     keep = {k: x.get(k) for k in ("time", "hosts", "what", "accounts", "new", "rare")} if isinstance(x, dict) and "what" in x and "ids" in x else (
-        [x.get("file"), x.get("rows")] if isinstance(x, dict) and "file" in x else x)
+        [x.get("file"), x.get("upload"), x.get("rows")] if isinstance(x, dict) and "file" in x else x)
     return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
@@ -281,9 +282,28 @@ def _sigs(u) -> list:
     return [_sig(x) for x in u["steps"]] + [_sig(x) for v in (u.get("outside") or {}).values() for x in (v if isinstance(v, list) else [v])]
 
 
+def files_gone(had, files) -> bool:
+    """Was a file of the last time removed, switched off or replaced? What was found in it can be in any note, and in
+    the view of the whole case, so everything is examined again. None: kept before the files were."""
+    return had is None or bool(set(had) - {_sig(f) for f in files})
+
+
+def forget(case_id) -> None:
+    """The analyst wants everything examined and written again: no note, report text or question of before counts."""
+    import glob
+    from . import case_files, store
+    store._mutate_list_field(case_id, "report_notes", lambda cur: {})
+    folder = case_files._dir(case_id)
+    for p in [os.path.join(folder, "report-texts.json"), *glob.glob(os.path.join(glob.escape(folder), "questions-*.json"))]:
+        if os.path.exists(p):
+            os.remove(p)
+
+
 def _delta(parts, files, state, size):
     """(the notes that still count, the units of what is new since they were written), or None: too much changed.
     A case that got one more step was examined from the start, and a new file that no rule knows by nobody."""
+    if files_gone(state.get("all"), files):
+        return None
     now = {s: u["story"] for u in parts for s in _sigs(u)}
     now.update({_sig(f): None for f in files if f.get("rows")})
     had = {*state.get("files", ()), *(s for n in state["notes"] for s in n["sigs"])}
@@ -430,6 +450,7 @@ def _investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shou
         # What a helper could not answer is new again the next time.
         missed = {s for u in todo if u["id"] not in {n["id"] for n in notes} for s in _sigs(u)}
         _save(case_id, who, {"notes": [{k: n.get(k) for k in ("id", "story", "question", "text", "values", "sigs")} for n in notes],
+                             "all": [_sig(f) for f in files],
                              "files": [s for s in (_sig(f) for f in files if f.get("rows")) if s not in missed], **more})
 
     notes, todo = since or ([], parts)

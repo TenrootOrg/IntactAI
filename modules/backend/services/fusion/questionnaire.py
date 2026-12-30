@@ -314,7 +314,7 @@ def _generate(part, refs, g, lang, call, progress=None, rows=None, few=False):
 
 
 def generate(case_id, d, g, lang, progress=None):
-    from . import actions, case_files, data_gaps, llm_sim, store
+    from . import actions, case_files, data_gaps, llm_sim, report_agents, store
     if not llm_sim._llm_available():
         raise ValueError("Configure an AI model to generate the questionnaire.")
     stories = store.case_stories(case_id, d) or {}
@@ -327,11 +327,12 @@ def generate(case_id, d, g, lang, progress=None):
                 with open(path, encoding="utf8", errors="replace") as stream:
                     notes.append(stream.read(64000))
     rows, refs = _records(d, g, stories, store.shared_chat(d), store._reported(case_id), requests, notes)
+    files = llm_sim._files_of(case_id)
     if not any(r[1] not in ("case", "possible missing record") for r in rows) and not d.get("case_description") \
-            and not any(f.get("rows") for f in llm_sim._files_of(case_id)):
+            and not any(f.get("rows") for f in files):
         raise ValueError("There is nothing to ask yet. Describe the case or add findings first.")
     key = hashlib.sha256(_json([case_id, lang, store._configured_fusion_model(), d.get("masking"),
-                                d.get("active_scope"), rows, refs]).encode()).digest()
+                                d.get("active_scope"), rows, refs, files]).encode()).digest()
     while key in _busy:                                  # after a report it is prepared by itself: wait for that one
         time.sleep(0.5)
     with _lock:
@@ -361,6 +362,8 @@ def generate(case_id, d, g, lang, progress=None):
         # one new row, and each time the questions came in other words (2026-12-30).
         path = _asked_file(case_id, d, lang)
         old, ids = _asked(path), {f.id for f in g.findings}
+        if report_agents.files_gone(old.get("files"), files):
+            old = {}
         # Its own report only says again what the other sources say.
         keys = {r[0]: _row_key(r) for r in rows if r[1] not in ("report, unverified", "already asked")}
         new = {n for n, k in keys.items() if k not in set(old.get("read") or ())}
@@ -380,7 +383,7 @@ def generate(case_id, d, g, lang, progress=None):
         if progress:
             progress("Removing the questions that the files answer")
         qs, answered = _still_open(qs, [*found, *told], call) if new or not old else (qs, [])
-        _keep_asked(path, {"read": sorted(set(keys.values())), "questions": [q for q in qs if q.get("source") == "ai"],
+        _keep_asked(path, {"read": sorted(set(keys.values())), "files": [report_agents._sig(f) for f in files], "questions": [q for q in qs if q.get("source") == "ai"],
                            "closed": [*(old.get("closed") or []), *(str(q.get("question") or q.get("text")) for q, *_a in answered)][-60:]})
         for q, yes_no, told, quote in answered:
             store.log_case_event(case_id, "Questions · the files answer it", "info", f"{str(q.get('question') or q.get('text'))[:300]} {told}")

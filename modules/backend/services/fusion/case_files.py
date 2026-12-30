@@ -442,7 +442,7 @@ def update(case_id, file_id, fields) -> dict:
     if "ai" in changed and found.get("run_id"):
         _use_in_analysis(case_id, found["run_id"], bool(found.get("ai")))
     if changed:
-        if [k for k in changed if k != "ai"]:
+        if [k for k in changed if k != "ai" or found.get("run_id")]:   # the report can tell what stood in a log that is off now
             st._report_behind(case_id)
         st.log_case_event(case_id, "Evidence edited", "info", f"{found.get('name')}: {', '.join(changed)}")
     return next(x for x in listing({"case_files": [found]}))

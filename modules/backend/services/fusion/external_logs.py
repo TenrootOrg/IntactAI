@@ -1441,7 +1441,8 @@ def overview(case_id) -> list:
     missing piece can be."""
     out = []
     for _rid, det in _attached(case_id):
-        out.append({"file": det.get("file_name"), "what": DATA_TYPES.get(det.get("data_type"), "Log data"), "rows": det.get("rows"),
+        # `upload`: another file with the same name and number of rows is another file.
+        out.append({"file": det.get("file_name"), "upload": str(det.get("file_id") or _rid)[-8:], "what": DATA_TYPES.get(det.get("data_type"), "Log data"), "rows": det.get("rows"),
                     "from": det.get("first_ts"), "to": det.get("last_ts"), "detections": det.get("alerts"),
                     **({"holds": [{"file": f.get("file"), "rows": f.get("rows"), "detections": f.get("alerts")} for f in det["files"][:OVERVIEW_FILES]],
                         "files_inside": det.get("inside")} if det.get("files") else {}),
@@ -1449,7 +1450,7 @@ def overview(case_id) -> list:
     from . import case_files, store
     for x in (store.get_case(case_id) or {}).get("case_files") or ():
         if x.get("kind") == "text" and not x.get("run_id") and x.get("ai", True):
-            out.append({"file": x.get("file_name"), "what": "Text document: " + str(x.get("description") or x.get("name") or "")[:200]})
+            out.append({"file": x.get("file_name"), "upload": str(x.get("id") or "")[-8:], "what": "Text document: " + str(x.get("description") or x.get("name") or "")[:200]})
     return out[:OVERVIEW_FILES * 2]
 
 

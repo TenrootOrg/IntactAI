@@ -190,6 +190,28 @@ class Investigation(Base):
         self.look(stories(2, 9), m)
         self.assertEqual((m.plans, len(m.helpers)), (1, 3))
 
+    def test_a_file_that_was_removed_or_replaced_starts_from_the_beginning(self):
+        a, b = {"file": "a.csv", "upload": "1", "rows": 900}, {"file": "b.csv", "upload": "2", "rows": 40}
+        for then in ([a], [a, {**b, "upload": "3"}]):
+            R.forget(CASE)
+            with mock.patch.object(llm_sim, "_files_of", lambda c: [a, b]):
+                self.look(stories(2, 3), Model(second=True))
+            again = Model()
+            with mock.patch.object(llm_sim, "_files_of", lambda c: then):
+                nb = self.look(stories(2, 3), again)
+            self.assertEqual((again.plans, len(again.helpers)), (1, 2))
+            self.assertNotIn("Q3", [n["id"] for n in nb["notes"]])   # from the second round of the time before
+
+    def test_everything_is_examined_again_when_the_analyst_wants_it(self):
+        self.look(stories(2, 3), Model())
+        same = Model()
+        self.look(stories(2, 3), same)
+        self.assertEqual(len(same.helpers), 0)
+        R.forget(CASE)
+        again = Model()
+        self.look(stories(2, 3), again)
+        self.assertEqual((again.plans, len(again.helpers)), (1, 2))
+
     def test_one_more_round_and_its_answer_is_kept(self):
         m = Model(second=True)
         nb = self.look(stories(1), m)

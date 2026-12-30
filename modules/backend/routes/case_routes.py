@@ -2393,7 +2393,7 @@ def regenerate_report(case_id):
             "if it ever arrives; a new report is being generated")
     try:
         res = store.regenerate_report_async(case_id, audience=b.get("audience"), use_llm=True,
-                                            by=_caller_name())
+                                            by=_caller_name(), fresh=bool(b.get("fresh")))
     except store.ReportGenerationBusy as e:
         # A NORMAL collision (a double-click, or the operator switching tabs and
         # clicking again) — not a failure, so it's logged as one, matching
