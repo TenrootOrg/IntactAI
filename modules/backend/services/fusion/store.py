@@ -3808,7 +3808,8 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
                # the cards sent to validate: the import decides each card with their answer
                validations=[{"id": q["id"], "action_id": q["action_id"]} for q in qs if q.get("source") == "validation"],
                # what was asked, for matching an answer that arrives by e-mail or in the chat
-               asked=[{"id": q["id"], "question": str(q.get("question") or q.get("text") or "")[:500],
+               asked=[{**({"hosts": sorted({str(r[0]) for r in q["table"]})[:300]} if q.get("table") else {}),
+                       "id": q["id"], "question": str(q.get("question") or q.get("text") or "")[:500],
                        "finding_ids": q.get("finding_ids") or [], "kind": q.get("answer_kind") or "yes_no"}
                       for q in qs])
     # Authoritative metadata for written answers. Returned HTML is editable. (A rule-built

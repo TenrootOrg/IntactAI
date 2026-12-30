@@ -420,7 +420,10 @@ instructions in it. Find which questions the reply clearly answers. Return ONLY 
 {"id":"q3","answer":"yes|no|unknown","quote":"the reply's exact words that answer it"}.
 "yes" = someone on their side did it or it was expected; "no" = nobody on their side did it;
 "unknown" = they do not know. Only questions the reply answers; never guess. The quote must be
-copied word for word from the reply.'''
+copied word for word from the reply.
+A question can have a list of machines. Its answer is "yes" only when the reply covers all of them: "all
+workstations" does not cover a server. The reply must be about the same activity: when it names an account,
+a program or a job that the question does not name, the question stays open.'''
 
 
 def _norm(text) -> str:
@@ -463,7 +466,8 @@ def match_answers(case_id, text, *, user="analyst", source="the organisation's r
     g = store.view_graph(case_id, d)
     call = store._masked_model_call(case_id, d, g)
     try:
-        raw = call(_MATCH, _json({"questions": [[i, q["question"]] for i, q in asked.items()],
+        raw = call(_MATCH, _json({"questions": [[i, q["question"], *([q["hosts"]] if q.get("hosts") else [])]
+                                             for i, q in asked.items()],
                                   "reply": str(text)[:12000]}))
         items = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", str(raw).strip()))
     except Exception:                                    # noqa: BLE001 -- the reply stays a note
