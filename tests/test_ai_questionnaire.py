@@ -146,6 +146,11 @@ class Questionnaire(unittest.TestCase):
             self.assertEqual(len(self.model.calls), made, "nothing new: no model call")
             self.g.findings.append(NS(id="9", title="New sign-in", asset_ids=["asset:ws-2"], ts="2026-01-02", severity="high"))
             got = [x["text"] for x in q.generate("n", self.d, self.g, "en")]
+            before = len(self.model.calls)
+            for files, all_again in (([{"file": "a.csv", "upload": "1", "rows": 9}], False), ([{"file": "a.csv", "upload": "2", "rows": 9}], True)):
+                with patch.object(llm_sim, "_files_of", return_value=files):
+                    q.generate("n", self.d, self.g, "en")
+                self.assertEqual(len(self.model.calls) > before, all_again, "another file with the same name: all is read again")
         self.assertEqual(got[0], first[0], "the earlier question stays, in the same words")
         sent = [r for r in self.model.calls[made][1]]
         self.assertIn("New sign-in", str(sent))

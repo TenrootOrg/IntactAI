@@ -52,7 +52,7 @@ class SavingSettingsStartsNothing(unittest.TestCase):
         """Non-vacuous: the deliberate path must be untouched."""
         # regenReport(id, force) since 2026-10-05: Force regenerate on a stuck
         # report is the same deliberate path with one optional flag.
-        self.assertRegex(self.page, r"function regenReport\(id(, force)?\)")
+        self.assertRegex(self.page, r"function regenReport\(id(, force)?(, fresh)?\)")
         self.assertIn("Regenerate report", self.page)
 
     def test_the_model_catalog_refresh_survives(self):

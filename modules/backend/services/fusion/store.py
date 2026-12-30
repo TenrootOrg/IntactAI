@@ -5999,7 +5999,7 @@ def _release_report_run(case_id, lock) -> None:
     lock.release()
 
 
-def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None) -> dict:
+def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None, fresh=False) -> dict:
     """Kick off regenerate_report() on a background thread and return immediately.
 
     An LLM-narrated report used to be one synchronous request start to finish.
@@ -6096,6 +6096,11 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None) -
         except Exception:                                  # noqa: BLE001
             pass
         try:
+            if fresh:
+                from . import report_agents
+                report_agents.forget(case_id)
+                log_case_event(case_id, "Report · examine everything again", "info",
+                               "the earlier AI findings, report texts and open AI questions do not count any more")
             regenerate_report(case_id, audience=audience, use_llm=True, gen_id=gen_id)
             written = _generation_is_current(case_id, gen_id)
         except Exception:

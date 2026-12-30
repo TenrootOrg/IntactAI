@@ -1601,7 +1601,8 @@ function regenButtonHtml(info){
     return `<button data-needs="write" class="dlbtn" disabled title="Nothing to report yet: this case has no fused data">Regenerate report</button>`;
   return info.report_generating
     ? `<button class="dlbtn" disabled title="${_genByOther(info)?'Report generation in progress, started by '+esc(_genByOther(info)):'A report generation is already in progress'}">In progress…</button>`
-    : `<button data-needs="write" class="dlbtn" onclick="regenReport('${id}')" title="Make the report again from the current state of the case, with your Timeline confirmations. In Configuration, you can set automatic reports for new data.">Regenerate report</button>`;
+    : `<button data-needs="write" class="dlbtn" onclick="regenReport('${id}')" title="Make the report again from the current state of the case, with your Timeline confirmations. In Configuration, you can set automatic reports for new data.">Regenerate report</button>`
+      +((window._md||'').trim()?` <button data-needs="write" class="dlbtn" onclick="regenReport('${id}',false,true)" title="Regenerate report examines only what changed. If a conclusion of the AI model is incorrect, examine the full case again. This takes longer.">Examine everything again</button>`:'');
 }
 // Overwrite both slots from `info`. Cheap (two small blocks), so it runs on every
 // poll tick rather than only on transitions that might be missed.
@@ -2652,7 +2653,8 @@ function pollReportGen(id){
   tick();
 }
 
-async function regenReport(id, force){
+async function regenReport(id, force, fresh){
+  if(fresh && !await uiAsk('Examine the full case again?\n\nIntact ignores the earlier results of the AI model and makes a new report and new questions. Your Timeline decisions stay. This takes longer and uses more AI tokens than Regenerate report.',{ok:'Examine everything again'})) return;
   // Force (the "Generating…" banner, 2026-10-05): stop waiting for an attempt
   // that looks stuck and start over. The operator decides; nothing does it for them.
   if(force && !await uiAsk('Ignore the report generation in progress and start a new report?\n\nThe previous report stays until the new one is ready. The new attempt uses AI tokens again.',{ok:'Start a new report'})) return;
@@ -2661,7 +2663,7 @@ async function regenReport(id, force){
   // instead. Saying "sending case data to the model" up front was untrue there
   // (QA TASK-12656).
   // use_llm:true -> premium LLM narrative (the only report path that spends tokens)
-  api('/api/cases/'+id+'/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(force?{use_llm:true,force:true}:{use_llm:true})})
+  api('/api/cases/'+id+'/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({use_llm:true,...(force?{force:true}:{}),...(fresh?{fresh:true}:{})})})
    .then(r=>{
      // A 500 is still JSON ({error}) and used to toast "Report generation
      // started." A busy 409 also carries `error` but is not a failure.
