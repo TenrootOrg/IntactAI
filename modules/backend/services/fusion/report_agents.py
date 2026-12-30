@@ -269,6 +269,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     most = size["helpers"] * 4
     parts, late = parts[:most], [u["id"] for u in parts[most:]]
     links, seen, files = shared(parts), _known(graph), llm_sim._files_of(case_id)
+    investigate._enrich_mask_from_result(mask, files)
     seen |= _said(json.dumps(parts, default=str))
 
     def heard(fn):

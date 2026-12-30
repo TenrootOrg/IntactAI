@@ -1031,9 +1031,8 @@ def _build_mask_mapping(graph, mask):
     except Exception:
         SYSTEM_ACCOUNTS = set()
         _CRED_FLAG_RE = re.compile(r"(?!)")
-    # `graph` is what this view shows. A host outside the scope still stands in story titles, logon
-    # lists and the chat history, and went out in clear: the names are the whole case's, first, so
-    # that a second view gives each name the same number (2026-12-30).
+    # `graph` is what this view shows, but story titles, logon lists and the chat history name hosts outside
+    # it too: the names are the whole case's, first, so that each view gives a name the same number.
     whole = getattr(mask, "_case_graph", None)
     ents = list({**(whole.entities if whole is not None else {}), **graph.entities}.values())
     rows = []
@@ -4155,6 +4154,8 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
             if mask:                                  # anonymize the LLM input too
                 _build_mask_mapping(graph, mask)
                 _log_mask_audit(run_id, mask, user)
+                from . import investigate as _inv
+                _inv._enrich_mask_from_result(mask, _ac.get("files_of_the_case"))
                 # The question, the earlier turns and the analyst's notes are prose
                 # people wrote: strict. The evidence payload: the normal rule.
                 user = (_apply_mask(json.dumps({**payload, **_mask_human(_ac, mask)}), mask) + "\n\n"

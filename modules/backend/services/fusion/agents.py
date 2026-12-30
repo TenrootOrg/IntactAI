@@ -717,6 +717,7 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
     tool_list = "\n".join(f"  {n}: {spec[1]}" for n, spec in reg.items())
     # The question is prose a person (or autopilot) wrote: masked strictly, every known
     # name anywhere -- "on fileserver" went out in clear under the evidence rule (review 2026-12-20).
+    investigate._enrich_mask_from_result(mask, llm_sim._files_of(case_id))
     head = (f"CASE: {case_id}\nQUESTION: {llm_sim._mask_human(str(question or ''), mask)}\n\n"
             + llm_sim._apply_mask(llm_sim._mask_human(_context_text(case_id, d), mask), mask))
 

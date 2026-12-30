@@ -37,7 +37,7 @@ def _names_in(text):
 
 class AHiddenHostIsStillAName(unittest.TestCase):
     """The mapping came from the graph of the view: a host out of the scope, or excluded in
-    Configuration, went out in clear in a story title or a chat history."""
+    Configuration, has its pseudonym in a story title and in the chat history."""
     def test_every_builder_knows_the_whole_case(self):
         with mock.patch.object(store, "load_graph", return_value=WHOLE), mock.patch.object(llm_sim, "_log_mask_audit"):
             chat = store._case_mask("case_t", D)
