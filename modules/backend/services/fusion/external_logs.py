@@ -1498,7 +1498,7 @@ def read_file(case_id, file, start=None, minutes=10, contains="", line=1, limit=
 
 
 _NUMERIC = re.compile(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?-?|-?\d+(?:\.\d+)?-?")
-TABLE_COLUMNS, TABLE_GROUPS, TABLE_SECONDS = 60, 30, 40
+TABLE_COLUMNS, TABLE_GROUPS, TABLE_SECONDS, TABLE_FOUND = 60, 30, 40, 200_000
 
 
 def _amount(v):
@@ -1527,7 +1527,10 @@ def table(case_id, file, by="", value="", where=None, columns=None, sort="max") 
         path = store._raw_results_path(rid, det) if ok else None
         if not path:
             continue
-        with open(path, encoding="utf-8", errors="replace") as f:
+        # A small file in a package of gigabytes: the engine finds its rows in 2 seconds, this loop needs 10 to come to them.
+        known = sum(f.get("rows") or 0 for f in det.get("files") or [] if inner and inner in str(f.get("file") or "").lower())
+        got = native.run("_find_rows", path, [[_word(inner)]], "", "", TABLE_FOUND) if 0 < known <= TABLE_FOUND else None
+        with contextlib.nullcontext([t for _i, t in got[1]]) if got and got[0] <= TABLE_FOUND else open(path, encoding="utf-8", errors="replace") as f:
             for text in f:
                 if inner and inner not in text.lower():
                     continue

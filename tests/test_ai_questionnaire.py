@@ -3,7 +3,8 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 from test_org_questionnaire import store, itq
-from services.fusion import questionnaire as q, llm_sim, investigate, data_gaps
+import tempfile
+from services.fusion import questionnaire as q, llm_sim, investigate, data_gaps, case_files
 
 
 class Model:
@@ -29,6 +30,11 @@ class Model:
 class Questionnaire(unittest.TestCase):
     def setUp(self):
         q._cache.clear()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = patch.object(case_files, "DATA_DIR", tmp.name)
+        p.start()
+        self.addCleanup(p.stop)
         self.model = Model()
         self.g = NS(findings=[NS(id=str(i), title="Unexpected activity", asset_ids=["asset:ws-1"],
                                   ts="2026-01-01", severity="low") for i in range(3)])
@@ -121,7 +127,30 @@ class Questionnaire(unittest.TestCase):
             self.assertEqual(len(self.model.calls), 2)
             self.d["chat_threads"] = {"analyst": [dict(role="user", content="I checked with IT")]}
             q.generate("a", self.d, self.g, "en")
-            self.assertEqual(len(self.model.calls), 3)
+            self.assertEqual(len(self.model.calls), 4, "the new questions, and does the message answer an earlier one")
+
+    def test_the_next_questionnaire_reads_only_what_is_new(self):
+        with patch.object(llm_sim, "_llm_available", return_value=True), \
+                patch.object(store, "_masked_model_call", return_value=self.model), \
+                patch.object(store, "_configured_fusion_model", return_value=("test",)), \
+                patch.object(store, "_reported", return_value=[]), \
+                patch.object(store, "case_stories", return_value={}), \
+                patch.object(q, "_investigate", return_value=["svc-x copied the invoices at 10:02."]), \
+                patch.object(itq, "org_questions", return_value=[]), \
+                patch.object(data_gaps, "gaps", return_value={}):
+            first = [x["text"] for x in q.generate("n", self.d, self.g, "en")]
+            made = len(self.model.calls)
+            q._cache.clear()                             # a restart
+            self.d["report_md"] = "The new report says the same in other words."
+            self.assertEqual([x["text"] for x in q.generate("n", self.d, self.g, "en")], first)
+            self.assertEqual(len(self.model.calls), made, "nothing new: no model call")
+            self.g.findings.append(NS(id="9", title="New sign-in", asset_ids=["asset:ws-2"], ts="2026-01-02", severity="high"))
+            got = [x["text"] for x in q.generate("n", self.d, self.g, "en")]
+        self.assertEqual(got[0], first[0], "the earlier question stays, in the same words")
+        sent = [r for r in self.model.calls[made][1]]
+        self.assertIn("New sign-in", str(sent))
+        self.assertNotIn("Unexpected activity", str(sent))
+        self.assertIn(first[0], str([r for r in sent if r[1] == "already asked"]))
 
 
 if __name__ == "__main__":

@@ -6086,7 +6086,7 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None) -
         raise
 
     def _worker():
-        stop = threading.Event()
+        stop, written = threading.Event(), False
         try:
             _m, _p, _ = _configured_fusion_model()
             threading.Thread(target=_report_watchdog,
@@ -6097,6 +6097,7 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None) -
             pass
         try:
             regenerate_report(case_id, audience=audience, use_llm=True, gen_id=gen_id)
+            written = _generation_is_current(case_id, gen_id)
         except Exception:
             pass                     # already logged to the case activity log
         finally:
@@ -6114,6 +6115,9 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None) -
             except Exception:
                 pass
             _release_report_run(case_id, lock)
+        if written:
+            from . import questionnaire
+            questionnaire.prepare(case_id)
 
     threading.Thread(target=_worker, daemon=True,
                      name=f"report-gen-{case_id}").start()

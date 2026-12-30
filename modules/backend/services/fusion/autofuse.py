@@ -502,6 +502,10 @@ def _regenerate_report(case_id, d=None, attempt=0, before_counts=None) -> None:
                  "host set")
                 + " — nothing this report describes changed, so none was generated. "
                   "Other saved scopes keep their own reports; open one to refresh it.")
+            # A file that no rule knows can still answer a question, or raise one.
+            from services.fusion import llm_sim, questionnaire
+            if llm_sim._use_real():
+                threading.Thread(target=questionnaire.prepare, args=(case_id,), daemon=True, name="case-questionnaire").start()
             return
         use_llm = False
         try:

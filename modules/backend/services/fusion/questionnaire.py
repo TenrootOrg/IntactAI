@@ -1,6 +1,7 @@
 '''Build organisation questions from the case, with local evidence references.'''
 import hashlib
 import json
+import os
 import re
 import threading
 import time
@@ -156,6 +157,37 @@ def _investigate(case_id, d, g, stories, mask):
     return [t for t in [*(n["text"] for n in nb["notes"]), nb.get("view")] if t] if nb else []
 
 
+def _row_key(row) -> str:
+    """One source as it was read. The story's number and the source's own number move when something else is added."""
+    value = row[2][1:] if row[1] == "timeline hypothesis" and isinstance(row[2], list) else row[2]
+    return hashlib.sha256(_json([row[1], value]).encode()).hexdigest()[:16]
+
+
+def _asked_file(case_id, d, lang):
+    from . import case_files, store
+    who = hashlib.sha256(_json([lang, d.get("active_scope"), store._configured_fusion_model()]).encode()).hexdigest()[:16]
+    return os.path.join(case_files._dir(case_id), f"questions-{who}.json")
+
+
+def _asked(path) -> dict:
+    """{"read": keys of the sources that were read, "questions": the AI's open ones, "closed": texts of those a file answered}"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _keep_asked(path, state) -> None:
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        os.replace(path + ".new", path)
+    except OSError:                                      # a full disk: the next questionnaire reads everything again
+        pass
+
+
 def _still_open(qs, notes, call):
     """(questions to send, [(question, "yes"|"no"|"", answer, quote)] that the files answer). The model must quote its source."""
     if not qs or not notes:
@@ -196,7 +228,9 @@ def _valid(item, allowed):
     return isinstance(ids, list) and 1 <= len(ids) <= 5 and all(type(i) is int and i in allowed for i in ids)
 
 
-def _generate(rows, refs, g, lang, call, progress=None):
+def _generate(part, refs, g, lang, call, progress=None, rows=None, few=False):
+    """`few`: `part` is only what is new in `rows`, so no new question is a good answer."""
+    rows, everything = part, rows or part
     batches, size = [[]], 0
     for row in rows:
         n = len(_json(row)) + 1
@@ -263,7 +297,7 @@ def _generate(rows, refs, g, lang, call, progress=None):
         text, why, who = field("question", 500), field("why", 350), field("who", 100)
         if not text or not why:
             continue
-        if itq._adds_facts(" ".join((text, why, who)), [_json(rows[n-1]) for n in x["refs"]], ()):
+        if itq._adds_facts(" ".join((text, why, who)), [_json(everything[n-1]) for n in x["refs"]], ()):
             continue
         signature = (text.casefold(), tuple(sorted(x["refs"])))
         if signature in seen:
@@ -298,6 +332,8 @@ def generate(case_id, d, g, lang, progress=None):
         raise ValueError("There is nothing to ask yet. Describe the case or add findings first.")
     key = hashlib.sha256(_json([case_id, lang, store._configured_fusion_model(), d.get("masking"),
                                 d.get("active_scope"), rows, refs]).encode()).digest()
+    while key in _busy:                                  # after a report it is prepared by itself: wait for that one
+        time.sleep(0.5)
     with _lock:
         for old in list(_cache):
             if time.monotonic() - _cache[old][0] > 900:
@@ -321,12 +357,31 @@ def generate(case_id, d, g, lang, progress=None):
         qs = itq.org_questions(case_id, d, g, stories=stories, lang=lang)
         rows.append([len(rows) + 1, "already asked", [q.get("question") or q.get("text") for q in qs]])
         refs[len(rows)] = []
-        qs = itq._numbered(qs + _generate(rows, refs, g, lang, call, progress))
+        # Only what is new since the last questionnaire is read; its open questions stay. The whole case was read again for
+        # one new row, and each time the questions came in other words (2026-12-30).
+        path = _asked_file(case_id, d, lang)
+        old, ids = _asked(path), {f.id for f in g.findings}
+        # Its own report only says again what the other sources say.
+        keys = {r[0]: _row_key(r) for r in rows if r[1] not in ("report, unverified", "already asked")}
+        new = {n for n, k in keys.items() if k not in set(old.get("read") or ())}
+        kept = [q for q in old.get("questions") or [] if not q.get("finding_ids") or ids & set(q["finding_ids"])]
+        if not old or len(new) * 2 > len(keys):
+            kept, ai = [], _generate(rows, refs, g, lang, call, progress)
+        elif new:
+            rows[-1][2] += [q["question"] for q in kept] + (old.get("closed") or [])
+            part = [r for r in rows if r[0] in new or r[1] in ("case", "already asked")]
+            ai = _generate(part, {r[0]: refs[r[0]] for r in part}, g, lang, call, progress, rows=rows, few=True)
+        else:
+            ai = []
+        told = [str(r[2]) for r in rows if r[0] in new and r[1] in ("chat", "prior organisation answer or incident note")] if kept else []
+        qs = itq._numbered(qs + kept + ai)
         if not qs:
             raise ValueError("The AI found no further questions for the organisation.")
         if progress:
             progress("Removing the questions that the files answer")
-        qs, answered = _still_open(qs, found, call)
+        qs, answered = _still_open(qs, [*found, *told], call) if new or not old else (qs, [])
+        _keep_asked(path, {"read": sorted(set(keys.values())), "questions": [q for q in qs if q.get("source") == "ai"],
+                           "closed": [*(old.get("closed") or []), *(str(q.get("question") or q.get("text")) for q, *_a in answered)][-60:]})
         for q, yes_no, told, quote in answered:
             store.log_case_event(case_id, "Questions · the files answer it", "info", f"{str(q.get('question') or q.get('text'))[:300]} {told}")
             if yes_no in ("yes", "no") and q.get("answer_kind") == "yes_no" and q.get("finding_ids"):
@@ -350,6 +405,19 @@ def generate(case_id, d, g, lang, progress=None):
 # would change the case most, and the next round re-ranks what is left. A question whose
 # rows are all decided is not asked again; the ones for our own analyst go to Review.
 _FOR_ANALYST = re.compile(r"(?i)\b(analyst|incident[- ]response (lead|team|manager)|investigat\w*|SOC|DFIR)\b")
+
+
+def prepare(case_id) -> None:
+    """After an AI report: read the case for the questionnaire now, so that it opens at once. It makes no page (each page
+    is a round); generate() finds that nothing is new when somebody opens it."""
+    from . import intake, store
+    d = store.get_case(case_id) or {}
+    if d.get("is_default") or d.get("is_system") or not d.get("report_md"):
+        return
+    try:
+        generate(case_id, d, store.view_graph(case_id, d), intake.language(d))
+    except Exception as e:                               # noqa: BLE001 -- it is made when somebody opens it
+        store.log_case_event(case_id, "Questions for the organisation · not prepared", "info", f"{type(e).__name__}: {e}"[:300])
 
 
 def plan_round(case_id, d, g, qs, stories) -> dict:
