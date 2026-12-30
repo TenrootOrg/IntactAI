@@ -235,3 +235,48 @@ detection:
 falsepositives:
 - One person who types a wrong code
 level: informational
+---
+title: Self-Made Tokens Refused Many Times
+id: 5c034c56-2c93-55b8-97e3-5ff26c1767c3
+status: experimental
+description: A program refused 20 or more tokens within ten minutes because their signature or issuer is wrong. An old token does not give this error. Somebody makes tokens to find one that the program accepts.
+author: Intact.AI
+date: '2026-12-30'
+tags:
+- attack.credential-access
+- attack.t1606
+correlation:
+  type: event_count
+  rules:
+  - intact_app_token_forged
+  group-by:
+  - intact.program
+  timespan: 10m
+  condition:
+    gte: 20
+falsepositives:
+- A new key or a new address of the sign-in server that a program does not know
+level: medium
+---
+title: Self-Made Tokens Refused Many Times (counted event)
+name: intact_app_token_forged
+id: 3ee65f51-7347-5532-bd6c-f0bffc8072a3
+status: experimental
+description: The base of the count above.
+author: Intact.AI
+date: '2026-12-30'
+tags:
+- attack.credential-access
+- attack.t1606
+logsource:
+  product: server
+  service: line
+detection:
+  line:
+    _text|re: (?i)(?<![a-z])(?:invalid|wrong|bad)[-_ ](?:(?:token|jwt)[-_ ])?(?:signature|issuer|audience)(?![a-z])|(?<![a-z])(?:signature|issuer|audience)\s+(?:is\s+|was\s+)?(?:invalid|wrong|not valid|mismatch|verification failed)
+  other:                     # signatures of mails, names, packages, drivers and certificates
+    _text|re: (?i)dkim|dnssec|rrsig|gpg|pgp|x509|certificate|package|driver|firmware|repository
+  condition: line and not other
+falsepositives:
+- One program with an old key
+level: informational

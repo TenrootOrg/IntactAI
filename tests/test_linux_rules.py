@@ -102,6 +102,11 @@ RULES = {
         many(200, lambda i: f"2026-12-20T10:0{i // 40}:{i % 60:02}Z auth: InvokeMethod:passwordRestore... user u{i}"),
         many(100, lambda i: f"2026-12-20T10:0{i // 40}:{i % 60:02}Z auth: password reset requested by u{i}")
         + many(300, lambda i: f"2026-12-20T10:0{i // 60}:{i % 60:02}Z auth: password of u{i} is correct")),
+    "Self-Made Tokens Refused Many Times": (
+        many(20, lambda i: f"2026-12-20T10:00:{i:02}Z api: authorizeRequest error: invalid-signature"),
+        many(10, lambda i: f"2026-12-20T10:00:{i:02}Z api: authorizeRequest error: invalid-issuer")
+        + many(50, lambda i: f"2026-12-20T10:00:{i:02}Z api: token expired for user u{i}")
+        + many(50, lambda i: f"2026-12-20T10:00:{i:02}Z mail: DKIM signature is invalid for m{i}")),
     "Program Accepts an Expired or Invalid Token": (["token expired, accepting anyway", "JWT signature verification disabled", "Token expired! But we can still read the payload."], ["invalid token, request rejected", "expired token not accepted", "token expired for user 5"]),
     "Identity Server's Admin API Answered a Public Address": ([ingress("GET", "/admin/realms/shop/users?first=0", 200)], [
         ingress("GET", "/admin/realms/shop/users", 200, "10.0.0.5"), ingress("GET", "/admin/realms/shop/users", 401), ingress("GET", "/realms/shop/account", 200)]),

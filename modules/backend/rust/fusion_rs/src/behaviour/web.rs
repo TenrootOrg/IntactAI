@@ -531,6 +531,37 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
     Ok((out, shared))
 }
 
+/// The server refused an address, and new addresses go on with the same page and the same browser name. A name that
+/// others had before is a usual browser. A log can begin with the block (the server changes the file at midnight):
+/// then only this tells them from people, whose browser loads pictures and scripts too: they call nearly only that page.
+fn evaded<'a>(p: &P, groups: &[(K<'a>, Vec<Seen<'_, 'a>>)], out: &mut Vec<Item>) -> Res<()> {
+    let (refused, calls, addresses, window) = (p.num("refused")?, p.num("calls")?, p.num("addresses")?, p.num("window_s")?);
+    let agent = |v: &Seen| agents(&[*v]).pop_first().unwrap_or_default();
+    for (src, vs) in groups {
+        let no: Vec<Seen> = vs.iter().filter(|v| matches!(&*v.1.status, "429" | "403")).copied().collect();
+        let Some(last) = no.last().filter(|_| no.iter().map(|v| v.1.weight).sum::<usize>() as f64 >= refused) else { continue };
+        let (from, page, name) = (no[0].0, &*last.1.page, agent(last));
+        if !name.starts_with("Mozilla/") {                 // an app has one name on all phones, and calls one page
+            continue;
+        }
+        let same = |v: &&Seen| v.1.page == page && agent(v) == name;
+        let before = groups.iter().filter(|g| g.0 != *src && g.1[0].0 < from && g.1.iter().any(|v| v.0 < from && agent(v) == name)).count();
+        let mut new: Vec<(&Val, Vec<Seen>)> = groups.iter().filter(|g| g.0 != *src && g.1[0].0 >= from)
+            .map(|g| (g.0.0, g.1.iter().filter(|v| v.0 <= from + window).filter(same).copied().collect::<Vec<Seen>>(), g.1.iter().filter(|v| v.0 <= from + window).count()))
+            .filter(|x| x.1.len() as f64 >= calls && x.1.len() * 10 >= x.2 * 9).map(|x| (x.0, x.1)).collect();
+        if (new.len() as f64) < addresses || new.len() <= 2 * before {
+            continue;
+        }
+        new.sort_by_key(|x| std::cmp::Reverse(x.1.len()));
+        let win: Vec<Seen> = new.iter().flat_map(|x| x.1.iter().copied()).collect();
+        let who: Vec<_> = new.iter().map(|x| x.0.to_text()).collect();
+        out.push(row("web-block-evaded", "New addresses went on after the server refused one", p.val("severity"), &members(&win), vec![("src_ip", src.0.clone()), ("ips", list(&who, 50)), ("url", page.into())],
+            format!("The server refused {} {} times. After that, {} new addresses called {page} {} times with the same browser name: {}", src.0.to_text(), thousands(no.len()), thousands(new.len()), thousands(win.len()),
+                who.iter().take(8).map(|w| &**w).collect::<Vec<_>>().join(", "))));
+    }
+    Ok(())
+}
+
 /// `run`: every check of this file
 pub(super) fn run<'a>(rows: &Rows<'a>, on: &(dyn Fn(&str) -> Option<&'a P> + Sync)) -> Res<Vec<Item>> {
     let visits: Vec<(&'a Val, f64, Visit<'a>)> = rows.par_iter().enumerate().filter_map(|(i, (r, t))| {
@@ -557,6 +588,9 @@ pub(super) fn run<'a>(rows: &Rows<'a>, on: &(dyn Fn(&str) -> Option<&'a P> + Syn
         one(src.0, vs, on, &answers, &busiest)
     }).collect();
     let (mut out, mut shared) = (Vec::new(), Groups::new());
+    if let Some(p) = on("web-block-evaded") {
+        evaded(p, &groups.1, &mut out)?;
+    }
     for l in got {
         let (items, given) = l?;
         out.extend(items);

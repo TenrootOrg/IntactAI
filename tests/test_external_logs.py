@@ -497,6 +497,38 @@ class SmallTables(unittest.TestCase):
                            ("a busy page of a normal program", calls("203.0.113.9", 3000, 3000) + others)):
             self.assertNotIn("behaviour: web-flood", {d for n in _told(rows) for d in n.get("detected_by") or []}, what)
 
+    def test_new_addresses_go_on_after_a_block(self):
+        name = "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0"
+        def calls(ip, n, hour, status=200, agent=name):
+            return [f'{ip} - - [20/Dec/2026:{hour}:{i // 60:02}:{i % 60:02} +0000] "POST /api/confirm HTTP/1.1" {status} 145 "-" "{agent}"' for i in range(n)]
+        usual = calls("198.51.100.1", 30, "06", agent="Mozilla/5.0 (Windows NT 10.0)")
+        block = calls("203.0.113.9", 300, 10) + calls("203.0.113.9", 150, 11, 429)
+        new = [c for k in range(4) for c in calls(f"192.0.2.{k}", 40, 12)]
+        rule = "behaviour: web-block-evaded"
+        found = [n for n in _told(usual + block + new) if rule in (n.get("detected_by") or [])]
+        self.assertEqual([("203.0.113.9", 4)], [(n["src_ip"], len(n["ips"])) for n in found])
+        self.assertIn(rule, {d for n in _told(calls("203.0.113.9", 150, 11, 429) + new) for d in n.get("detected_by") or []}, "the log begins with the block")
+        people = [c for k in range(4) for i in range(40) for c in (calls(f"192.0.2.{k}", 40, 12)[i], calls(f"192.0.2.{k}", 40, 12)[i].replace("POST /api/confirm", f"GET /img/{i}.png"))]
+        for what, rows in (("a usual browser", usual + [c for k in range(3) for c in calls(f"198.51.100.{k + 10}", 5, "07")] + block + new),
+                           ("people with a browser", block + people),
+                           ("an app", [c.replace(name, "shop/3.1 okhttp/4.12") for c in block + new]),
+                           ("no block", usual + calls("203.0.113.9", 450, 10) + new),
+                           ("other browsers", usual + block + [c.replace("Linux", f"Linux {k}") for k in range(4) for c in calls(f"192.0.2.{k}", 40, 12)])):
+            self.assertNotIn(rule, {d for n in _told(rows) for d in n.get("detected_by") or []}, what)
+
+    def test_the_records_of_a_program_read_one_after_the_other(self):
+        def asks(ids, step=5, word="Incoming request: "):
+            return [f"[26/12/20@{10 + i * step // 3600}:{i * step // 60 % 60:02}:{i * step % 60:02}.000+0000] P-1 T-1 1 4GL APPL           {word}/api/model/customer/get/{n}" for i, n in enumerate(ids)]
+        walk = [x for n in range(1, 41) for x in (n, 700 + n * 37 % 91)]           # others work at the same time
+        rule = "behaviour: record-walk"
+        found = [n for n in _told(asks(walk)) if rule in (n.get("detected_by") or [])]
+        self.assertEqual(["/api/model/customer/get/"], [n["url"] for n in found])
+        self.assertIn("1 to 40", found[0]["message"])
+        self.assertTrue(found[0]["ts"].startswith("2026-12-20T10:00"), found[0]["ts"])
+        for what, rows in (("new records, opened when they exist", asks(range(5000, 5060))), ("work of a person", asks([n * 37 % 101 for n in range(60)])),
+                           ("files", asks(range(1, 60), word="open /proc")), ("one each hour", asks(range(1, 41), step=1200))):
+            self.assertNotIn(rule, {d for n in _told(rows) for d in n.get("detected_by") or []}, what)
+
 
 class SignInExport(unittest.TestCase):
     """The sign-in table that the Azure portal gives as a CSV: a country was a machine, a service of Azure a web site,

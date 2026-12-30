@@ -136,6 +136,8 @@ fn defaults() -> Row {
     "web-file-taken": {"severity": "medium", "severity_database": "high"},
     "web-much-taken": {"bytes": 50000000, "window_s": 3600, "severity": "medium"},
     "web-flood": {"requests": 20000, "times_more": 20, "window_s": 3600, "severity": "medium", "severity_after_attack": "high"},
+    "web-block-evaded": {"refused": 100, "calls": 20, "addresses": 3, "window_s": 7200, "severity": "medium"},
+    "record-walk": {"in_order": 30, "gap_s": 600, "first": 10, "severity": "medium"},
     "web-secret-given": {"quiet_s": 3600, "severity": "medium"},
     "web-mapped": {"pages": 3, "window_s": 3600, "severity": "medium"},
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
@@ -1677,6 +1679,49 @@ fn suspicious_burst(rows: &Rows, p: &P) -> Res<Vec<Item>> {
     Ok(out)
 }
 
+// "request: /model/customer/get/12" in the log of a program. A path with no such word before it can be a file: /proc/12
+lazy_re!(ASKED, r#"\b(?:request|endpoint|route|ur[il]|path|GET|POST|PUT|DELETE)["']?\s*[:= ]\s*["']?(/[^\s"'?]*/)(\d{1,9})(?=[/?\s"']|$)"#, I);
+
+/// Somebody read the records of a program one after the other, from the first on. The web log shows one address
+/// of the program for all of them, so only the program's own log can tell. A record that is opened as soon as it
+/// exists counts up too, but does not begin with the first ones. Staff in one hour: up to 6 in order (2026-12-30).
+fn record_walk(rows: &Rows, p: &P) -> Res<Vec<Item>> {
+    let (need, gap, first) = (p.num("in_order")?, p.num("gap_s")?, p.num("first")? as usize);
+    let asked: Vec<(f64, (String, usize, Member))> = rows.par_iter().enumerate().filter_map(|(i, (r, t))| {
+        let line = or(get(&r.raw, "text"), get(&r.raw, "_line")).as_str().filter(|_| !get(&r.n, "http_status").truthy())?;
+        let c = ASKED.search(line)?;
+        Some(((*t)?, (c.get(1)?.to_string(), c.get(2)?.parse().ok()?, (get(&r.n, "ts"), i))))
+    }).collect();
+    let mut groups = Groups::new();
+    for (t, (path, n, m)) in asked {
+        groups.push(path, (t, (n, m)));
+    }
+    let mut out = Vec::new();
+    for (path, mut l) in groups.1 {
+        by_time(&mut l);
+        // For each number: the walk that ends with it, as (time, where it began, the row). Other visitors come in between.
+        let mut ends: FxHashMap<usize, (f64, usize, Member)> = FxHashMap::default();
+        let mut best: Option<(usize, usize)> = None;
+        for (t, (n, m)) in l {
+            let before = n.checked_sub(1).and_then(|k| ends.get(&k)).filter(|b| t - b.0 <= gap).map(|b| b.1);
+            let began = before.unwrap_or(n);
+            if ends.get(&n).is_some_and(|e| e.1 < began && best.is_some_and(|(_, last)| last >= n)) {
+                continue;                                  // a number of the walk that is read again
+            }
+            ends.insert(n, (t, began, m));
+            if began <= first && best.is_none_or(|(a, b)| n - began > b - a) {
+                best = Some((began, n));
+            }
+        }
+        if let Some((a, b)) = best.filter(|(a, b)| (b - a + 1) as f64 >= need) {
+            let win: Vec<Member> = (a..=b).filter_map(|n| ends.get(&n)).map(|e| e.2).collect();
+            out.push(row("record-walk", "Records of a program read one after the other", p.val("severity"), &win, vec![("url", path.as_str().into())],
+                format!("{} records were read in the order of their numbers, {a} to {b}, from {path}. Examine who asked for them, and if the program checks whose records they are", thousands(b - a + 1))));
+        }
+    }
+    Ok(out)
+}
+
 /// The network of a public address: its /24, or the /64 of an IPv6 address.
 fn network(ip: &Val) -> Option<String> {
     let ip = ip.as_str()?;
@@ -1895,7 +1940,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
     let alone: Vec<Val> = found.iter().filter(|f| !f.raw.has("fast")).map(|f| get(&f.n, "src_ip").clone()).collect();
     const RULES: &[&str] = &["brute-force", "distributed-spray", "mfa-fatigue", "reset-then-new-place", "port-scan", "host-sweep", "beaconing", "outbound-flood", "inbound-remote-admin",
         "large-upload", "c2-retry", "cloud-launch-storm", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
-        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike"];
+        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike", "record-walk"];
     let flood = || outbound_flood(&flows, &settings["outbound-flood"]);
     let got: Vec<Option<Res<Vec<Item>>>> = RULES.par_iter().map(|name| {
         let p = &settings[*name];
@@ -1919,6 +1964,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
             "cloud-launch-storm" => cloud_launch_storm(&timed, p),
             "dns-ptr-sweep" => dns_ptr_sweep(&timed, p),
             "mail-look-alike" => mail_look_alike(&timed, p),
+            "record-walk" => record_walk(&timed, p),
             "suspicious-burst" => suspicious_burst(&timed, p),
             "ad-acl-change" => ad_acl_change(&timed, p),
             "ad-account-abuse" => ad_account_abuse(&timed, p),
