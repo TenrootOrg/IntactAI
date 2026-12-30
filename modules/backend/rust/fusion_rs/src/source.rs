@@ -43,6 +43,10 @@ lazy_re!(LINUX, r"(?:^|[\s/])(?:sshd|sudo|CRON|crond|systemd|systemd-logind|polk
 /// The product of one row, when the row itself says it. The names of `profiles` are sets of rules: a row of Microsoft
 /// 365 also gets the rules for Entra ID, and no order of the names is right for all files.
 fn own_name(raw: &Row, cloud: &str) -> Option<String> {
+    // The unified audit log of Microsoft 365 also has the events of Entra ID.
+    if raw.has("Workload") && raw.has("RecordType") && raw.has("UserType") {
+        return Some("Microsoft 365 audit log".into());
+    }
     let known = match cloud {
         "azure" => "Azure activity or resource log",
         "keyvault" => "Azure Key Vault log",
@@ -59,6 +63,9 @@ fn own_name(raw: &Row, cloud: &str) -> Option<String> {
     }
     if raw.has("future_use_1") && raw.has("vsys") {
         return Some("Palo Alto Networks PAN-OS log".into());
+    }
+    if raw.text("sourcetype").starts_with("zscalernss") {
+        return Some("Zscaler web or firewall log".into());
     }
     if raw.text("category").starts_with("AdvancedHunting-") {
         return Some("Microsoft Defender XDR events".into());

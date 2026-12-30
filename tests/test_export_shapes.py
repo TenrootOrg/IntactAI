@@ -189,7 +189,8 @@ class Reads(unittest.TestCase):
                  "login": {"user": "root", "ip": "203.0.113.9"}, "general_data": {"command": "Query", "query": "DROP TABLE audit_log", "status": 0}}
         cef = ("CEF:0|Palo Alto Networks|PAN-OS|10.1|Log4j|THREAT|5|rt=Dec 10 2026 08:00:00 GMT src=203.0.113.9 dst=10.1.1.5 spt=4444 dpt=443 act=alert",)
         asset = {"time": "2026-12-10T08:00:00Z", "host": "pc1", "user": "dana", "vendor": "Dell", "product": "Latitude"}
-        for want, rows in (("Microsoft 365 audit log", [m365] * 3), ("Azure activity or resource log", [azure] * 3), ("Database server log", [mysql] * 3),
+        for want, rows in (("Microsoft 365 audit log", [m365] * 3), ("Microsoft 365 audit log", [{**m365, "Workload": "AzureActiveDirectory", "Operation": "UserLoggedIn"}] * 3),
+                           ("Zscaler", [{"sourcetype": "zscalernss-web", "event": {"datetime": "Mon Oct 16 22:55:48 2023", "action": "Blocked", "user": "dana", "threatname": "EICAR"}}] * 3), ("Azure activity or resource log", [azure] * 3), ("Database server log", [mysql] * 3),
                            ("Palo Alto Networks PAN-OS", cef * 3), ("Linux log", [SSH.format(i) for i in range(5)])):
             self.logs.clear()
             s, got = self.read("\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows))
