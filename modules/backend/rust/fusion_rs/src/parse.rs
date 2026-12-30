@@ -25,7 +25,7 @@ mod xml;
 pub use lines::{set_layouts, Layout};
 #[cfg(feature = "module")]
 pub use module::register;
-pub use table::{header_line, title_lines};
+pub use table::{header_line, title_lines, titles_a_table};
 pub use text::{free_text, indicator_rows, indicators, thor_rows, Found};
 pub use window::Window;
 

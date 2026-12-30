@@ -269,7 +269,12 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
         }
     });
     let big = fmt.to_uppercase();
-    if !out.is_empty() && (given || cloudtrail || ai_log(&out) || columns::recognized(&out)? || matches!(&*fmt, "json" | "csv" | "tsv") && columns::timed_table(&out)) {
+    // Columns with names that nobody knows (a business system) are still columns: as lines of text nobody can compare their values.
+    let own_table = || matches!(&*fmt, "csv" | "tsv") && left.len() * 20 <= out.len() && {
+        let top: Vec<&str> = text.trim_start_matches('\u{feff}').lines().filter(|l| !l.trim().is_empty()).take(6).collect();
+        parse::titles_a_table(&top).is_some()
+    };
+    if !out.is_empty() && (given || cloudtrail || ai_log(&out) || columns::recognized(&out)? || matches!(&*fmt, "json" | "csv" | "tsv") && columns::timed_table(&out) || own_table()) {
         sum.set("via", if given { "reader" } else { "parser" }.into());
         let Some(Val::Dict(m)) = sum.get("mapping") else { unreachable!() };
         let cols: Vec<String> = m.iter().map(|(f, c)| format!("{f}={}", c.to_text())).collect();

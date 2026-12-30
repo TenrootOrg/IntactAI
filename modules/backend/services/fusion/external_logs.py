@@ -1496,6 +1496,107 @@ def read_file(case_id, file, start=None, minutes=10, contains="", line=1, limit=
     return out
 
 
+_NUMERIC = re.compile(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?-?|-?\d+(?:\.\d+)?-?")
+TABLE_COLUMNS, TABLE_GROUPS, TABLE_SECONDS = 60, 30, 40
+
+
+def _amount(v):
+    """A cell as a number, or None ("1,250.50"; "12-" as some systems write a minus)."""
+    s = str(v).strip()
+    if not _NUMERIC.fullmatch(s):
+        return None
+    x = float(s.strip("-").replace(",", ""))
+    return -x if "-" in (s[0], s[-1]) else x
+
+
+def table(case_id, file, by="", value="", where=None, columns=None, sort="max") -> dict:
+    """A file as a table, for data that no rule knows: search() needs a word, and nobody knows which one.
+    Without `by` and `columns`: what the columns hold. `by`: one line for each value. `columns`: the rows.
+    shortcut: reads the rows one after the other for at most TABLE_SECONDS; if big files need more, in Rust."""
+    import time
+    from . import store
+    if not str(file or "").strip():
+        return {"error": "table needs a file name: see the files of the case"}
+    where = {str(k): str(v).strip().lower() for k, v in (where or {}).items()} if isinstance(where, dict) else {}
+    columns = [str(c) for c in columns or []][:12] if isinstance(columns, (list, tuple)) else []
+    stop, read, matched, cut = time.monotonic() + TABLE_SECONDS, 0, 0, False
+    cols, groups, rows = {}, {}, []
+    for rid, det in _attached(case_id):
+        ok, inner = _in_file(det, file)
+        path = store._raw_results_path(rid, det) if ok else None
+        if not path:
+            continue
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for text in f:
+                if inner and inner not in text.lower():
+                    continue
+                if time.monotonic() > stop:
+                    cut = True
+                    break
+                try:
+                    r = json.loads(text.strip().rstrip(","))
+                except ValueError:                          # the first and the last line of the file
+                    continue
+                raw = r.get("raw") if isinstance(r, dict) else None
+                if not isinstance(raw, dict) or (inner and inner not in str(raw.get("_file") or "").lower()):
+                    continue
+                read += 1
+                if any(str(raw.get(k, "")).strip().lower() != v for k, v in where.items()):
+                    continue
+                matched += 1
+                if by:
+                    g = groups.setdefault(" | ".join(str(raw.get(b.strip(), "")) for b in str(by).split(",")), [0, None, None, 0.0])
+                    g[0] += 1
+                    x = _amount(raw.get(value, "")) if value else None
+                    if x is not None:
+                        g[1], g[2], g[3] = x if g[1] is None else min(g[1], x), x if g[2] is None else max(g[2], x), g[3] + x
+                elif columns:
+                    rows.append((_amount(raw.get(value, "")) if value else None, [str(raw.get(c, ""))[:120] for c in columns]))
+                    if len(rows) > 5000:
+                        rows = _top(rows, value, sort)
+                else:
+                    for k, v in raw.items():
+                        if v in (None, "") or k == "_file":
+                            continue
+                        c = cols.setdefault(k, {"n": 0, "values": {}, "low": None, "high": None, "numbers": 0})
+                        c["n"] += 1
+                        v = str(v)[:80]
+                        if v in c["values"] or len(c["values"]) < 5000:
+                            c["values"][v] = c["values"].get(v, 0) + 1
+                        x = _amount(v)
+                        if x is not None:
+                            c["numbers"] += 1
+                            c["low"], c["high"] = x if c["low"] is None else min(c["low"], x), x if c["high"] is None else max(c["high"], x)
+    out = {"file": file, "rows_read": read, "rows_that_match": matched,
+           **({"note": f"Only the first {read:,} rows: the file is too large to read all of it here."} if cut else {})}
+    if not read:
+        return {**out, "error": "no rows with columns in a file of this name", "files": [f["file"] for f in overview(case_id)]}
+    if by:
+        key = {"count": lambda g: g[0], "sum": lambda g: g[3], "min": lambda g: -(g[1] if g[1] is not None else 1e300),
+               "spread": lambda g: (g[2] / g[1] if g[1] else g[2]) if g[1] is not None else 0}.get(
+                   sort if value else "count", lambda g: g[2] if g[2] is not None else -1e300)
+        top = sorted(groups.items(), key=lambda kv: -key(kv[1]))[:TABLE_GROUPS]
+        return {**out, "groups": len(groups), "columns": [by, "rows", *(["min", "max", "sum"] if value else [])],
+                "table": [[k[:120], g[0], *([g[1], g[2], round(g[3], 2)] if value else [])] for k, g in top]}
+    if columns:
+        return {**out, "columns": columns, "table": [r for _x, r in _top(rows, value, sort)]}
+    same = {k: next(iter(c["values"])) for k, c in cols.items() if len(c["values"]) == 1}
+    varied = [(k, c) for k, c in cols.items() if k not in same]
+    return {**out, "columns": [{"name": k, "filled": c["n"], "different": f"{len(c['values'])}{'+' if len(c['values']) >= 5000 else ''}",
+                                "most_often": [[v[:40], n] for v, n in sorted(c["values"].items(), key=lambda kv: -kv[1])[:3]],
+                                **({"lowest": c["low"], "highest": c["high"]} if c["numbers"] == c["n"] else {})}
+                               for k, c in varied[:TABLE_COLUMNS]],
+            **({"more_columns": [k for k, _c in varied[TABLE_COLUMNS:]]} if len(varied) > TABLE_COLUMNS else {}),
+            "same_value_in_all_rows": dict(list(same.items())[:20])}
+
+
+def _top(rows, value, sort):
+    """The rows to show: the largest (or the smallest) `value` first, else as they stand in the file."""
+    if value:
+        rows = sorted((r for r in rows if r[0] is not None), key=lambda r: r[0], reverse=sort != "min")
+    return rows[:READ_ROWS]
+
+
 def _document(case_id, file, contains, line) -> dict:
     from . import case_files, store
     want, low = str(file).strip().lower(), str(contains or "").lower()

@@ -230,6 +230,10 @@ def _has_log_rows(text, base, cut=False) -> bool:
             return True
         if timed and fmt not in ("", "space"):
             return True
+        if fmt in ("csv", "tsv"):                           # a table of a business system: no time, no name that a log has
+            _, s = external_logs._read_piece("", "", "\n".join(text.splitlines()[:60]), lambda *a: None, use_model=False, quiet=True)
+            if s.get("format") == fmt and s.get("via") == "parser":
+                return True
     if doc:
         return False
     lines = [ln for ln in text.splitlines()[:60] if ln.strip()]

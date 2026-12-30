@@ -538,6 +538,57 @@ class SmallTables(unittest.TestCase):
             self.assertNotIn(rule, {d for n in _over_all(rows) for d in n.get("detected_by") or []}, what)
 
 
+class UnknownTables(unittest.TestCase):
+    """Data of a business system: no time, user or address column that a rule knows (2026-12-30)."""
+    HEAD = "Belegnummer,Angelegt von,Material,Menge,Preis,Menge"
+    ROWS = [f"45000000{i:02d},A{i % 3},AA-R0{i % 4},{100 + i},5.{i:02d},EA" for i in range(20)] + ["4500000099,A2,AA-R03,490700,4.52,KG"]
+
+    def read(self, head):
+        return X._read_piece("c", "r", "\n".join([head, *self.ROWS]), lambda *a: None, use_model=False)
+
+    def test_columns_that_nobody_knows_stay_columns(self):
+        rows, summary = self.read(self.HEAD)
+        self.assertEqual((summary["format"], len(rows)), ("csv", 21))
+        self.assertEqual(rows[-1]["raw"]["Menge"], "490700")
+        self.assertEqual(rows[-1]["raw"]["Menge (2)"], "KG")          # the same name twice
+
+    def test_a_table_in_a_package_is_read_as_a_table(self):
+        from services.fusion import file_types
+        table = "Beleg,Position,Werk,Menge,Preis\n" + "".join(f"{i},10,AA,{i + 4},5.2\n" for i in range(1, 9))
+        letter = "Dear all, as agreed, we meet on Monday, not Tuesday.\nBring the list, the 2 keys, and the plan, please.\n"
+        for text, kind in ((table, "log"), (letter, "text")):
+            raw = text.encode()
+            self.assertEqual(file_types.identify("x/a.csv", len(raw), raw)["type"], kind)
+
+    def test_names_with_commas_colons_or_no_name(self):
+        head = 'Belegnummer,"Preis: fest, je Stück",,Menge?,Auftr.art,Werk'
+        lines = [f"45000000{i:02d},5.{i:02d},,{i + 7},A{i % 3},AA" for i in range(9)]
+        rows, summary = X._read_piece("c", "r", "\n".join([head, *lines]), lambda *a: None, use_model=False)
+        self.assertEqual((summary["format"], len(rows)), ("csv", 9))
+        self.assertEqual(rows[1]["raw"]["Preis: fest, je Stück"], "5.01")
+
+    def test_a_log_with_commas_is_no_table(self):
+        lines = [f"started,job,{i},ok,done" for i in range(20)]
+        _rows, summary = X._read_piece("c", "r", "\n".join(lines), lambda *a: None, use_model=False)
+        self.assertNotEqual(summary.get("via"), "parser")
+
+    def test_the_table_tool_finds_the_odd_value(self):
+        rows, _ = self.read(self.HEAD)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write('{\n"External.forensic": [\n' + ",\n".join(json.dumps({"n": r["n"], "raw": {**r["raw"], "_file": "EKPO.csv"}}) for r in rows) + "\n]}\n")
+        from services.fusion import store
+        with unittest.mock.patch.object(X, "_attached", lambda c: [("r", {"file_name": "erp.zip", "inside": 1, "files": [{"file": "EKPO.csv"}]})]), \
+                unittest.mock.patch.object(store, "_raw_results_path", lambda *a: f.name):
+            head = X.table("c", "EKPO.csv")
+            self.assertEqual(next(c for c in head["columns"] if c["name"] == "Menge")["highest"], 490700)
+            by = X.table("c", "EKPO.csv", by="Material", value="Menge", sort="spread")
+            self.assertEqual(by["table"][0][0], "AA-R03")
+            top = X.table("c", "ekpo.csv", value="Menge", columns=["Belegnummer", "Angelegt von"], where={"Material": "aa-r03"})
+            self.assertEqual(top["table"][0], ["4500000099", "A2"])
+            self.assertIn("error", X.table("c", "nothing.csv"))
+        os.unlink(f.name)
+
+
 class SignInExport(unittest.TestCase):
     """The sign-in table that the Azure portal gives as a CSV: a country was a machine, a service of Azure a web site,
     and each right of an application (mail.send) a domain. The file was called "Proxy / DNS"."""
