@@ -1123,6 +1123,8 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, m
             outside += s.get("outside_window", 0)
             if part.kind == "script":                      # found, not seen running
                 out.soften()
+            if part.sets is None and not source:           # before the tag: a line of text with it is no line of text
+                s["source"] = rules.source_of(out)
             out.tag(None if alone else part.name, key if key and len(sets) > 1 else None)
             if part.kind == "spreadsheet or document":       # a log saved as a workbook, or a letter
                 table = key not in (*fr.QUIET_SETS, "macro", "active content")
@@ -1159,7 +1161,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, m
                     rows, alerts = rows + s["rows"], alerts + s["alerts"]
                     file.update(rows=rows, alerts=alerts)
                     if not source:
-                        source = rules.source_of(out)
+                        source = s.pop("source", "")
                         if source and (of > 1 or alone):
                             log(f"{part.name}: {source}", "info")
                     read_rows += s["rows"]

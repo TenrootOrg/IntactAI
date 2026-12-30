@@ -268,7 +268,9 @@ pub fn profiles(ev: &Event) -> Profiles {
     if has!(ev, "operationName") && has!(ev, "resourceId", "ResourceId", "properties.eventCategory") {
         add!(out, "azure", -, "activitylogs");
     }
-    if ev.exact(n!("intact.app")).is_some_and(|v| v.truthy()) {
+    // On a row of Azure "intact.app" says if a program did it: "true" or "false", no app of Google.
+    let google = ev.exact(n!("intact.cloud")).filter(|v| v.truthy()).is_none_or(|v| matches!(v.as_str(), Some("gcp" | "workspace")));
+    if google && ev.exact(n!("intact.app")).is_some_and(|v| v.truthy()) {
         add!(out, "gcp", -, "google_workspace.admin");
         add!(out, "google_workspace", -, "google_workspace.admin");
     }

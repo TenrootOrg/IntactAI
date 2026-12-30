@@ -174,6 +174,26 @@ class Reads(unittest.TestCase):
         s, rows = self.read(talk, "talk.txt", X.NOTES)
         self.assertEqual((0, 6), (s["alerts"], len(rows)), "what a person says is no detection")
 
+    # -- names
+    def test_each_product_gets_its_own_name(self):
+        m365 = {"CreationTime": "2026-12-10T08:00:00", "Id": "1", "Operation": "New-InboxRule", "OrganizationId": "o", "RecordType": 1, "ResultStatus": "True",
+                "UserType": 0, "Workload": "Exchange", "UserId": "dana@corp.example", "ClientIP": "203.0.113.9", "Parameters": [{"Name": "Name", "Value": "."}]}
+        azure = {"time": "2026-12-10T08:00:00Z", "resourceId": "/SUBSCRIPTIONS/S1/RESOURCEGROUPS/G/PROVIDERS/MICROSOFT.COMPUTE/VIRTUALMACHINES/VM1",
+                 "operationName": "MICROSOFT.COMPUTE/VIRTUALMACHINES/RUNCOMMAND/ACTION", "category": "Administrative", "resultType": "Success",
+                 "callerIpAddress": "203.0.113.9", "identity": {"claims": {"appid": "a1"}}}
+        mysql = {"timestamp": "2026-12-10 08:00:00", "id": 1, "class": "general", "event": "status", "connection_id": 12, "account": {"user": "root", "host": ""},
+                 "login": {"user": "root", "ip": "203.0.113.9"}, "general_data": {"command": "Query", "query": "DROP TABLE audit_log", "status": 0}}
+        cef = ("CEF:0|Palo Alto Networks|PAN-OS|10.1|Log4j|THREAT|5|rt=Dec 10 2026 08:00:00 GMT src=203.0.113.9 dst=10.1.1.5 spt=4444 dpt=443 act=alert",)
+        asset = {"time": "2026-12-10T08:00:00Z", "host": "pc1", "user": "dana", "vendor": "Dell", "product": "Latitude"}
+        for want, rows in (("Microsoft 365 audit log", [m365] * 3), ("Azure activity or resource log", [azure] * 3), ("Database server log", [mysql] * 3),
+                           ("Palo Alto Networks PAN-OS", cef * 3), ("Linux log", [SSH.format(i) for i in range(5)])):
+            self.logs.clear()
+            s, got = self.read("\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows))
+            self.assertTrue(self.said("Data type found: " + want), (want, self.logs))
+        self.logs.clear()
+        self.read("\n".join([json.dumps(asset)] * 3))
+        self.assertFalse(self.said("Dell"), "a column of a table is no product")
+
 
 if __name__ == "__main__":
     unittest.main()
