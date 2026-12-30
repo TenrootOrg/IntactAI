@@ -376,23 +376,31 @@ const Pilot = (()=>{
     finally{delete el.dataset.busy;}
   }
   const orgUrl=(id,lang,more)=>path(id)+'/timeline/questions?lang='+lang+(more||'');
-  // The search of the files starts with the window. The download does not wait for it: it gives the questions that
-  // are ready, and the server keeps the result until the case changes.
+  // The window first shows that Intact prepares the questions, and then the page. The server keeps the result until
+  // the case changes, so an unchanged case has nothing to wait for.
   function orgSend(id,el){
     const lang=el.querySelector('#orgLang'), state=el.querySelector('#orgState');
     if(curInfo?.language==='he') lang.value='he';
     const tell=(l,text)=>{if(el.open&&lang.value===l) state.textContent=text;};
+    const block=el.querySelector('.orgSend'), wait=document.createElement('div');
+    wait.className='orgWait'; wait.setAttribute('role','status');
+    block.before(wait);
+    const page=[]; for(let x=block;x;x=x.nextElementSibling) page.push(x);
+    const show=ready=>{wait.hidden=ready; if(!ready) wait.textContent=''; page.forEach(x=>{x.hidden=!ready;});};
     const got=async more=>{
       const r=await questionnaireResponse(orgUrl(id,lang.value,'&quick=1'+(more||'')),()=>{});
       return {text:await r.text(),name:/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition')||'')?.[1]||'organisation-questions.html'};
     };
     async function search(){
       const l=lang.value;
-      tell(l,'Intact searches the files for answers…');
+      show(false); tell(l,'');
       try{
-        await questionnaireResponse(orgUrl(id,l),msg=>tell(l,'Intact searches the files for answers'+(/ \(\d+m \d+s\)/.exec(msg)?.[0]||'')+'. You can close this window. A download now has the questions before this search.'));
-        tell(l,'The questions are ready. Intact removed the questions that the files answer: see the case log.');
+        await questionnaireResponse(orgUrl(id,l),msg=>{
+          if(lang.value===l) wait.innerHTML=`<h2>Intact prepares the questions…</h2><p>${esc(msg)}</p><p>Intact does this again only after the case changes.</p>`;
+        });
+        tell(l,'Intact removed the questions that the files answer: see the case log.');
       }catch(e){tell(l,'The questions come from the rules only. The search of the files failed: '+e.message);}
+      if(lang.value===l) show(true);
     }
     lang.onchange=search;
     if(_actCanWrite()) search();

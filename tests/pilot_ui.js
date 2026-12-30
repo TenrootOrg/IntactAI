@@ -93,6 +93,20 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   const asks=()=>calls.filter(([url,opt])=>url.includes('/timeline/questions?')&&opt.method==='POST').map(([url])=>url);
   assert.ok(asks().some(u=>u.includes('lang=en')&&!u.includes('quick')));
   assert.ok(!/\(0\)/.test($('dialog section').textContent));
+  // one page: first Intact prepares the questions, then the buttons
+  await tick();
+  assert.ok(!$('.orgSend').hidden&&$('.orgWait').hidden);
+  {
+    const before=w.fetch, later=w.setTimeout; let ready=false;
+    w.setTimeout=(fn,ms)=>later(fn,ms===3000?20:ms);
+    w.fetch=async (url,opt)=>url.includes('/timeline/questions?')&&!url.includes('quick')&&!ready
+      ?{ok:true,status:202,json:async()=>({job:'j1',stage:'Reading case data',seconds:16})}:before(url,opt);
+    $('#orgLang').onchange(); await tick();
+    assert.ok($('.orgSend').hidden&&/prepares the questions.*0m 16s/s.test($('.orgWait').textContent));
+    ready=true; await new Promise(r=>later(r,80));
+    assert.ok(!$('.orgSend').hidden&&$('.orgWait').hidden);
+    w.fetch=before; w.setTimeout=later;
+  }
   let copied; w.ClipboardItem=class{constructor(o){this.o=o;}};
   Object.defineProperty(w.navigator,'clipboard',{value:{write:async([x])=>{copied=await (await x.o['text/plain']).text();}},configurable:true});
   w.Blob=Blob; w.toast=()=>{};
