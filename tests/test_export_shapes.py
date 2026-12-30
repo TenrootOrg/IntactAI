@@ -83,6 +83,23 @@ class Reads(unittest.TestCase):
                            ("", "10:00:00"), (" INFO", "10:00:00"), (" -0500-1", "10:00:00"), (",123 WARN", "10:00:00")):
             self.assertEqual("2026-12-10T" + want, lib._times(f"2026-12-10T10:00:00{text} app: login")[4], text)
 
+    # -- files
+    def test_titles_and_the_line_for_excel_are_not_the_columns(self):
+        rows = [["TimeCreated", "EventID", "Channel", "Computer", "TargetUserName", "IpAddress"]] + \
+               [[f"2026-12-10 08:00:{i:02d}", "4625", "Security", "DC01", "admin", "203.0.113.9"] for i in range(25)]
+        plain = self.read(table(rows), "a.csv")[0]["alerts"]
+        self.assertTrue(plain)
+        for front, how in (("Export of Security log\nCreated by: IT, today\n\n", {}), ("sep=;\n", {"delimiter": ";"}), ('"sep=,"\n', {})):
+            for size in (None, 700):
+                s, got = self.read(front + table(rows, **how), "a.csv", sizes=size)
+                self.assertEqual(25, sum(r["raw"].get("TargetUserName") == "admin" for r in got), (front, size))
+                if not size:
+                    self.assertEqual(plain, s["alerts"], front)
+        self.assertNotIn("#TYPE", str(self.read("#TYPE Selected.EventLogRecord\n" + table(rows), "a.csv")[1]))
+        self.assertFalse(self.said("does not give the names"))
+        self.read(table(rows[1:]), "b.csv")
+        self.assertTrue(self.said("does not give the names"))
+
 
 
 if __name__ == "__main__":

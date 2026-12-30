@@ -520,6 +520,31 @@ pub fn names_columns(line: &str) -> bool {
     COLUMNS_LINE.is_full(line.trim_end_matches(crate::value::is_space))
 }
 
+/// How many lines stand before the line that names the columns: the line for Excel ("sep=;"), and the title of a report
+/// ("Export of the Security log", "Created by: ..."). 0 for a file that starts with its columns, or has none.
+pub fn title_lines(lines: &[&str]) -> usize {
+    let excel = |l: &str| strip(l).trim_matches('"').strip_prefix("sep=").is_some_and(|s| s.chars().count() < 2);     // strip() takes a tab
+    let from = usize::from(lines.first().is_some_and(|l| excel(l)));
+    if lines.get(from).is_none_or(|l| names_columns(l)) {
+        return from;
+    }
+    let end = lines.len().saturating_sub(1).min(from + 20);
+    for i in from + 1..end {
+        let line = lines[i].trim_end_matches(crate::value::is_space);
+        let Some(c) = COLUMNS_LINE.full(line) else { continue };
+        let Some(d) = c.get(2) else { continue };
+        let cells = |l: &str| l.matches(d).count();
+        let names = line.split(d).filter(|n| known(strip(n).trim_matches('"')).is_some()).count();
+        // The titles are no rows of the same table, and rows follow. (A cell with line breaks ends on a later line.)
+        let row = |l: &str| cells(l) >= cells(line) || l.matches('"').count() % 2 == 1;
+        if names > 1 && lines[from..i].iter().all(|l| cells(l) < cells(line) && !l.starts_with(['{', '<'])) && row(lines[i + 1]) {
+            return i;
+        }
+        break;
+    }
+    from
+}
+
 fn numbered(n: usize) -> Vec<Str> {
     (1..=n).map(|i| format!("c{i}").into()).collect()
 }

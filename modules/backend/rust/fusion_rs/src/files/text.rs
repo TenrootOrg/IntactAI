@@ -542,7 +542,11 @@ impl Pieces {
         let columns: Vec<&str> = rows.first().map_or_else(Vec::new, |r| r.iter().map(|(k, _)| &**k).collect());
         self.csvish = matches!(fmt.as_str(), "csv" | "tsv");
         if (self.csvish || fmt == "space") && !columns.iter().all(|c| UNNAMED.is_full(c)) {
-            self.header.extend(lines.iter().find(|l| !strip(l).is_empty() && !l.starts_with('#')).map(|l| l.to_string()));
+            let full: Vec<&str> = lines.iter().copied().filter(|l| !strip(l).is_empty() && !l.starts_with('#')).collect();
+            self.header.extend(full.get(parse::title_lines(&full)).map(|l| l.to_string()));
+        }
+        if fmt == "mysql-slow-log" {                       // its lines with # are the events
+            self.header.clear();
         }
         self.fmt = fmt;
         Ok(())

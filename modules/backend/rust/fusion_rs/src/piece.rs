@@ -180,6 +180,12 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
                 return Ok((Vec::new(), sum));
             }
             let (fmt, rows, left) = parse::read(&text, &mut Default::default());
+            // Fewer than five columns: a plain log with a comma or a "|" in each line looks like that too.
+            let unnamed = |r: &Row| r.iter().count() > 4 && r.iter().all(|(k, _)| k.strip_prefix('c').is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
+            if known.mapping.is_none() && matches!(&*fmt, "csv" | "tsv") && rows.first().is_some_and(unnamed) {
+                lines.push(("The first line of this table does not give the names of the columns. Most detection rules cannot read such a table. \
+                             Export it again with the column names".into(), "warning"));
+            }
             (fmt, rows, left, text)
         }
     };

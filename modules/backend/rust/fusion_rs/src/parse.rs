@@ -25,7 +25,7 @@ mod xml;
 pub use lines::{set_layouts, Layout};
 #[cfg(feature = "module")]
 pub use module::register;
-pub use table::header_line;
+pub use table::{header_line, title_lines};
 pub use text::{free_text, indicator_rows, indicators, thor_rows, Found};
 pub use window::Window;
 
@@ -705,6 +705,13 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     let lines = full_lines(text);
     if lines.is_empty() {
         return (String::new(), vec![], vec![]);
+    }
+    let titles = table::title_lines(&lines);
+    if titles > 0 {
+        if let Some((fmt, rows, mut left)) = table::delimited(&lines[titles..]) {
+            left.splice(0..0, lines[..titles].iter().filter(|l| !l.contains("sep=") && !l.trim_start_matches('"').starts_with("#TYPE ")).map(|l| l.to_string()));
+            return (fmt, rows, left);
+        }
     }
     // Sysmon for Linux through syslog: the usual start of a line, then the whole event as XML.
     // shortcut: a syslog with fewer than one such line in five stays text, read each line by its own kind when one needs it
