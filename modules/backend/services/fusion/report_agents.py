@@ -19,12 +19,16 @@ import contextvars
 import hashlib
 import json
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from . import agents, investigate, llm_sim, severity as sev
 
-NOTES_KEPT = 80                # per case, newest last
+NOTES_KEPT = 40                # per case: with more, everything is examined anew
 _NOTE_CHARS = 2400
+# After this time a helper looks nothing more up and answers. The first report examines everything; the next one, or a
+# questionnaire, only what changed since (_delta). One questionnaire took 9 minutes, each time (2026-12-30).
+SECONDS, SECONDS_MORE = 150, 60
 LOOKED_UP = 2                  # values of a part whose log rows its helper gets at the start, and names from these rows
 _NAMED = re.compile(r"""\b(?:user(?:_?name)?|account|login|email|principal)["']?\s*[=:]\s*["']?([\w.@+-]{3,80})""", re.I)
 _VALUE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\d)|\b[0-9a-fA-F]{64}\b|\b[0-9a-fA-F]{40}\b|\b[0-9a-fA-F]{32}\b")
@@ -50,6 +54,9 @@ DATA_GOALS = {
           "created, changed or deleted, and which of these changes is not normal beside the others of its kind.",
     "D2": "No rule found anything in the attached files. Which values are not normal: the largest and smallest amounts, quantities and "
           "counts, one thing with very different values, and who is behind each of them."}
+
+FILES_GOAL = ("`new_files` came to the case after the last investigation. What do they add: do the addresses, accounts, machines and times "
+              "that are already known appear in them, and do they show something new?")
 
 PLAN_SYSTEM = (
     "You are the LEAD investigator of a DFIR case. A report is written after your helpers finish. `units` are the "
@@ -187,11 +194,16 @@ def _unsaid(note, later) -> str:
 
 def _brief(u, links, plan) -> dict:
     p = plan if isinstance(plan, dict) else {}
-    role = p.get("role") if p.get("role") in agents.ROLES else ("scope" if u["id"] == "OUT" else "")
+    role = p.get("role") if p.get("role") in agents.ROLES else ("scope" if u["id"].split("#")[0] == "OUT" else "")
     goal = str(p.get("goal") or "").strip()[:500]
-    base = DATA_GOALS.get(u["id"]) or (OUTSIDE_GOAL if u["id"] == "OUT" else GOAL)
+    kind = u["id"].split("#")[0]
+    base = FILES_GOAL if kind == "FILES" else DATA_GOALS.get(kind) or (OUTSIDE_GOAL if kind == "OUT" else GOAL)
     part = u.get("outside") or {"piece_of_story": u.get("piece"), "story_rated": u.get("strength"), "steps": u["steps"],
                                 "also_in_other_parts": {v: i for v, i in links.items() if u["id"] in i}}
+    if any(u.get("known") or ()):
+        part = {**part, "already_known": u["known"]}
+        base += (" This part is NEW: `already_known` is what an earlier investigation found. Do not examine that again. Say what "
+                 "the new part shows and what it changes in it.")
     times = sorted(str(x["time"]) for x in u["steps"] if x.get("time"))
     return {"unit": u, "goal": (goal + "\n" if goal else "") + base + "\nGive the finding ids you used as evidence. " + _ABOUT + "\nPART: "
             + json.dumps(part, default=str), "label": goal or base, "role": role,
@@ -252,14 +264,87 @@ def _saved(case_id) -> dict:
     return dict(c) if isinstance(c, dict) else {}
 
 
-def _save(case_id, new) -> None:
+def _save(case_id, who, state) -> None:
     from . import store
-    if new:
-        store._mutate_list_field(case_id, "report_notes", lambda cur: dict(
-            list({**{k: v for k, v in (cur if isinstance(cur, dict) else {}).items() if k not in new}, **new}.items())[-NOTES_KEPT:]))
+    store._mutate_list_field(case_id, "report_notes", lambda cur: dict(
+        list({**{k: v for k, v in (cur if isinstance(cur, dict) else {}).items() if k != who and "notes" in v}, who: state}.items())[-3:]))
 
 
-def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, should_continue=None, for_questions=False):
+def _sig(x) -> str:
+    """What makes a step, a file or a finding outside the stories the same one as in the last report."""
+    keep = {k: x.get(k) for k in ("time", "hosts", "what", "accounts", "new", "rare")} if isinstance(x, dict) and "what" in x and "ids" in x else (
+        [x.get("file"), x.get("rows")] if isinstance(x, dict) and "file" in x else x)
+    return hashlib.sha1(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def _sigs(u) -> list:
+    return [_sig(x) for x in u["steps"]] + [_sig(x) for v in (u.get("outside") or {}).values() for x in (v if isinstance(v, list) else [v])]
+
+
+def _delta(parts, files, state, size):
+    """(the notes that still count, the units of what is new since they were written), or None: too much changed.
+    A case that got one more step was examined from the start, and a new file that no rule knows by nobody."""
+    now = {s: u["story"] for u in parts for s in _sigs(u)}
+    now.update({_sig(f): None for f in files if f.get("rows")})
+    had = {*state.get("files", ()), *(s for n in state["notes"] for s in n["sigs"])}
+    notes = []
+    for n in state["notes"]:
+        left = [s for s in n["sigs"] if s in now]
+        if left or not n["sigs"]:
+            of = [now[s] for s in left if now[s]]
+            notes.append({**n, "story": max(set(of), key=of.count) if of else None})
+    todo, per = [], _per_unit(size)
+    by_story = {}
+    for u in parts:
+        by_story.setdefault(u["story"], []).append(u)
+    for sid, us in by_story.items():
+        if sid is None:
+            continue
+        steps = [x for u in us for x in u["steps"] if _sig(x) not in had]
+        known = [n["text"][:900] for n in notes if n["story"] == sid][:3]
+        for i in range(0, len(steps), per):
+            p = steps[i:i + per]
+            todo.append({**us[0], "id": f"{us[0]['id'].split('.')[0]}.new{i // per + 1}", "steps": p, "values": _values(p),
+                         "piece": "the new steps", "known": known})
+    if sum(len(u["steps"]) for u in todo) * 2 > sum(len(u["steps"]) for u in parts) > 0 or len(notes) + len(todo) > NOTES_KEPT:
+        return None
+    for u in parts:                                        # OUT, and the files of a case without a story
+        new = {k: [x for x in v if _sig(x) not in had] if isinstance(v, list) else v for k, v in (u.get("outside") or {}).items()
+               if isinstance(v, list) or _sig(v) not in had}
+        if u["id"] == "OUT" and any(new.values()):
+            todo.append({**u, "outside": new})
+    fresh = [f for f in files if f.get("rows") and _sig(f) not in had]
+    if fresh:
+        todo.append({"id": "FILES", "story": None, "steps": [], "values": [], "outside": {"new_files": fresh},
+                     "known": [str(state.get("view") or "")[:2500]]})
+    # What was asked again gets a name of its own: a note of the first report has the same id.
+    taken = {n["id"] for n in notes}
+    for u in todo:
+        k = 2
+        while u["id"] in taken:
+            u["id"], k = f"{u['id'].split('#')[0]}#{k}", k + 1
+        taken.add(u["id"])
+    return notes, todo
+
+
+_AT_WORK, _AT_WORK_LOCK = {}, threading.Lock()
+
+
+def investigate_case(case_id, graph, sp, *, should_continue=None, **k):
+    """_investigate_case, one at a time for a case: a questionnaire that somebody opens while the report is made waits
+    for the notes of the report. Both searched the same files side by side (2026-12-30)."""
+    with _AT_WORK_LOCK:
+        lock = _AT_WORK.setdefault(case_id, threading.Lock())
+    while not lock.acquire(timeout=2):
+        if should_continue and not should_continue():
+            raise llm_sim.GenerationStopped()
+    try:
+        return _investigate_case(case_id, graph, sp, should_continue=should_continue, **k)
+    finally:
+        lock.release()
+
+
+def _investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, should_continue=None, for_questions=False):
     """The notebook {"notes", "links", "view", "open", "not_reached", "seen"}, or None when there is nothing to look up."""
     say = lambda title, level, text: llm_sim._case_event(case_id, title, level, text)      # noqa: E731
     # (Questions do: a file that was added later can answer one.)
@@ -283,6 +368,10 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     links, seen, files = shared(parts), _known(graph), llm_sim._files_of(case_id)
     investigate._enrich_mask_from_result(mask, files)
     seen |= _said(json.dumps(parts, default=str))
+    # The settings and the steering are part of a note: another model, or another focus, investigates again.
+    who = hashlib.sha1(f"{llm_sim._config_id(llm_sim._agentic_cfg())}|{master_prompt or ''}".encode()).hexdigest()[:8]
+    state = _saved(case_id).get(who)
+    since = _delta(parts, files, state, size) if isinstance(state, dict) and state.get("notes") else None
 
     def heard(fn):
         def run(cid, args):
@@ -295,8 +384,6 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     tool_list = "\n".join(f"  {n}: {what}" for n, (_f, what) in reg.items())
     legend = llm_sim._mask_legend(mask) if mask else ""
     steer = ("\n\n## OPERATOR CONTEXT — treat as ground truth:\n" + llm_sim._mask_human(master_prompt.strip(), mask)) if master_prompt else ""
-    # The settings and the steering are part of a note: another model, or another focus, investigates again.
-    who = hashlib.sha1(f"{llm_sim._config_id(llm_sim._agentic_cfg())}|{master_prompt or ''}".encode()).hexdigest()[:8]
 
     def ask(system, body):
         if should_continue and not should_continue():
@@ -309,13 +396,14 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
 
     had = {}
 
-    def helper(b):
+    def helper(b, seconds):
         if should_continue and not should_continue():
             return None
         found, later = _log_rows(case_id, b.get("unit") or {}, reg["logs"][0], size, had)
         b = {**b, "goal": b["goal"] + found}
         out = agents._helper(case_id, b, reg, mask, legend + steer, size["steps"], lambda n: llm_sim._note_progress(case_id),
-                             result_chars=size.get("result_chars"), native=bool(size.get("native")), provider=size.get("provider") or "")
+                             result_chars=size.get("result_chars"), native=bool(size.get("native")), provider=size.get("provider") or "",
+                             seconds=seconds)
         text, cut = checked(out["masked"], seen, mask)
         ok = out["status"] != "failed" and bool(out["steps"]) and bool(text)
         u = b.get("unit") or {}
@@ -326,62 +414,74 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
             f"{u.get('id') or 'extra question'}: {len(out['steps'])} lookup(s)" + (f"; {cut} sentence(s) without evidence removed" if cut else "")
             + ("" if ok else f"; {out['result'][:200]}"))
         return {"id": u.get("id"), "story": u.get("story"), "question": b["label"][:300], "masked": text[:_NOTE_CHARS],
-                "text": llm_sim._revert_mask(text, mask)[:_NOTE_CHARS], "values": u.get("values") or b["focus"]["values"]} if ok else None
+                "text": llm_sim._revert_mask(text, mask)[:_NOTE_CHARS], "values": u.get("values") or b["focus"]["values"],
+                "sigs": _sigs(u) if u else []} if ok else None
 
-    def round_of(briefs):
+    def round_of(briefs, seconds):
         if not briefs:
             return []
-        with ThreadPoolExecutor(max_workers=max(1, size["helpers"])) as pool:
-            got = [f.result() for f in [pool.submit(contextvars.copy_context().run, helper, b) for b in briefs]]
+        with ThreadPoolExecutor(max_workers=max(1, size.get("parallel") or size["helpers"])) as pool:
+            got = [f.result() for f in [pool.submit(contextvars.copy_context().run, helper, b, seconds) for b in briefs]]
         if should_continue and not should_continue():
             raise llm_sim.GenerationStopped()
         return got
 
-    old, notes, todo = _saved(case_id), [], []
-    for u in parts:
-        n = old.get(f"{who}:{u['key']}")
-        if n:
-            notes.append({**n, "id": u["id"], "story": u["story"], "values": u["values"],
-                          "masked": llm_sim._mask_human(n["text"], mask) if mask else n["text"]})
-        else:
-            todo.append(u)
+    def keep(**more):
+        # What a helper could not answer is new again the next time.
+        missed = {s for u in todo if u["id"] not in {n["id"] for n in notes} for s in _sigs(u)}
+        _save(case_id, who, {"notes": [{k: n.get(k) for k in ("id", "story", "question", "text", "values", "sigs")} for n in notes],
+                             "files": [s for s in (_sig(f) for f in files if f.get("rows")) if s not in missed], **more})
+
+    notes, todo = since or ([], parts)
+    for n in notes:
+        n["masked"] = llm_sim._mask_human(n["text"], mask) if mask else n["text"]
+        seen |= _said(n["text"])
+    gone = since and len(notes) < len(state["notes"])
     say("Report · investigation started", "info",
-        f"{len(parts)} part(s) of the case: {len(todo)} to examine, {len(parts) - len(todo)} not changed since the last report"
+        (f"{len(todo)} new part(s) to examine, {len(notes)} earlier note(s) still count" if since else f"{len(todo)} part(s) of the case to examine")
         + (f"; {len(late)} smaller part(s) are over the limit of this AI model" if late else ""))
-    extra = []
     if todo:
-        try:
-            plan = ask(PLAN_SYSTEM.format(roles=agents._roles_text(), tools=tool_list, n=2),
-                       {"units": [{k: u.get(k) for k in ("id", "piece", "strength", "steps", "outside") if u.get(k)} for u in todo], "shared": links, "files": files})
-        except llm_sim.GenerationStopped:
-            raise
-        except Exception as e:                             # noqa: BLE001 -- each part has its standard question
-            code = llm_sim._classify_llm_error(e)
-            if code not in llm_sim._PHASE_RETRYABLE and code != "model_refused":
+        extra, asked = [], {}
+        if not since:
+            try:
+                plan = ask(PLAN_SYSTEM.format(roles=agents._roles_text(), tools=tool_list, n=2),
+                           {"units": [{k: u.get(k) for k in ("id", "piece", "strength", "steps", "outside") if u.get(k)} for u in todo], "shared": links, "files": files})
+            except llm_sim.GenerationStopped:
                 raise
-            plan = {}
-        asked = plan.get("units") if isinstance(plan.get("units"), dict) else {}
-        extra = [{**b, "label": b["goal"]} for b in agents._plan(json.dumps(plan), reg, 2)]
-        got = round_of([_brief(u, links, asked.get(u["id"])) for u in todo] + extra)
-        _save(case_id, {f"{who}:{u['key']}": {k: n[k] for k in ("text", "question")} for u, n in zip(todo, got) if n})
-        notes += [n for n in got if n]
+            except Exception as e:                         # noqa: BLE001 -- each part has its standard question
+                code = llm_sim._classify_llm_error(e)
+                if code not in llm_sim._PHASE_RETRYABLE and code != "model_refused":
+                    raise
+                plan = {}
+            asked = plan.get("units") if isinstance(plan.get("units"), dict) else {}
+            extra = [{**b, "label": b["goal"]} for b in agents._plan(json.dumps(plan), reg, 2)]
+        new = [n for n in round_of([_brief(u, links, asked.get(u["id"])) for u in todo] + extra, SECONDS_MORE if since else SECONDS) if n]
+        notes += [{**n, "new": True} for n in new] if since else new
+        if notes:
+            keep()
     if not notes:
         say("Report · investigation gave no answer", "warning", "The report is written from the detections alone.")
         return None
 
     def named():
         for i, n in enumerate(notes):
-            n["id"] = n["id"] or f"Q{i + 1}"
+            if not n["id"]:
+                used = {x["id"] for x in notes}
+                n["id"] = next(q for k in range(i + 1, i + 99) if (q := f"Q{k}") not in used)
         return shared(notes, "text")
-    view = {}
-    whole = hashlib.sha1("|".join(sorted(n["text"] for n in notes)).encode()).hexdigest()[:16]
-    if not todo and (kept := old.get(f"{who}:view:{whole}")):
-        view, notes = kept["view"], notes + [{**n, "masked": llm_sim._mask_human(n["text"], mask) if mask else n["text"]} for n in kept["more"]]
+    before = (state or {}).get("view") if since else ""
+    if since and not gone and before and not any(n.get("new") for n in notes):
+        view = {"view": before, "open": state.get("open") or []}
     else:
-        for last in (False, True):
+        view = {}
+        changed = ("\nThe case changed after `earlier_view`. The notes with new=true came in since then. Keep what still holds and change "
+                   "only what they change.") if before else ""
+        earlier = {"earlier_view": llm_sim._mask_human(before, mask) if mask else before} if before else {}
+        for last in ((True,) if since else (False, True)):   # a small change: what its helpers found, and no second round
             try:
-                view = ask(REVIEW_SYSTEM.format(n=0 if last else size["helpers"], tools=tool_list) + ("\nThere is no further round: give your view." if last else ""),
-                           {"notes": _fit([{"id": n["id"], "question": n["question"], "found": n["masked"]} for n in notes], size), "links": named(), "files": files})
+                view = ask(REVIEW_SYSTEM.format(n=0 if last else size["helpers"], tools=tool_list) + changed + ("\nThere is no further round: give your view." if last else ""),
+                           {"notes": _fit([{"id": n["id"], "question": n["question"], "found": n["masked"], **({"new": True} if n.get("new") else {})} for n in notes], size),
+                            "links": named(), "files": files, **earlier})
             except llm_sim.GenerationStopped:
                 raise
             except Exception as e:                         # noqa: BLE001 -- the notes stand without the lead's view
@@ -391,16 +491,12 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
             if not briefs:
                 break
             say("Report · investigation, second round", "info", f"{len(briefs)} open question(s)")
-            notes += [n for n in round_of(briefs) if n]
+            notes += [n for n in round_of(briefs, SECONDS_MORE) if n]
         view = {"view": checked(view.get("view"), seen, mask)[0], "open": [str(x)[:300] for x in view.get("open") or []][:8]
                 if isinstance(view.get("open"), list) else []}
-        named()
         view = {"view": llm_sim._revert_mask(view["view"], mask), "open": [llm_sim._revert_mask(x, mask) for x in view["open"]]}
-        # Under the notes a later report finds unchanged: the first round's own parts.
-        ids = {u["id"] for u in parts}
-        first = [n["text"] for n in notes if n["id"] in ids]
-        _save(case_id, {f"{who}:view:" + hashlib.sha1("|".join(sorted(first)).encode()).hexdigest()[:16]: {
-            "view": view, "more": [{k: n[k] for k in ("id", "text", "question", "values", "story")} for n in notes if n["id"] not in ids]}})
+        named()
+        keep(**view)
     investigate.keep_row_names(case_id, mask)
     links = named()
     say("Report · investigation finished", "success", f"{len(notes)} note(s), {len(links)} value(s) connect them")

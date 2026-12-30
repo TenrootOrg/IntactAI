@@ -27,6 +27,7 @@ import contextvars
 import importlib
 import json
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -152,6 +153,9 @@ def sizing(case_id=None):
             out.update(helpers=min(out["helpers"], 2), steps=min(out["steps"], 4))
     except Exception:                                      # noqa: BLE001
         pass
+    # What this model can answer at once. A report has one helper for each part of the case, so fewer at a time only
+    # wait for each other: a case of 7 million rows and 60 entities took twice as long (2026-12-30).
+    out["parallel"] = out["helpers"]
     # Small case -> few model round-trips. A single-host triage was slower than a clean
     # analyst reading the raw rows because the plan + 6-helper fan-out + merge is pure overhead
     # when there is one host and a handful of findings (raw-collection test, 2026-12-21). One or
@@ -395,7 +399,7 @@ def _focus_text(brief):
         f"values: {', '.join(f['values'])}" if f["values"] else "") if x)
 
 
-def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider=""):
+def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider="", stop=None):
     """One helper as the vendor CLI's own agent over our tools (agent_mcp.py). Returns
     _helper's shape, or None when the CLI could not run it that way (the caller then
     runs our loop). Tool results reach the CLI without _real_llm, so the injection
@@ -407,7 +411,7 @@ def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result
     steps = []
 
     def on_call(name, args):
-        if len(steps) >= max_steps:
+        if len(steps) >= max_steps or (stop and time.monotonic() > stop):
             return json.dumps({"error": "tool budget reached: give your final JSON now from what you have"})
         txt = _tool_step(case_id, name, args, allowed, reg, mask, steps, on_step, result_chars)
         txt, _ = injection.guard(txt, run_id=case_id)
@@ -446,12 +450,14 @@ def _finish(brief, allowed, steps, fin, status, mask):
 
 
 def _helper(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars=None, native=False,
-            provider=""):
+            provider="", seconds=None):
     """One helper's bounded loop. Returns {goal, tools, steps, result, status, masked, role}.
-    `masked` is the result in the model's (pseudonym) space, for the merge prompt."""
+    `masked` is the result in the model's (pseudonym) space, for the merge prompt.
+    `seconds`: after this time it looks nothing more up and answers from what it has."""
+    stop = time.monotonic() + seconds if seconds else None
     result_chars = int(result_chars or investigate._MAX_TOOL_RESULT_CHARS * 2)
     if native:
-        out = _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider)
+        out = _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider, stop)
         if out is not None:
             return out
     allowed = [t for t in brief["tools"] if t in reg]
@@ -470,6 +476,8 @@ def _helper(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars=
 
     try:
         for _ in range(max_steps):
+            if stop and steps and time.monotonic() > stop:
+                break
             obj = investigate._parse(ask())
             if not isinstance(obj, dict):
                 convo.append("(your last message was not valid JSON -- respond with ONE JSON object only)")

@@ -152,8 +152,43 @@ class Investigation(Base):
         nb = self.look(stories(2, 3), m)
         self.assertEqual((m.plans, len(m.helpers), len(m.reviews)), (0, 0, 0))
         self.assertIn("One attacker", nb["view"])
-        nb = self.look(stories(2, 4), m)
-        self.assertEqual((m.plans, len(m.helpers), len(nb["notes"])), (1, 1, 2))
+        nb = self.look(stories(2, 4), m)                   # one more step: only it goes to a helper, with the earlier note beside it
+        self.assertEqual((m.plans, len(m.helpers), len(nb["notes"]), len(m.reviews)), (0, 1, 3, 1))
+        brief = m.helpers[0][1]
+        self.assertIn('"finding_ids": ["f5"]' if '"finding_ids"' in brief else '"f5"', brief)
+        self.assertNotIn('"f4"', brief)
+        self.assertIn("already_known", brief)
+        self.assertEqual({n["story"] for n in nb["notes"]}, {"story1-2", "story2-4"}, "the earlier note goes with its story")
+        self.assertIn("One attacker", m.reviews[0]["earlier_view"])
+        self.assertEqual([bool(n.get("new")) for n in m.reviews[0]["notes"]], [False, False, True])
+        nb = self.look(stories(2), m)                      # a story is gone: its notes too, nobody examines anything
+        self.assertEqual((len(m.helpers), len(nb["notes"]), len(m.reviews)), (1, 1, 2))
+
+    def test_a_new_file_is_examined_alone(self):
+        old, new = {"file": "a.csv", "rows": 900}, {"file": "b.csv", "rows": 40}
+        with mock.patch.object(llm_sim, "_files_of", lambda c: [old]):
+            self.look(stories(2, 3), Model())
+        for fails in (True, False, None):                  # no answer: it is new again the next time
+            m = Model(note="FACT: b.csv names {ip}.")
+            if fails:
+                def model(system, user, m=m, **k):
+                    if "helper investigator" in system:
+                        m.helpers.append((system, user))
+                        raise RuntimeError("connection reset")
+                    return m(system, user)
+            else:
+                model = m
+            with mock.patch.object(llm_sim, "_files_of", lambda c: [old, new]):
+                nb = self.look(stories(2, 3), model)
+            self.assertEqual(len(m.helpers), 0 if fails is None else 1)
+            self.assertEqual(len(nb["notes"]), 2 if fails else 3)
+        self.assertTrue(any("b.csv" in n["text"] for n in nb["notes"]))
+
+    def test_most_of_the_case_is_new_so_all_is_examined(self):
+        self.look(stories(2), Model())
+        m = Model()
+        self.look(stories(2, 9), m)
+        self.assertEqual((m.plans, len(m.helpers)), (1, 3))
 
     def test_one_more_round_and_its_answer_is_kept(self):
         m = Model(second=True)
@@ -187,6 +222,27 @@ class Investigation(Base):
 
 
 class Report(Base):
+    def test_an_unchanged_text_is_not_written_again(self):
+        import tempfile
+        from services.fusion import case_files
+        calls = []
+
+        def write():
+            calls.append(1)
+            return f"text {len(calls)}"
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(case_files, "DATA_DIR", tmp), mock.patch.object(llm_sim, "_agentic_cfg", lambda: {}):
+            self.assertEqual(llm_sim._written(CASE, ["phase", {"rows": 3}], None, write), ("text 1", False))
+            self.assertEqual(llm_sim._written(CASE, ["phase", {"rows": 3}], None, write), ("text 1", True))
+            self.assertEqual(llm_sim._written(CASE, ["phase", {"rows": 4}], None, write), ("text 2", False))
+
+    def test_two_at_once_search_one_time(self):
+        m, got = Model(), []
+        with mock.patch.object(llm_sim, "_real_llm", m):
+            ts = [threading.Thread(target=lambda: got.append(R.investigate_case(CASE, schema.FusionGraph(case_id=CASE), stories(1)))) for _ in range(2)]
+            [x.start() for x in ts]
+            [x.join() for x in ts]
+        self.assertEqual((len(got), len(m.helpers), m.plans), (2, 1, 1))
+
     def test_the_report_is_written_from_the_notes(self):
         from test_analyst_context_everywhere import _graph
         sent = []

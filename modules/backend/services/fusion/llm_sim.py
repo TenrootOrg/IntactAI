@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import threading
 import time
@@ -2425,6 +2426,44 @@ def _family_skills(base, graph, final=False):
     return family_skills_prompt(base, graph, final)
 
 
+TEXTS_KEPT = 80
+_TEXTS_LOCK = threading.Lock()
+
+
+def _written(run_id, made_from, mask, write) -> tuple:
+    """(text, was it kept): what write() returns, or the text of an earlier report that was made from exactly the same. Each
+    report wrote every phase again, also when one row of another phase had changed (2026-12-30). Kept with the
+    real names, in the folder of the case; `made_from` has them too."""
+    import hashlib
+    from . import case_files
+    if not str(run_id or "").startswith("case_"):
+        return write(), False
+    key = hashlib.sha256(json.dumps([_config_id(_agentic_cfg()), made_from], sort_keys=True, default=str).encode()).hexdigest()[:24]
+    path = os.path.join(case_files._dir(run_id), "report-texts.json")
+
+    def read():
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+    with _TEXTS_LOCK:
+        old = read().get(key)
+    text = _mask_human(old, mask) if old and mask else old or write()
+    with _TEXTS_LOCK:
+        kept = read()
+        kept.pop(key, None)                              # last again: the ones in use stay
+        kept[key] = old or _revert_mask(text, mask)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                json.dump(dict(list(kept.items())[-TEXTS_KEPT:]), f)
+            os.replace(path + ".new", path)
+        except OSError:                                  # a full disk: written again the next time
+            pass
+    return text, bool(old)
+
+
 CHECK_CHARS = 200_000
 CHAIN_CHECK_PROMPT = (
     "You check one section of an incident report before it is printed. `text` is the section. `steps` are the steps of "
@@ -2530,7 +2569,7 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
     from . import budget as _b
     from . import report_agents as _report_agents         # it imports this module
 
-    def _one(z):
+    def _new_text(z, made):
         # FILL THE WINDOW. Splitting the case into phases turned one whole-case call
         # into N independent calls -- each of which has the model's ENTIRE context
         # available to it. Inheriting the whole-case `detail` threw that away:
@@ -2629,6 +2668,8 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
         _inv = _report_agents.payload(notebook, story=z.get("story_id"), chars=bc // 4)
         if _inv:                                         # what the helpers found for this story: prose, masked strictly
             p = {**p, **_mask_human(_inv, mask)}
+        if made is None:
+            return [{**p, **_inv}, _family_skills(PHASE_SYSTEM_PROMPT, graph), master_prompt, EVIDENCE_RULE]
         body = json.dumps(_with_decoded(p))
         if mask:
             body = _apply_mask(body, mask)
@@ -2701,6 +2742,10 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
                 _case_event(run_id, f"Report · phase {z['n']} of {_total} — retrying", "info",
                             f"{_llm_reason_text(code)[0]} Trying again ({attempt} of {retries}).")
 
+    def _one(z):
+        text, z["_kept"] = _written(run_id, _new_text(z, None), mask, lambda: _new_text(z, True))
+        return text
+
     phases = render.analysable(zt)
     results = {}
     _fatal = {}                                           # set by the first definite failure
@@ -2727,8 +2772,8 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
                 results[z["n"]] = {"name": _revert_mask(name, mask), "body": _revert_mask(masked_body, mask),
                                    "masked_name": name, "masked_body": masked_body}
                 if not should_continue or should_continue():   # a stopped run's lines are not this run's
-                    _case_event(run_id, f"Report · phase {z['n']} of {_total} — answered", "success",
-                                f"{z.get('_seconds', '?')}s · {len(text):,} chars")
+                    _case_event(run_id, f"Report · phase {z['n']} of {_total} — " + ("not changed" if z["_kept"] else "answered"), "success",
+                                f"{len(text):,} chars · the text of the last report" if z["_kept"] else f"{z.get('_seconds', '?')}s · {len(text):,} chars")
             except Exception as e:                       # noqa: BLE001
                 _r, _f = _llm_reason_text(_classify_llm_error(e))
                 # The reason in the operator's words (it is printed in the report), and
@@ -2840,17 +2885,20 @@ def _further_review(graph, zt, *, window, min_severity, bc, run_id, max_output_t
         # The links budget is what is left; the episodes always go whole.
         while mine and len(json.dumps({"links": mine})) > max(0, room - sum(len(json.dumps(r)) for r in b)):
             mine = mine[:len(mine) // 2]
-        body = json.dumps({"main_phases": main, "episodes": b, "links": mine})
-        if mask:
-            body = _apply_mask(body, mask)
+        real = json.dumps({"main_phases": main, "episodes": b, "links": mine})
+        body = _apply_mask(real, mask) if mask else real
         if should_continue and not should_continue():
             raise GenerationStopped()
-        txt = _with_deadline(lambda: _real_llm(sys_p, body, run_id=run_id, purpose="report",
-                                               max_output_tokens=max_output_tokens,
-                                               reasoning_effort="low"),
-                             _phase_deadline(), "further")
-        if not (txt or "").strip():
-            raise LLMUnavailable("empty_reply")
+
+        def write():
+            txt = _with_deadline(lambda: _real_llm(sys_p, body, run_id=run_id, purpose="report",
+                                                   max_output_tokens=max_output_tokens,
+                                                   reasoning_effort="low"),
+                                 _phase_deadline(), "further")
+            if not (txt or "").strip():
+                raise LLMUnavailable("empty_reply")
+            return txt
+        txt, _old = _written(run_id, [real, FURTHER_SYSTEM_PROMPT, READABILITY_RULE, master_prompt], mask, write)
         # A line naming an id that is not in the data is the model's invention: dropped.
         return "\n".join(l for l in txt.strip().splitlines()
                          if set(_ID_RE.findall(l)) <= known), len(b)
