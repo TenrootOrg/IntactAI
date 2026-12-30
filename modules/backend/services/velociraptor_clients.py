@@ -461,21 +461,28 @@ def _register_tool(tool, path, name, version, sha):
         raise RuntimeError(f"registering {tool} did not take (got {got.get('filename')!r})")
 
 
+@velo_org.in_root
+def use_image_msi(server=None):
+    """Point the VelociraptorWindowsMSI tool at the MSI the image carries; (name, sha256).
+
+    Server.Utils.CreateMSI repacks whatever file that tool serves, and after a server
+    upgrade it can keep serving the older MSI under the newer name. 0.77.2 -> 0.77.3:
+    the "0.77.3" package pushed to clients was 0.77.2, which Windows took as a repair
+    of the installed product (msiexec 1603, "Configuration failed"). 0.77.3 -> 0.77.6:
+    the Downloads page gave out 0.77.3. The image's own MSI is staged for exactly this
+    server version, as LINUX_SOURCE is, so use that and never trust the inventory."""
+    server = server or (_query("SELECT version.version AS v FROM config") or [{}])[0].get("v")
+    sha = (_velo_exec("sha256sum", WINDOWS_SOURCE).stdout.split() or [""])[0]
+    if not server or not sha:
+        raise RuntimeError(f"the image has no Windows MSI at {WINDOWS_SOURCE} -- rebuild the Velociraptor image")
+    fname = f"velociraptor-v{server}-windows-amd64.msi"
+    _register_tool(SOURCE_MSI_TOOL, WINDOWS_SOURCE, fname, server, sha)
+    return fname, sha
+
+
 def _build_windows(server, cc, log):
     import time
-    # Server.Utils.CreateMSI repacks whatever file the VelociraptorWindowsMSI tool
-    # serves, and that tool can keep serving an older MSI under a newer name: after
-    # a 0.77.2 -> 0.77.3 server upgrade its filename said 0.77.3 while its stored
-    # hash, and so its file, were still 0.77.2. The "0.77.3" package pushed to
-    # clients was 0.77.2, which Windows took as a repair of the installed product
-    # (msiexec 1603, "Configuration failed"). So point the tool at the MSI the
-    # image itself carries -- staged for exactly this server version, as the Linux
-    # build already does with LINUX_SOURCE -- instead of trusting the inventory.
-    fname = f"velociraptor-v{server}-windows-amd64.msi"
-    sha = (_velo_exec("sha256sum", WINDOWS_SOURCE).stdout.split() or [""])[0]
-    if not sha:
-        raise RuntimeError(f"the image has no Windows MSI at {WINDOWS_SOURCE} -- rebuild the Velociraptor image")
-    _register_tool(SOURCE_MSI_TOOL, WINDOWS_SOURCE, fname, server, sha)
+    fname, sha = use_image_msi(server)
     log(f"Windows: repacking {fname} (the image's own, sha256 {sha[:12]}...) with this server's client config "
         "(Server.Utils.CreateMSI)")
     flow_id = ((_query("SELECT collect_client(client_id='server', artifacts='Server.Utils.CreateMSI') AS f "

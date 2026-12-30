@@ -492,6 +492,32 @@ class WindowsPackageComesFromTheImage(unittest.TestCase):
                                     "velociraptor-v0.77.3-windows-amd64.msi", "0.77.3", "ab12")
         self.assertTrue(any("CreateMSI" in c for c in calls))
 
+    def _download(self, use_image_msi):
+        """The Downloads page's "Windows MSI": what happens, in order."""
+        import types
+        from unittest import mock
+        from services import msi_generator_service as msi
+        from services import velociraptor_clients as vc
+        order = []
+        reply = types.SimpleNamespace(Response='[{"Flow": {"flow_id": "F.1"}}]')
+        stub = types.SimpleNamespace(Query=lambda *a, **k: order.append("CreateMSI") or [reply])
+        with mock.patch.object(vc, "use_image_msi", side_effect=lambda: order.append("source") or use_image_msi()), \
+             mock.patch.object(msi, "setup_velociraptor_connection"), \
+             mock.patch.object(msi, "api_pb2", mock.MagicMock()), \
+             mock.patch.object(msi, "api_pb2_grpc", mock.Mock(APIStub=lambda ch: stub)), \
+             mock.patch.object(msi.time, "sleep"), \
+             mock.patch.object(msi, "copy_msi_from_collection", return_value=True):
+            self.assertTrue(msi.generate_msi_via_artifact())
+        return order
+
+    def test_the_downloads_page_uses_the_same_source(self):
+        self.assertEqual(self._download(lambda: ("x.msi", "ab12")), ["source", "CreateMSI"])
+
+    def test_the_download_goes_on_when_the_source_cannot_be_set(self):
+        def broken():
+            raise RuntimeError("no MSI in the image")
+        self.assertEqual(self._download(broken), ["source", "CreateMSI"])
+
 
 class UpgradeAllWithoutAPilot(unittest.TestCase):
     """The pilot is optional: Upgrade all runs without one when the operator

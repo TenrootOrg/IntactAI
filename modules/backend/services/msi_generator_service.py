@@ -48,6 +48,14 @@ def generate_msi_via_artifact():
 
         stub = api_pb2_grpc.APIStub(channel)
 
+        # After a server upgrade the tool still serves the old release's MSI. If this
+        # fails, the download goes on with the MSI the tool has.
+        try:
+            from services import velociraptor_clients
+            print(f"[MSI-GEN] Source: {velociraptor_clients.use_image_msi()[0]}", flush=True)
+        except Exception as e:
+            print(f"[MSI-GEN] Could not use the image's own MSI: {e}", flush=True)
+
         # Schedule server artifact collection via gRPC
         vql = 'SELECT collect_client(client_id="server", artifacts=["Server.Utils.CreateMSI"]) AS Flow FROM scope()'
 
