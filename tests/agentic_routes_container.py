@@ -235,6 +235,8 @@ try:
                 llm_sim, "_real_llm", side_effect=scripted):
             url = f"/api/cases/{case}/timeline/questions"
             start = c.post(url + f"?lang={lang}&background=1")
+            if start.status_code == 200:                   # the finished one, of an unchanged case
+                return start
             check("questionnaire starts without holding the connection", start.status_code == 202)
             job = start.get_json()["job"]
             for _ in range(100):
@@ -249,6 +251,14 @@ try:
         page = r.get_data(as_text=True)
         check(f"questionnaire page ({lang})", r.status_code == 200 and ("dir=\"rtl\"" in page) == (lang == "he"),
               (r.status_code, page[:200]))
+        url = f"/api/cases/{cid}/timeline/questions?lang={lang}&background=1"
+        with mock.patch.object(llm_sim, "_llm_available", return_value=True), mock.patch.object(
+                llm_sim, "_real_llm", side_effect=AssertionError("no second review of an unchanged case")):
+            store.log_case_event(cid, "Looked at", "info")
+            again = c.post(url)
+        check(f"opened again: the finished questionnaire ({lang})", again.status_code == 200 and again.get_data(as_text=True) == page, again.status_code)
+    store._merge_case_details(cid, {"case_note_for_test": "new"})
+    check("a changed case gets a new questionnaire", questionnaire(cid, "en").get_data(as_text=True) != page)
 
     # no model configured: the rule-built questionnaire, never a model call, and a "No" is a
     # verdict again -- an offline box got "Configure an AI model" (review 2026-12-21)

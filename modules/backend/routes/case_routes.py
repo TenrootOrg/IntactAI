@@ -2037,6 +2037,17 @@ _QUESTION_JOBS = {}
 _QUESTION_LOCK = threading.Lock()
 
 
+def _question_basis(d):
+    """What a finished questionnaire was made from. The rest changes while people only look at the case, or when a
+    questionnaire is made."""
+    import hashlib
+    import json
+    from services.fusion import llm_sim
+    skip = ("activity_log", "case_version", "it_question_exports", "org_questions_offer", "row_seen", "token_ab", "autopilot_runs")
+    kept = {k: v for k, v in d.items() if k not in skip and (not k.startswith("report_") or k == "report_written_at")}
+    return hashlib.sha256(json.dumps([bool(llm_sim._llm_available()), kept], sort_keys=True, default=str).encode()).hexdigest()
+
+
 def _question_job(case_id, d):
     import secrets
     from services.fusion import intake
@@ -2047,7 +2058,7 @@ def _question_job(case_id, d):
     now = _time.monotonic()
     with _QUESTION_LOCK:
         for k, old in list(_QUESTION_JOBS.items()):
-            if now - old.get("finished", now) > 1800:
+            if now - old.get("finished", now) > 8 * 3600:
                 del _QUESTION_JOBS[k]
         if request.method == "GET":
             job = _QUESTION_JOBS.get(request.args.get("job"))
@@ -2055,20 +2066,19 @@ def _question_job(case_id, d):
                 return jsonify(error="Questionnaire expired or case scope changed. Generate it again."), 404
             if job.get("error"):
                 return jsonify(error=job["error"]), 409
-            if job.get("result"):
-                page, name = job["result"]
-                return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store",
-                                "Content-Disposition": f'attachment; filename="{name}"'})
         else:
-            job = next((v for v in _QUESTION_JOBS.values()
-                        if v["key"] == key and "finished" not in v), None)
+            # Each opening of the window asks again: the finished one stays good until the case changes, and a new one
+            # costs an AI review of the whole case.
+            basis = _question_basis(d)
+            job = next((v for v in reversed(_QUESTION_JOBS.values()) if v["key"] == key
+                        and ("finished" not in v or v.get("result") and v["basis"] == basis)), None)
             if not job:
                 if len(_QUESTION_JOBS) >= 24:
                     done = [k for k, v in _QUESTION_JOBS.items() if "finished" in v]
                     if not done:
                         return jsonify(error="All questionnaire workers are busy. Try later."), 429
                     del _QUESTION_JOBS[done[0]]
-                job = dict(key=key, id=secrets.token_hex(16), start=now, stage="Reading case data")
+                job = dict(key=key, id=secrets.token_hex(16), start=now, stage="Reading case data", basis=basis)
                 _QUESTION_JOBS[job["id"]] = job
 
                 def run():
@@ -2085,6 +2095,10 @@ def _question_job(case_id, d):
                     with _QUESTION_LOCK:
                         job.update(update, finished=_time.monotonic())
                 threading.Thread(target=run, daemon=True, name="case-questionnaire").start()
+        if job.get("result"):
+            page, name = job["result"]
+            return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store",
+                            "Content-Disposition": f'attachment; filename="{name}"'})
         return jsonify(job=job["id"], stage=job["stage"], seconds=int(now-job["start"])), 202, {"Cache-Control": "no-store"}
 
 
