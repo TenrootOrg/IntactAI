@@ -113,7 +113,7 @@ class NativeHelper(TA.Base):
                 return TA.final("a service was installed")
             return "The answer."
         out = self.run_with(llm)
-        self.assertEqual([t["name"] for t in calls[0]["tools"]], ["search", "pivot"])
+        self.assertEqual([t["name"] for t in calls[0]["tools"]], ["search", "pivot", "logs"])
         self.assertIn("total_matches", calls[1]["text"])
         self.assertIn("not assigned to you", calls[2]["text"])
         h = out["helpers"][0]

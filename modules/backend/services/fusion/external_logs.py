@@ -1168,7 +1168,8 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, m
                         if source and (of > 1 or alone):
                             log(f"{part.name}: {source}", "info")
                     read_rows += s["rows"]
-                    if part.kind == "log" and read_rows > _THIN_FROM:
+                    # In a table of a business system the rows differ only in their numbers, and each one counts.
+                    if part.kind == "log" and read_rows > _THIN_FROM and (s.get("format") not in ("csv", "tsv") or recognized(out)):
                         s["repeated_lines"] = waste.thin(out)
                     yield out, s
                     if of > 1:
@@ -1516,7 +1517,7 @@ def table(case_id, file, by="", value="", where=None, columns=None, sort="max") 
     import time
     from . import store
     if not str(file or "").strip():
-        return {"error": "table needs a file name: see the files of the case"}
+        return {"files": overview(case_id), "note": "Call table again with the name of one of them (also a file that a package holds)."}
     where = {str(k): str(v).strip().lower() for k, v in (where or {}).items()} if isinstance(where, dict) else {}
     columns = [str(c) for c in columns or []][:12] if isinstance(columns, (list, tuple)) else []
     stop, read, matched, cut = time.monotonic() + TABLE_SECONDS, 0, 0, False
@@ -1558,14 +1559,18 @@ def table(case_id, file, by="", value="", where=None, columns=None, sort="max") 
                     for k, v in raw.items():
                         if v in (None, "") or k == "_file":
                             continue
-                        c = cols.setdefault(k, {"n": 0, "values": {}, "low": None, "high": None, "numbers": 0})
+                        c = cols.get(k) or cols.setdefault(k, {"n": 0, "values": {}, "low": None, "high": None, "number": True})
                         c["n"] += 1
                         v = str(v)[:80]
-                        if v in c["values"] or len(c["values"]) < 5000:
-                            c["values"][v] = c["values"].get(v, 0) + 1
-                        x = _amount(v)
-                        if x is not None:
-                            c["numbers"] += 1
+                        if v in c["values"]:
+                            c["values"][v] += 1
+                            continue
+                        if len(c["values"]) < 5000:
+                            c["values"][v] = 1
+                        x = _amount(v) if c["number"] else None
+                        if x is None:
+                            c["number"] = False
+                        else:
                             c["low"], c["high"] = x if c["low"] is None else min(c["low"], x), x if c["high"] is None else max(c["high"], x)
     out = {"file": file, "rows_read": read, "rows_that_match": matched,
            **({"note": f"Only the first {read:,} rows: the file is too large to read all of it here."} if cut else {})}
@@ -1584,7 +1589,7 @@ def table(case_id, file, by="", value="", where=None, columns=None, sort="max") 
     varied = [(k, c) for k, c in cols.items() if k not in same]
     return {**out, "columns": [{"name": k, "filled": c["n"], "different": f"{len(c['values'])}{'+' if len(c['values']) >= 5000 else ''}",
                                 "most_often": [[v[:40], n] for v, n in sorted(c["values"].items(), key=lambda kv: -kv[1])[:3]],
-                                **({"lowest": c["low"], "highest": c["high"]} if c["numbers"] == c["n"] else {})}
+                                **({"lowest": c["low"], "highest": c["high"]} if c["number"] else {})}
                                for k, c in varied[:TABLE_COLUMNS]],
             **({"more_columns": [k for k, _c in varied[TABLE_COLUMNS:]]} if len(varied) > TABLE_COLUMNS else {}),
             "same_value_in_all_rows": dict(list(same.items())[:20])}

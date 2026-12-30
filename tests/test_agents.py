@@ -172,7 +172,7 @@ class TestHelperBounds(Base):
             return "done"
         out = self.run_with(llm)
         h = out["helpers"][0]
-        self.assertEqual(h["tools"], ["search"])
+        self.assertEqual(h["tools"], ["search", "logs"])     # the log search is always there
         self.assertNotIn("pivot", [n for n, _ in self.tool_calls])
         self.assertEqual([n for n, _ in self.tool_calls], ["search"])
         self.assertIn("not assigned to you", seen[1])

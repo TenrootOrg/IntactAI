@@ -484,7 +484,7 @@ def table(case_id, a) -> dict:
 
 READ_TOOLS = {
     "table": (_tool(table), "one attached file as a table, also of a kind that no detection knows (a business system, an own "
-                            'application). {"file":"<name>"}: its columns, their most frequent values, lowest and highest number. '
+                            'application). {}: the files of the case. {"file":"<name>"}: its columns, their most frequent values, lowest and highest number. '
                             '{"file":"<name>","by":"<column, or two with a comma>","value":"<number column>","sort":"max|min|sum|count|spread"}: '
                             "one line for each value with count, min, max and sum; spread = the largest difference between min and max. "
                             '{"file":"<name>","columns":["<column>",...],"value":"<sort by this number>","where":{"<column>":"<value>"}}: '

@@ -351,6 +351,8 @@ def _plan(raw, reg, max_helpers):
         focus = {"hosts": [str(x) for x in (f.get("hosts") or [])][:10] if isinstance(f.get("hosts"), list) else [],
                  "start": str(f.get("start") or ""), "end": str(f.get("end") or ""),
                  "values": [str(x) for x in (f.get("values") or [])][:10] if isinstance(f.get("values"), list) else []}
+        # Without these a helper answered "I cannot read the file" (2026-12-30): the plan had left them out.
+        ts += [t for t in ("logs", "table", "read_file", "raw_sources") if t in reg]
         out.append({"goal": str(h["goal"]).strip()[:400], "tools": list(dict.fromkeys(ts)), "focus": focus,
                     "role": role})
     return out

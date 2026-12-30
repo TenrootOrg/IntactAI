@@ -57,6 +57,11 @@ class Waste(unittest.TestCase):
         self.assertEqual((480, "2026-12-20T10:08:19"), (rows[-1]["raw"]["rows_not_kept"], rows[-1]["raw"]["last"][:19]))
         self.assertIn("health check", rows[-1]["n"]["message"])
 
+    def test_a_table_of_a_business_system_keeps_every_row(self):
+        table = ["Beleg,Position,Werk,Feldname,neuer Wert"] + [f"{53000 + i},10,1000,NETPR,{i}.50" for i in range(500)]
+        rows, total, _ = self.read({"CDPOS.csv": table})
+        self.assertEqual((500, 0), (len(rows), total.get("repeated_lines") or 0))
+
     def test_what_names_somebody_always_stays(self):
         lines = [line(i, f'198.51.100.7 - - [20/Dec/2026:10:00:{i % 60:02d} +0000] "GET /item/{i} HTTP/1.1" 200 5 "-" "x"') for i in range(200)] \
             + [line(1000 + i, f"password of alice failed {i} from 203.0.113.9") for i in range(200)]
