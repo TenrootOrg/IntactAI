@@ -36,12 +36,13 @@ class Wording(unittest.TestCase):
     def test_plain_words_by_kind_and_language(self):
         q = itq.plain_question("SIGMA: Suspicious Encoded PowerShell on WS-12", "CORP\\jdoe", "WS-12",
                                "2026-03-04 09:05 UTC")
-        self.assertEqual(q, "On 2026-03-04 09:05 UTC, did someone on your side run a script on the computer WS-12 "
-                            "(account CORP\\jdoe)?")
+        self.assertEqual(q, "On 2026-03-04 09:05 UTC, did CORP\\jdoe write and run this PowerShell script on WS-12?")
+        # a service did not write it: somebody answers for it
+        self.assertIn("did someone on your side write", itq.plain_question("Encoded PowerShell on WS-12", "sccm-svc", "WS-12", "2026-03-04 09:05 UTC"))
         he = itq.plain_question("SIGMA: Suspicious Encoded PowerShell on WS-12", "CORP\\jdoe", "WS-12",
                                 "2026-03-04 09:05 UTC", "he")
         # as a person writes it: the question first, the date in words at the end (QA)
-        self.assertEqual(he, "האם מישהו אצלכם הריץ סקריפט במחשב WS-12 עם החשבון CORP\\jdoe, ב-4 במרץ 2026 בשעה 09:05?")
+        self.assertEqual(he, "האם CORP\\jdoe כתב/ה והריץ/ה את הסקריפט הזה של PowerShell במחשב WS-12, ב-4 במרץ 2026 בשעה 09:05?")
         self.assertIn("hidden (encoded) command", itq.meaning("Encoded PowerShell"))
         self.assertIn("PowerShell", itq.meaning("Encoded PowerShell", "he"))
 

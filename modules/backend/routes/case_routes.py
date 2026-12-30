@@ -2050,7 +2050,7 @@ def _question_basis(d):
 
 def _question_job(case_id, d):
     import secrets
-    from services.fusion import intake
+    from services.fusion import intake, llm_sim
     me = _caller_name()
     lang = intake.language(d, request.args.get("lang"))
     scope = store._active_scope_id(d)
@@ -2070,9 +2070,14 @@ def _question_job(case_id, d):
             # Each opening of the window asks again: the finished one stays good until the case changes, and a new one
             # costs an AI review of the whole case.
             basis = _question_basis(d)
-            job = next((v for v in reversed(_QUESTION_JOBS.values()) if v["key"] == key
-                        and ("finished" not in v or v.get("result") and v["basis"] == basis)), None)
-            if not job:
+            same = lambda k: next((v for v in reversed(_QUESTION_JOBS.values()) if v["key"] == k      # noqa: E731
+                                   and ("finished" not in v or v.get("result") and v["basis"] == basis)), None)
+            job = same(key)
+            # Without a model there is no search of the files to wait for.
+            quick = request.args.get("quick") == "1" or not llm_sim._llm_available()
+            if quick and not (job and job.get("result")):
+                job = same((*key, "quick"))
+            if not job and not quick:
                 if len(_QUESTION_JOBS) >= 24:
                     done = [k for k, v in _QUESTION_JOBS.items() if "finished" in v]
                     if not done:
@@ -2095,11 +2100,23 @@ def _question_job(case_id, d):
                     with _QUESTION_LOCK:
                         job.update(update, finished=_time.monotonic())
                 threading.Thread(target=run, daemon=True, name="case-questionnaire").start()
-        if job.get("result"):
-            page, name = job["result"]
-            return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store",
-                            "Content-Disposition": f'attachment; filename="{name}"'})
-        return jsonify(job=job["id"], stage=job["stage"], seconds=int(now-job["start"])), 202, {"Cache-Control": "no-store"}
+        if job and not job.get("result"):
+            return jsonify(job=job["id"], stage=job["stage"], seconds=int(now-job["start"])), 202, {"Cache-Control": "no-store"}
+    if not job:
+        # The page to send at once: by the rules, in seconds. Kept, because each new page is a new round.
+        try:
+            result = store.it_questions_export(case_id, lang=lang, author=me, quick=True)
+        except ValueError as e:
+            return jsonify(error=str(e)), 409
+        job = dict(key=(*key, "quick"), id=secrets.token_hex(16), start=now, basis=basis, result=result, finished=_time.monotonic())
+        with _QUESTION_LOCK:
+            _QUESTION_JOBS[job["id"]] = job
+    page, name = job["result"]
+    if request.args.get("text") == "1":
+        from services.fusion import it_questions
+        return Response(it_questions.as_text(page, lang), mimetype="text/plain", headers={"Cache-Control": "no-store"})
+    return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store",
+                    "Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @case_bp.route("/api/cases/<case_id>/timeline/questions", methods=["GET", "POST"])

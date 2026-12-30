@@ -252,10 +252,11 @@ def _save(case_id, new) -> None:
             list({**{k: v for k, v in (cur if isinstance(cur, dict) else {}).items() if k not in new}, **new}.items())[-NOTES_KEPT:]))
 
 
-def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, should_continue=None):
+def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, should_continue=None, for_questions=False):
     """The notebook {"notes", "links", "view", "open", "not_reached", "seen"}, or None when there is nothing to look up."""
     say = lambda title, level, text: llm_sim._case_event(case_id, title, level, text)      # noqa: E731
-    if _details(case_id).get("graph_only"):
+    # (Questions do: a file that was added later can answer one.)
+    if _details(case_id).get("graph_only") and not (for_questions and llm_sim._files_of(case_id)):
         # An imported case brings no raw rows. The helpers then found nothing to confirm an attack with, and the
         # report called a real one "not established" (2026-12-27).
         say("Report · no investigation", "info", "This case was imported without its raw data. The report is written from the detections.")

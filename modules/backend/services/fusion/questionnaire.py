@@ -10,12 +10,10 @@ from . import it_questions as itq
 _LIMIT = 84000
 # Review batches sent to the model at once (each is up to _LIMIT characters).
 BATCHES_AT_ONCE = 4
-# The same activity on this many computers or more is one question with a table.
-FLEET_HOSTS = 4
 # Questions on the page: the most important first. It is one self-paced page (the reader
-# skips and comes back), so this matches it_questions.MAX_QUESTIONS (20) -- anything beyond
-# that comes only after this page returns and the case is re-ranked. Was 12 before 2026-12-22.
-ROUND_SIZE = 20
+# skips and comes back), so this matches it_questions.MAX_QUESTIONS -- anything beyond
+# that comes only after this page returns and the case is re-ranked.
+ROUND_SIZE = itq.MAX_QUESTIONS
 # Data requests ("please export ...") shown with a round.
 ROUND_REQUESTS = 5
 _cache = {}
@@ -122,137 +120,58 @@ in this group, including ones unlikely to stand out in a case summary. Write eac
 Also include {"fact":"...","refs":[1]} for cross-group leads, prior answers and contradictions.
 Do not discard a question just because the activity is routine elsewhere. Ask about operator
 identity, approval, work orders, business purpose, timing and missing records where relevant.
-Do not combine different people or sessions. A separate pass covers basic user confirmations
-of individual script and remote access events. Do not repeat those. No numeric quota.
+Do not combine different people or sessions. Do not repeat the questions of an `already asked`
+source: they go out with yours. No numeric quota.
 Ask ONLY what someone in the organisation (IT, a manager, an account holder) can answer; never
 address the analyst or the incident-response team, and never ask why a verdict was given.
 Ask ONE thing per question, answerable in part: "who" or "was it expected", not a list of records."""
-_FINAL = """ Identify EVERY remaining gap only the organisation can resolve, including connections
-between different hosts or times. Rank by impact without a question limit. Write in plain %s.
+_FINAL = """ Find the gaps that stop this investigation and that only the organisation can close. At most
+12 questions, the most important first. Write in plain %s. First the gray area: activity that is
+either an attack or normal work, where only a person can say which. Did the owner of this account do
+it, was it a planned test, is this address a supplier, is this program yours? Name the account, the
+machine, the program and the time. Leave out what is nice to know, general questions about policy, and
+each question that the evidence or an `investigation` source answers.
 For each give {"question":"...","why":"decision the answer changes","who":"role","refs":[1,2]}.
 Cite 1-5 supporting source numbers. Ask one concrete thing at a time. Cover conflicts,
-authorisation, business purpose, initial access, scope and impact where unresolved. Do not
-repeat questions already asked or resolved. A separate pass covers individual user confirmations
-of scripts and remote sessions. No generic checklist. Return [] only if no further gaps remain.
+authorisation, business purpose and initial access where unresolved. Do not repeat a question that is
+resolved, or one of an `already asked` source, also not in other words: those go out with yours. No generic checklist. Return [] only if no further gaps remain.
 Ask ONLY what someone in the organisation (IT, a manager, an account holder) can answer; never
 address the analyst or the incident-response team, and never ask why a verdict was given.
 Ask ONE thing per question, answerable in part: "who" or "was it expected", not a list of records."""
-_CONFIRM = """ Write one reusable user-confirmation question for EACH supplied activity type in %s.
-Use {"question":"...","why":"...","who":"role","refs":[number]} for each number exactly once. Do not put digits, example account names or addresses in your wording.
-The application puts each exact host, observed accounts, program and UTC time(s) beside the question.
-Do not invent or insert names, dates or placeholders. Ask the actual account holder whether they
-personally ran the script or used/approved the remote session at the shown time(s). Ask which times
-they do not recognise when there are repeats. For other tools ask who requested or authorised the
-specific activity. Distinguish access approved for a technician from personal use. Do not assume
-a tool's presence proves use, that the account owner was the operator, or that a denial proves attack."""
 
 
-def _activity(row):
-    if row[1] != "event":
-        return ""
-    _, title, _, summary, _, _, _, _, programs, status = row[2]
-    if status in ("known", "false_positive", "decided", "answered"):
-        return ""
-    value = " ".join((title, summary, *programs))
-    tool = re.search(r"\b(anydesk|teamviewer|rustdesk|screenconnect|splashtop|quick assist|vnc|radmin|remote desktop|rdp|winrm|psexec|powershell|pwsh|wscript|cscript|mshta)\b", value, re.I)
-    if tool:
-        if re.search(r"polic(?:y|ies)", title, re.I):
-            return tool[0] + " policy change"
-        return tool[0]
-    cat = itq.category(title)
-    return cat[0] if cat and cat[3] else ""
+_CHECK = """ `questions` are ready to go to the organisation. `investigation` is what helpers found in
+the evidence files. Return the questions that the investigation ALREADY answers, as
+{"n":1,"answer":"yes|no|other","told":"the answer in one sentence","quote":"..."}: the quote is copied word for
+word from the investigation. "yes" = it was expected or theirs, "no" = nobody on their side did it. A log shows
+that an account ran a script. It does not show who sat there, or that somebody approved it: such a question
+is not answered. When in doubt, leave the question out of your list. Return [] when no question is answered."""
 
 
-def _confirmations(rows, refs, found, lang, call, progress):
-    # Ask the model for the wording once per kind, then bind to every unresolved
-    # source locally. No model-generated identifier or timestamp can replace a real one.
-    by_kind = {}
-    for row in rows:
-        kind = _activity(row)
-        if kind:
-            by_kind.setdefault(kind.lower(), []).append(row)
-    if not by_kind:
-        return []
-    if progress:
-        progress("Checking which users and IT teams need to confirm activity")
-    keys = list(by_kind)
-    pending = {i+1: key for i, key in enumerate(keys)}
-    wording = {}
-    for attempt in range(2):
-        if not pending:
-            break
-        data = [[i, "activity", k] for i, k in pending.items()]
-        for x in _ask(call, _CONFIRM % ("Hebrew" if lang == "he" else "English"), data):
-            if not _valid(x, pending) or len(x["refs"]) != 1:
-                continue
-            i = x["refs"][0]
-            fields = [x.get(k) for k in ("question", "why", "who")]
-            if not all(isinstance(t, str) and t.strip() for t in fields):
-                continue
-            if itq._adds_facts(" ".join(fields), [pending[i]], ()):
-                continue
-            wording[pending.pop(i)] = [call.unmask(t.strip()) for t in fields]
-    if pending:
-        raise ValueError("The AI omitted activity types from the user confirmation review. Please retry.")
-    out = []
-    for kind, events in by_kind.items():
-        question, why, who = wording[kind]
-        name = _activity(events[0]).replace("_", " ")
-        grouped = {}
-        for n, _, event in events:
-            _, title, hosts, summary, _, _, _, accounts, programs, status = event
-            script = re.search(r"[\w.-]+\.(?:ps1|vbs|bat|cmd|js)\b", title+" "+summary, re.I)
-            # Never merge different accounts, tools, scripts or hosts.
-            key = (tuple(hosts), tuple(accounts), tuple(programs), script[0] if script else "")
-            grouped.setdefault(key, []).extend(refs[n])
-        # The same account, program and script on many computers is ONE question with a table:
-        # 25 "SCCM job on WS-0xx at <time>, who ran it?" questions buried the ones that decide the
-        # case (review 2026-12-21). Its "Yes" closes the routine on every row; anything else is a note.
-        fleet = {}
-        for (hosts, accounts, programs, script), ids in grouped.items():
-            fleet.setdefault((accounts, programs, script), []).append((hosts, ids))
-        for (accounts, programs, script), members in fleet.items():
-            if len({h for hosts, _ in members for h in hosts}) < FLEET_HOSTS:
-                continue
-            ids = [i for _, mids in members for i in mids]
-            table = []
-            for hosts, mids in sorted(members):
-                ts = sorted(str(found[i].ts or "") for i in mids if found[i].ts)
-                table.append([", ".join(hosts), ts[0] if ts else "", ts[-1] if ts else "", len(mids)])
-            context = " · ".join(x for x in (name, script, ", ".join(programs), ", ".join(accounts),
-                                             f"{len(table)} computers") if x)
-            prompt = context + " — " + question
-            out.append(dict(question=prompt, text=prompt, title=prompt, who=who, why_it_matters=why,
-                            table=table, host=f"{len(table)} computers", user=", ".join(accounts),
-                            finding_ids=ids, answer_kind="fleet", source="ai_confirmation", count=len(ids),
-                            detection=found[ids[0]].title))
-            for hosts, _ in members:
-                grouped.pop((hosts, accounts, programs, script), None)
-        for (hosts, accounts, programs, script), ids in grouped.items():
-            times = {}
-            for fid in ids:
-                times.setdefault(str(found[fid].ts or ""), []).append(fid)
-            # Separate sparse sessions. For repetitive activity show every exact
-            # occurrence and ask for exceptions, without thousands of identical prompts.
-            sessions = [[t] for t in sorted(times)] if len(times) <= 3 else [sorted(times)]
-            for session in sessions:
-                selected = [fid for t in session for fid in times[t]]
-                times_list = [t for t in session if t]
-                context = " · ".join(x for x in (name, script, ", ".join(programs),
-                                        ", ".join(hosts), ", ".join(accounts)) if x)
-                if len(times_list) == 1:
-                    context += " · " + times_list[0]
-                elif len(times_list) > 1:
-                    context += " · " + times_list[0] + " – " + times_list[-1]
-                prompt = context + " — " + question
-                out.append(dict(question=prompt, text=prompt, title=prompt, who=who, why_it_matters=why,
-                                when=times_list[0] if len(times_list) == 1 else "", times=times_list,
-                                host=", ".join(hosts), user=", ".join(accounts), finding_ids=selected,
-                                # Yes / No / Not sure: an activity confirmation decides its rows
-                                # (Yes = known, No = true positive) -- as notes it changed nothing (D11)
-                                answer_kind="yes_no", source="ai_confirmation", count=len(selected),
-                                detection=found[selected[0]].title))
-    return out
+def _investigate(case_id, d, g, stories, mask):
+    """What the report's helpers find in the files of the case. A part that did not change since the last report or
+    questionnaire keeps its note, so only the first of them is slow."""
+    from . import case_mode, llm_sim
+    nb = llm_sim._investigated(g, case_id, mask, case_mode.steering(d), None, stories)
+    return [t for t in [*(n["text"] for n in nb["notes"]), nb.get("view")] if t] if nb else []
+
+
+def _still_open(qs, notes, call):
+    """(questions to send, [(question, "yes"|"no"|"", answer, quote)] that the files answer). The model must quote its source."""
+    if not qs or not notes:
+        return qs, []
+    from . import llm_sim
+    flat = lambda t: re.sub(r"\W+", " ", str(t)).casefold().strip()      # noqa: E731
+    found, answered = flat(" ".join(notes)), {}
+    try:
+        for x in _ask(call, _CHECK, {"questions": [[i, q.get("question") or q.get("text")] for i, q in enumerate(qs, 1)], "investigation": notes}):
+            n, quote = (x.get("n"), flat(call.unmask(str(x.get("quote") or "")))) if isinstance(x, dict) else (None, "")
+            if type(n) is int and 1 <= n <= len(qs) and len(quote) >= 20 and quote in found:
+                answered[n] = (str(x.get("answer") or "").lower(), call.unmask(str(x.get("told") or ""))[:300],
+                               call.unmask(str(x.get("quote") or ""))[:300])
+    except ValueError:                                   # a question too many is better than no questionnaire
+        return qs, []
+    return [q for i, q in enumerate(qs, 1) if i not in answered], [(qs[i - 1], *a) for i, a in sorted(answered.items())]
 
 
 def _ask(call, system, data):
@@ -318,7 +237,7 @@ def _generate(rows, refs, g, lang, call, progress=None):
                 data.append({"fact": x["fact"][:350], "refs": x["refs"]})
                 allowed.update(x["refs"])
         # Keep original previous answers alongside the cross-batch observations.
-        context = [r for r in rows if r[1] in ("chat", "prior organisation answer or incident note", "case")]
+        context = [r for r in rows if r[1] in ("already asked", "investigation", "chat", "prior organisation answer or incident note", "case")]
         originals = []
         for r in reversed(context):
             if len(_json(originals)) + len(_json(r)) > 24000:
@@ -355,15 +274,13 @@ def _generate(rows, refs, g, lang, call, progress=None):
         questions.append(dict(question=text, text=text, title=text, why_it_matters=why, who=who,
                               answer_kind="text", source="ai", finding_ids=ids, host=", ".join(hosts[:5]),
                               count=len(ids), detection=found[ids[0]].title if ids else ""))
-    questions.extend(_confirmations(rows, refs, found, lang, call, progress))
-    if not questions and not result and not local:
-        raise ValueError("The AI found no further questions for the organisation.")
-    if not questions:
+    if not questions and (result or local):
         raise ValueError("The AI did not cite valid case sources. Please retry.")
-    return itq._numbered(questions)
+    return questions
+
 
 def generate(case_id, d, g, lang, progress=None):
-    from . import case_files, data_gaps, llm_sim, store
+    from . import actions, case_files, data_gaps, llm_sim, store
     if not llm_sim._llm_available():
         raise ValueError("Configure an AI model to generate the questionnaire.")
     stories = store.case_stories(case_id, d) or {}
@@ -391,7 +308,32 @@ def generate(case_id, d, g, lang, progress=None):
         _busy.add(key)
     try:
         call = store._masked_model_call(case_id, d, g)
-        qs = _generate(rows, refs, g, lang, call, progress)
+        if progress:
+            progress("Searching the uploaded files for the answers")
+        found = _investigate(case_id, d, g, stories, call.mask)
+        for text in found:
+            for part in range(0, len(text), 6000):
+                rows.append([len(rows) + 1, "investigation", text[part:part + 6000]])
+                refs[len(rows)] = []
+        # "Did X run this script on Y?" comes from the rules: exact names and times, a clear yes or no. The
+        # model's own wording for them was one vague text per kind ("did you personally run the shown script").
+        qs = itq.org_questions(case_id, d, g, stories=stories, lang=lang)
+        rows.append([len(rows) + 1, "already asked", [q.get("question") or q.get("text") for q in qs]])
+        refs[len(rows)] = []
+        qs = itq._numbered(qs + _generate(rows, refs, g, lang, call, progress))
+        if not qs:
+            raise ValueError("The AI found no further questions for the organisation.")
+        if progress:
+            progress("Removing the questions that the files answer")
+        qs, answered = _still_open(qs, found, call)
+        for q, yes_no, told, quote in answered:
+            store.log_case_event(case_id, "Questions · the files answer it", "info", f"{str(q.get('question') or q.get('text'))[:300]} {told}")
+            if yes_no in ("yes", "no") and q.get("answer_kind") == "yes_no" and q.get("finding_ids"):
+                try:
+                    _card(case_id, q, yes_no == "yes", quote, "the files of the case", "autopilot")
+                except actions.ActionError:              # the rows have a verdict, or a card, already
+                    pass
+        itq._numbered(qs)
         with _lock:
             if len(_cache) >= 12:
                 del _cache[next(iter(_cache))]
@@ -455,6 +397,8 @@ def plan_round(case_id, d, g, qs, stories) -> dict:
             score += 80                                  # about a host or account the attack used
         if not ids:
             score += 60                                  # scope, access, impact: no single row
+        if q.get("dual_use"):
+            score += 100                                 # attack or normal work: only a person can say
         if q.get("answer_kind") == "fleet":
             score -= 250                                 # routine on many computers: last
         ranked.append((score, q))
@@ -483,16 +427,37 @@ def _norm(text) -> str:
     return " ".join(str(text or "").casefold().split())
 
 
-def match_answers(case_id, text, *, user="analyst") -> dict:
+def _open_round(case_id):
+    """(the last round sent, {id: question that an answer can decide})"""
+    from . import store
+    d = store.get_case(case_id) or {}
+    rec = next((x for x in reversed(d.get("it_question_exports") or []) if isinstance(x, dict) and x.get("asked")), None)
+    return rec, {q["id"]: q for q in (rec or {}).get("asked") or [] if q.get("kind") in ("yes_no", "fleet") and q.get("finding_ids")}
+
+
+def open_questions(case_id) -> list:
+    return [str(q["question"])[:300] for q in _open_round(case_id)[1].values()]
+
+
+def _card(case_id, q, yes, quote, source, user):
+    """The answer to a question as a card: a person applies it."""
+    from . import actions
+    return actions.propose(case_id, "set_verdict_many",
+                           {"finding_ids": q["finding_ids"][:200], "status": "known" if yes else "true_positive",
+                            "notes": f"{source}: {quote[:300]}"},
+                           user=user, origin="organisation",
+                           why=f"From {source}, to “{q['question'][:160]}”: “{quote[:240]}”")
+
+
+def match_answers(case_id, text, *, user="analyst", source="the organisation's reply") -> dict:
     """{"matched": n, "cards": [card], "unknown": [question]}: the reply's answers to the open
     round, as verdict cards (Yes = known, No = true positive; a fleet question only on Yes)."""
     from . import actions, llm_sim, store
     d = store.get_case(case_id) or {}
-    rec = next((x for x in reversed(d.get("it_question_exports") or []) if isinstance(x, dict) and x.get("asked")), None)
+    rec, asked = _open_round(case_id)
     out = {"matched": 0, "cards": [], "unknown": []}
     if not rec or not str(text or "").strip() or not llm_sim._llm_available():
         return out
-    asked = {q["id"]: q for q in rec["asked"] if q.get("kind") in ("yes_no", "fleet") and q.get("finding_ids")}
     if not asked:
         return out
     g = store.view_graph(case_id, d)
@@ -515,13 +480,7 @@ def match_answers(case_id, text, *, user="analyst") -> dict:
             out["unknown"].append(q["question"])
             continue
         try:
-            card = actions.propose(case_id, "set_verdict_many",
-                                   {"finding_ids": q["finding_ids"][:200],
-                                    "status": "known" if ans == "yes" else "true_positive",
-                                    "notes": f"organisation's reply: {quote[:300]}"},
-                                   user=user, origin="organisation",
-                                   why=f"The organisation's reply to “{q['question'][:160]}”: “{quote[:240]}”")
-            out["cards"].append(card)
+            out["cards"].append(_card(case_id, q, ans == "yes", quote, source, user))
             out["matched"] += 1
         except actions.ActionError:
             continue

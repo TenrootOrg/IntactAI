@@ -3728,7 +3728,7 @@ def _with_evidence(case_id, report, d) -> str:
         return report
 
 
-def it_questions_export(case_id, lang=None, refine=None, *, progress=None, author=None) -> tuple:
+def it_questions_export(case_id, lang=None, refine=None, *, progress=None, author=None, quick=False) -> tuple:
     # Generate from the current case. Legacy refine flags cannot select a template export.
     from . import it_questions as itq, case_bundle, intake, questionnaire
     d = get_case(case_id) or {}
@@ -3738,7 +3738,8 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     # With a model the questions come from the AI review of the whole case; without one the
     # questionnaire is built by rules, as before it -- Case Analysis must work with no model
     # configured (CLAUDE.md), and an offline box got "Configure an AI model" (review 2026-12-21).
-    ai = bool(llm_sim._llm_available())
+    # `quick`: the page to send at once, by the rules, also with a model.
+    ai = not quick and bool(llm_sim._llm_available())
     qs = questionnaire.generate(case_id, d, g, lang, progress) if ai else _rule_questions(case_id, d, g, lang)
     # One ROUND: the ~12 answers that change the case most, ranked; the rest in the next round,
     # re-ranked once these come back (D16 -- IT will not know everything; 296 questions buried
@@ -3756,10 +3757,9 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
         # the AI review reads the data gaps but writes questions: the "please export ..." list
         # the organisation can act on comes from data_gaps, as on the rule-built page (D12)
         rp["requests"] = data_gaps.as_org_questions(gap_res)[:questionnaire.ROUND_REQUESTS]
-    # The rules set aside as routine: a few each round, after the questions that decide the
-    # case -- less critical, but the organisation still confirms them (itq.routine_questions).
+    # The rules set aside as routine: only when nothing more important is open. A long page is not answered.
     try:
-        routine = itq.routine_questions(case_stories(case_id, d), d, g, asked=routine_answered(d), lang=lang)
+        routine = [] if rp["questions"] else itq.routine_questions(case_stories(case_id, d), d, g, asked=routine_answered(d), lang=lang)
     except Exception as e:                       # noqa: BLE001 -- the round without them
         routine = []
         log_case_event(case_id, "Questions · routine checks left out", "warning", f"{type(e).__name__}: {e}"[:200])
@@ -4011,6 +4011,7 @@ def _masked_model_call(case_id, d, g):
             return llm_sim._real_llm(system, user, run_id=case_id, purpose="questions")
         return llm_sim._real_llm(llm_sim._MASK_IDENTITY_LEGEND + system, llm_sim._mask_human(user, mask),
                                  run_id=case_id, purpose="questions")
+    call.mask = mask
     call.unmask = (lambda t: llm_sim._revert_mask(t, mask)) if mask else (lambda t: t)
     return call
 

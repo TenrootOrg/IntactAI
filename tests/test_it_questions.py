@@ -59,7 +59,7 @@ class Select(unittest.TestCase):
         self.assertIn(a, qs[0]["finding_ids"])
         # plain words for anyone in the organisation, with what we saw above it
         self.assertTrue(qs[0]["question"].startswith("On 2026-"), qs[0]["question"])
-        self.assertIn("run a script on the computer H1", qs[0]["question"])
+        self.assertIn("write and run this PowerShell script on H1", qs[0]["question"])
         self.assertIn("hidden (encoded) command", qs[0]["meaning"])
         self.assertTrue(qs[0]["dual_use"])
 

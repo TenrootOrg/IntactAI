@@ -2369,17 +2369,19 @@ def _script_addresses(script, depth=0) -> list:
     return [a for a in found if not a.startswith(("0.", "127.", "255."))][:8]
 
 
-def _investigated(graph, run_id, mask, master_prompt, should_continue):
+def _investigated(graph, run_id, mask, master_prompt, should_continue, sp=None):
     """The helpers' notebook for this report (report_agents.py), or None: outside a real case, with no
     story to examine, or after a failure -- the report is then written from the detections, as before."""
     from . import report_agents as _report_agents         # it imports this module
-    sp = render._STORIES.get()
+    own = sp is not None                                  # the questionnaire brings the stories itself
+    sp = sp or render._STORIES.get()
     if not sp or not str(run_id or "").startswith("case_"):
         return None
     try:
         if mask:
             _build_mask_mapping(graph, mask)
-        return _report_agents.investigate_case(run_id, graph, sp, mask=mask, master_prompt=master_prompt, should_continue=should_continue)
+        return _report_agents.investigate_case(run_id, graph, sp, mask=mask, master_prompt=master_prompt, should_continue=should_continue,
+                                               for_questions=own)
     except GenerationStopped:
         raise
     except Exception as e:                               # noqa: BLE001
