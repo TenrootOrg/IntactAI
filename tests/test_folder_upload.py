@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -95,6 +96,18 @@ class Pieces(unittest.TestCase):
             s, rows = self._ingest(p, len(LOGS["a.jsonl"]) // 5)
         self.assertEqual(N, len(rows) + s["rows_not_kept"])
         self.assertTrue([m for m in self.logs if "chat cannot search them" in m])
+
+    def test_a_giant_file_does_not_take_the_place_of_the_others(self):
+        p = os.path.join(self.tmp, "both.zip")
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("a.jsonl", LOGS["a.jsonl"])
+            z.writestr("z.log", "".join(f"2026-12-07T10:00:{i:02d}Z app: sign-in of user{i} refused\n" for i in range(20)))
+        with mock.patch.object(X, "MAX_ROWS", 300), mock.patch.object(X, "PIECE_CHARS", len(LOGS["a.jsonl"]) // 5):
+            s = X.ingest("c", "r", p, "forensic", lambda *a: None)
+        with open(os.path.join(self.tmp, "r", "raw_results.json")) as f:
+            rows = json.load(f)["External.forensic"]
+        self.assertEqual(20, sum("refused" in r["n"].get("message", "") for r in rows))
+        self.assertNotIn("rows_before", s)
 
     def test_the_letters_of_old_code_pages_are_kept(self):
         for enc, words in (("cp1255", "\u05d3\u05e0\u05d4 \u05d4\u05ea\u05d7\u05d1\u05e8\u05d5\u05ea \u05e0\u05db\u05e9\u05dc\u05d4"),

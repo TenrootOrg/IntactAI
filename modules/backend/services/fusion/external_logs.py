@@ -55,7 +55,9 @@ _SEV_WORDS = {"critical": "critical", "crit": "critical", "high": "high", "mediu
               "info": "informational", "information": "informational", "malicious": "high",
               "suspicious": "medium"}
 
-MAX_ROWS = 2_000_000           # rows kept per file; the rest is said, not silently dropped
+MAX_ROWS = 2_000_000           # rows kept of an upload; the rest is said, not silently dropped. After that each file
+#                                still keeps its first tenth of it, to twice the number: one web log of 4.4 million rows
+#                                took all of them, and nobody could search the sign-in log next to it (2026-12-30)
 
 
 # -- reading ----------------------------------------------------------------------
@@ -900,7 +902,7 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
                 _add_summary(early, s)                     # nothing in it says yet what the data is
                 continue
             if w is None:
-                summary = s
+                summary = {k: v for k, v in s.items() if k != "rows_before"}
                 if data_type not in DATA_TYPES:            # "auto": the analyst left it to us
                     data_type = s.get("data_type") or guess_type(out)
                     log(f"this looks like {DATA_TYPES[data_type]} data", "info")
@@ -911,16 +913,17 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
             if no > 1:
                 _room(run_id)
             base = w.counts[artifact_name(data_type)]
+            most = 2 * MAX_ROWS if s.get("rows_before", MAX_ROWS) < MAX_ROWS // 10 else MAX_ROWS
             at = None if isinstance(out, list) else 0
             while at is not None:                          # the Rust reader's rows, a block at a time
-                lines, n, left_out, at = out.block(at, base, MAX_ROWS)
+                lines, n, left_out, at = out.block(at, base, most)
                 w.lines(lines, n)
                 unsaved += left_out
             for r in out if isinstance(out, list) else ():
                 raw = r.get("raw")
                 if isinstance(raw, dict) and raw.get("example_rows"):
-                    raw["example_rows"] = [i + base for i in raw["example_rows"]] if base < MAX_ROWS else []
-                if base < MAX_ROWS or r["n"].get("severity") in ("low", "medium", "high", "critical"):
+                    raw["example_rows"] = [i + base for i in raw["example_rows"]] if base < most else []
+                if base < most or r["n"].get("severity") in ("low", "medium", "high", "critical"):
                     w.row(r)
                 else:
                     unsaved += 1
@@ -944,7 +947,7 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
     if unsaved:
         summary["rows_not_kept"] = unsaved
         log(f"the detection rules read all {summary['rows']:,} row(s). {unsaved:,} row(s) with no detection, after "
-            f"the first {MAX_ROWS:,}, are not kept: chat cannot search them", "warning")
+            f"the first {MAX_ROWS:,}, are not kept: chat cannot search them. Intact kept the start of each file", "warning")
     if summary.get("copies"):
         log(f"{summary['copies']:,} event(s) are in more than one file of the upload. Intact read each event one time", "info")
     if summary.get("repeated_lines"):
@@ -1137,6 +1140,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, m
             if part.sets is not None:
                 for key, chunk in part.batches():
                     out, s = read((part.kind, chunk), key)
+                    s["rows_before"] = rows
                     rows, alerts = rows + s["rows"], alerts + s["alerts"]
                     file.update(rows=rows, alerts=alerts)
                     yield out, s
@@ -1151,6 +1155,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, m
                     no += 1
                     # The model reads the start of a file only: one description, not one per piece.
                     out, s = read(text, use_model=model and alone and no == 1 and fr.for_model(part.name, text))
+                    s["rows_before"] = rows
                     rows, alerts = rows + s["rows"], alerts + s["alerts"]
                     file.update(rows=rows, alerts=alerts)
                     if not source:
@@ -1190,7 +1195,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, m
             f = {"file": part.name, "type": part.kind, "size": size, **ids, **({"note": why} if why else {})}
             n = {"message": f"file {part.name}", **({"hash": ids["sha256"], "hashes": [ids["md5"], ids["sha1"]]} if ids else {}),
                  **{k: v for k, v in known.items() if v}}
-            yield [{"n": n, "raw": f}], {"format": part.kind, "via": "reader", "rows": 1, "alerts": 0, "row_errors": 0,
+            yield [{"n": n, "raw": f}], {"format": part.kind, "via": "reader", "rows": 1, "rows_before": 0, "alerts": 0, "row_errors": 0,
                                          "data_type": _KIND_TYPE.get(part.kind, "forensic") if alone else "forensic"}
         if not alone or why:
             if copies and not rows:
