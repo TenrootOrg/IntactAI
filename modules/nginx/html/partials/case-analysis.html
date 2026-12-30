@@ -3,7 +3,7 @@
                  a live model probe on every page load (QA B-014/C-002/F-032). location.replace
                  and not src: a new src adds a history entry, and Back then showed an empty frame. -->
             <div x-show="$store.app.currentTab === 'case-analysis'" x-transition class="tab-panel"
-                 x-data="{ seen: false }" x-effect="if ($store.app.currentTab === 'case-analysis' && !seen) { seen = true; document.getElementById('analysis-frame').contentWindow.location.replace('cases.html?embed=1&view=analysis&v=310') }">
+                 x-data="{ seen: false }" x-effect="if ($store.app.currentTab === 'case-analysis' && !seen) { seen = true; document.getElementById('analysis-frame').contentWindow.location.replace('cases.html?embed=1&view=analysis&v=311') }">
                 <h2 class="text-2xl font-bold text-white mb-2">Case Analysis</h2>
                 <iframe id="analysis-frame" src="about:blank" allow="fullscreen; display-capture 'self'"
                         style="display:block;width:100%;height:calc(100vh - 150px);border:0;background:#0d1117"></iframe>

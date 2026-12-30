@@ -396,7 +396,7 @@ const Pilot = (()=>{
       show(false); tell(l,'');
       try{
         await questionnaireResponse(orgUrl(id,l),msg=>{
-          if(lang.value===l) wait.innerHTML=`<h2>Intact prepares the questions…</h2><p>${esc(msg)}</p><p>Intact does this again only after the case changes.</p>`;
+          if(lang.value===l) wait.innerHTML=`<h2>Intact prepares the questions…</h2><p>Intact analyzes the full case to find the most accurate questions${esc(/ \(\d+m \d+s\)/.exec(msg)?.[0]||'')}.</p><p>You can close this window. Intact does this again only after the case changes.</p>`;
         });
         tell(l,'Intact removed the questions that the files answer: see the case log.');
       }catch(e){tell(l,'The questions come from the rules only. The search of the files failed: '+e.message);}

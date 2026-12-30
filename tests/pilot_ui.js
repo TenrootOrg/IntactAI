@@ -102,7 +102,7 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
     w.fetch=async (url,opt)=>url.includes('/timeline/questions?')&&!url.includes('quick')&&!ready
       ?{ok:true,status:202,json:async()=>({job:'j1',stage:'Reading case data',seconds:16})}:before(url,opt);
     $('#orgLang').onchange(); await tick();
-    assert.ok($('.orgSend').hidden&&/prepares the questions.*0m 16s/s.test($('.orgWait').textContent));
+    assert.ok($('.orgSend').hidden&&/analyzes the full case.*0m 16s/s.test($('.orgWait').textContent)&&!/Reading case data/.test($('.orgWait').textContent));
     ready=true; await new Promise(r=>later(r,80));
     assert.ok(!$('.orgSend').hidden&&$('.orgWait').hidden);
     w.fetch=before; w.setTimeout=later;
