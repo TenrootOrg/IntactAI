@@ -1452,7 +1452,7 @@ def overview(case_id) -> list:
     return out[:OVERVIEW_FILES * 2]
 
 
-def read_file(case_id, file, start=None, minutes=10, contains="", line=1, limit=READ_ROWS) -> dict:
+def read_file(case_id, file, start=None, minutes=10, contains="", line=1, limit=READ_ROWS, question="") -> dict:
     """One file as it is, from a time on: what stands before and after a hit. search() gives one row for each
     kind and no order. A text document has no rows: its lines, from `line` on."""
     from datetime import timedelta
@@ -1460,6 +1460,12 @@ def read_file(case_id, file, start=None, minutes=10, contains="", line=1, limit=
     minutes, limit = max(1, min(1440, int(minutes or 10))), max(1, min(READ_ROWS, int(limit or READ_ROWS)))
     if not str(file or "").strip():
         return {"error": "read_file needs a file name: see the files of the case"}
+    from . import case_files, image_review, store
+    want = str(file).strip().lower()
+    pic = next((x for x in case_files.listing(store.get_case(case_id) or {}) if x.get("kind") == "image" and not x.get("run_id")
+                and want in (str(x.get("file_name") or "").lower(), str(x.get("name") or "").lower())), None)
+    if pic:
+        return image_review.look(case_id, pic, question or contains)
     rows, after, found, total = [], None, False, 0
     for rid, det in _attached(case_id):
         ok, inner = _in_file(det, file)

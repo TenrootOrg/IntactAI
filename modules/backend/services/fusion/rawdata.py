@@ -473,14 +473,15 @@ def timesketch_query(case_id, a):
 def read_file(case_id, a) -> dict:
     from . import external_logs
     return external_logs.read_file(case_id, a.get("file"), keys.to_utc_dt(a["start"]) if a.get("start") else None, a.get("minutes") or 10,
-                              a.get("contains"), a.get("line") or 1)
+                              a.get("contains"), a.get("line") or 1, question=a.get("question") or "")
 
 
 READ_TOOLS = {
     "read_file": (_tool(read_file), "one attached file in order of time, from a time on: what stands before and after a hit of `logs`, "
                                     "with or without a detection. files_of_the_case names the files. args "
                                     '{"file":"<name>","start":"<ISO>","minutes":10,"contains":"<optional words>"}; '
-                                    'a text document: {"file":"<name>","line":1,"contains":"<optional>"}'),
+                                    'a text document: {"file":"<name>","line":1,"contains":"<optional>"}; a picture: '
+                                    '{"file":"<name>","question":"<what to look for in it>"}'),
     "raw_sources": (raw_sources, "what raw data the case's Velociraptor collections hold, per host and "
                                  "artifact source, and whether it reaches the case graph (mapped) or is "
                                  'raw-only. args {"host":"<optional>","artifact":"<optional name part>"}'),

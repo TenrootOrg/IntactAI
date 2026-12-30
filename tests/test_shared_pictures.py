@@ -52,9 +52,11 @@ class ChatPictures(unittest.TestCase):
         self.addCleanup(sub.IMAGE_INPUT.reset, token)
         with mock.patch.object(claude_cli, "is_installed", return_value=True), \
                 mock.patch.object(claude_cli, "_run", return_value=SimpleNamespace(
-                    stdout='{"result":"hello"}', returncode=0)) as run:
-            sub.run_prompt("claude-subscription", "describe")
+                    stdout='{"type":"system"}\n{"type":"assistant","message":{}}\n{"type":"result","result":"hello"}\n',
+                    returncode=0)) as run:
+            self.assertEqual(sub.run_prompt("claude-subscription", "describe")["text"], "hello")
             args = run.call_args.args[0]
+            self.assertEqual(args[args.index("--output-format")+1], "stream-json")      # the CLI refuses any other pair
             self.assertIn("--no-session-persistence", args)
             self.assertEqual(args[args.index("--tools")+1], "")
             data = json.loads(run.call_args.kwargs["stdin_data"])["message"]["content"]
