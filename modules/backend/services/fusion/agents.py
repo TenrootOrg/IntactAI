@@ -706,7 +706,7 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
     if not (llm_sim._use_real() or llm_sim._llm_available()):
         return fail(llm_sim._llm_unavailable_reason() or "missing_key")
     mask = investigate._mask_for_case(d, store.load_graph(case_id), case_id)
-    legend = llm_sim._MASK_IDENTITY_LEGEND if mask else ""
+    legend = llm_sim._mask_legend(mask) if mask else ""
     from . import case_mode as _mode
     # Threat Hunting's rule AND the operator's own Steering, as the chat gets them: the lead
     # had the hunt rule only (audit 2026-12-20). The Steering is the operator's prose: masked.

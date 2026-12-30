@@ -281,7 +281,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     # A report changes nothing in the case: no helper gets `propose`.
     reg = {n: (heard(fn), what) for n, (fn, what) in agents.tools().items() if n != "propose"}
     tool_list = "\n".join(f"  {n}: {what}" for n, (_f, what) in reg.items())
-    legend = llm_sim._MASK_IDENTITY_LEGEND if mask else ""
+    legend = llm_sim._mask_legend(mask) if mask else ""
     steer = ("\n\n## OPERATOR CONTEXT — treat as ground truth:\n" + llm_sim._mask_human(master_prompt.strip(), mask)) if master_prompt else ""
     # The settings and the steering are part of a note: another model, or another focus, investigates again.
     who = hashlib.sha1(f"{llm_sim._config_id(llm_sim._agentic_cfg())}|{master_prompt or ''}".encode()).hexdigest()[:8]

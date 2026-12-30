@@ -120,6 +120,16 @@ class OneNameOnePseudonym(unittest.TestCase):
         self.assertEqual(2, len(set(__import__("re").findall(r"Hostname\d+", out))), out)
         self.assertNotIn("Username", out)
 
+    def test_the_model_learns_what_a_hidden_name_says(self):
+        m = DataAnonymizer()
+        llm_sim._build_mask_mapping(_graph(("account", "pentest-svc"), ("account", "latest.jones"), ("asset", "BACKUP-01")), m)
+        out = llm_sim._mask_legend(m)
+        self.assertIn(f'{m.mapping["pentest-svc"]} has "pentest"', out)
+        self.assertIn(f'{m.mapping["BACKUP-01"]} has "backup"', out)
+        self.assertNotIn(m.mapping["latest.jones"] + " has", out)
+        self.assertNotIn("pentest-svc", out)
+        self.assertEqual(llm_sim._MASK_IDENTITY_LEGEND, llm_sim._mask_legend(DataAnonymizer()))
+
     def test_a_file_extension_is_no_domain(self):
         m = DataAnonymizer()
         llm_sim._build_mask_mapping(_graph(("asset", "Collected files log: shop.zip")), m)

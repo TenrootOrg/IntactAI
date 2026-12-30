@@ -455,7 +455,12 @@ HOW_SURE = (
     "most linked steps, not the loudest alert. The answer and the cards agree: never write that "
     "nothing is compromised when a card or your own facts say that it is. An alert with an ordinary "
     "explanation (a planned test, an administration tool, a deployment) and no link to an attacker's "
-    "activity is NOT a compromise: call it an open question.")
+    "activity is NOT a compromise: call it an open question. "
+    # a no-attack case: the announced test of "pentest-svc" became two hosts "compromised" (2026-12-30)
+    "The same holds for a whole chain, also with attack tools and a high rating, when the name of its account, "
+    "host or tool says that it is a test, a scan, a backup or a deployment and no step comes from outside: "
+    "write ACTIVITY TO CONFIRM, name the person to ask, and propose no compromised or true positive card "
+    "before the answer.")
 CHAT_SYSTEM_PROMPT += HOW_SURE
 OLDER_RULES = (
     "These findings were built by an earlier version of the detection rules; rules fixed since may title or "
@@ -940,6 +945,18 @@ _MASK_IDENTITY_LEGEND = (
     "same letters, case and digits, no space before the number, no plural -- because the "
     "real values are put back by exact match.\n\n"
 )
+_NAME_SAYS = re.compile(r"(?i)(?<![a-z])(pen-?test|red-?team|test|scan(?:ner)?|backup|deploy(?:ment)?)(?![a-z])")
+
+
+def _mask_legend(mask) -> str:
+    """The legend, and what a hidden name says in plain words: the account of an announced
+    penetration test was only "SAM1", and the model called the test an attack (2026-12-30)."""
+    says = {ps: m.group(1).lower() for name, ps in (getattr(mask, "mapping", None) or {}).items()
+            if str(ps).startswith(("SAM", "Username", "Hostname")) and (m := _NAME_SAYS.search(name))}
+    if not says:
+        return _MASK_IDENTITY_LEGEND
+    return (_MASK_IDENTITY_LEGEND + "WHAT A HIDDEN NAME SAYS: " + ", ".join(f'{p} has "{w}" in its name' for p, w in
+            list(says.items())[:40]) + ". An attacker can choose such a name too: it is a reason to ask the owner, not a proof.\n\n")
 
 
 def _norm_domain(d: str) -> str:
@@ -4162,7 +4179,7 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                         + _apply_mask(_mask_human(f"{turns}Q: {question}", mask), mask))
                 if master_prompt:                     # the Steering, typed by the operator
                     system = system.replace(master_prompt.strip(), _mask_human(master_prompt.strip(), mask))
-                system = _MASK_IDENTITY_LEGEND + system
+                system = _mask_legend(mask) + system
             ans = _real_llm(system, user, run_id=run_id, max_output_tokens=max_output_tokens, purpose="chat")
             if not (ans or "").strip():
                 # A reasoning model that spent its allowance thinking: the chat showed an
