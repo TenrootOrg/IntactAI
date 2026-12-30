@@ -158,6 +158,21 @@ class Reads(unittest.TestCase):
         s, rows = self.read(start + "".join(block.format(i % 10, "", f"SELECT {i};") for i in range(60)), "slow.log", sizes=4000)
         self.assertEqual([f"SELECT {i};" for i in range(60)], [r["raw"]["statement"] for r in rows if "statement" in r["raw"]], "no event is cut")
 
+    # -- the chat
+    def test_a_note_that_is_a_log_also_meets_the_rules(self):
+        log = "\n".join(SSH.format(i) for i in range(30))
+        s, rows = self.read(log, "auth.txt", X.NOTES)
+        self.assertEqual(X.NOTES, s["data_type"])
+        self.assertTrue(s["alerts"])
+        self.assertEqual(30, s["lines"])
+        m = EmailMessage()
+        m["From"], m["To"], m["Subject"], m["Date"] = "it@corp.example", "ir@corp.example", "logs", "Thu, 10 Dec 2026 09:00:00 +0000"
+        m.set_content("The log is attached.\n")
+        m.add_attachment(log.encode(), maintype="text", subtype="plain", filename="auth.log")
+        self.assertTrue(self.read(bytes(m), "mail.eml", X.NOTES)[0]["alerts"])
+        talk = "\n".join(f"[09:{i:02d}] Dana Levi: I ran mimikatz.exe sekurlsa::logonpasswords on WS0{i}" for i in range(6))
+        s, rows = self.read(talk, "talk.txt", X.NOTES)
+        self.assertEqual((0, 6), (s["alerts"], len(rows)), "what a person says is no detection")
 
 
 if __name__ == "__main__":

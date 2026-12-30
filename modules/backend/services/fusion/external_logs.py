@@ -775,8 +775,8 @@ def extract_facts(lines, *, call, mask=None, revert=None) -> tuple[list, dict]:
 
 def _ingest_notes(case_id, run_id, text, log) -> tuple[list, list, dict]:
     """(rows, facts, summary) for incident notes. Rows keep every line with what it
-    names, for search and for the hosts / accounts it links to; no detection rule
-    reads them -- a customer writing "mimikatz" is not a detection."""
+    names, for search and for the hosts / accounts it links to. The detection rules read only
+    a log or an e-mail (_note_detections): a customer writing "mimikatz" is not a detection."""
     lines = text.splitlines()
     rows = indicator_rows(lines)
     summary = {"format": "text", "via": "notes", "lines": sum(1 for ln in lines if ln.strip())}
@@ -805,6 +805,38 @@ def _ingest_notes(case_id, run_id, text, log) -> tuple[list, list, dict]:
             "they name; nothing is condensed", "info")
     summary["facts"] = len(facts)
     return rows, facts, summary
+
+
+# "[09:12] Dana Levi: ...": a person speaks. A level word there is a program's line.
+_SAYS = re.compile(r"^\W*(?:\[[^\]]{1,40}\]\s*|\d{1,2}[:.]\d{2}(?::\d{2})?\s*(?:[AaPp][Mm])?\s*[-,]?\s*)"
+                   r"(?!(?:Error|Warning|Warn|Info|Information|Debug|Notice|Critical|Fatal|Trace|Alert)\b)[A-Z][a-z][\w'.-]{0,30}(?: [A-Z][\w'.-]{0,30}){0,2}\s*(?:\([^)]{0,80}\))?\s*:")
+
+
+def _note_detections(case_id, run_id, path, name, text, log) -> tuple[list, int]:
+    """(rows, alerts) of a text file or an e-mail from the chat, read as External data reads it: a log that
+    somebody saved as .txt, or the attachments of an e-mail, can hold an attack. Nothing for prose or a conversation."""
+    import shutil
+    from . import file_types
+    from .file_readers import ends
+    kind = file_types.identify(name, os.path.getsize(path), *ends(path))["type"]
+    lines = [ln for ln in text[:1 << 16].splitlines() if ln.strip()][:200]
+    if kind not in ("log", "e-mail", "mailbox") or sum(1 for ln in lines if _SAYS.match(ln)) >= 0.3 * max(1, len(lines)):
+        return [], 0
+    rows, alerts, work = [], 0, os.path.join(downloads_dir(run_id), "inside")
+    os.makedirs(work, exist_ok=True)
+    try:
+        for out, s in _batches(case_id, run_id, path, name, work, log, use_model=False):
+            alerts += s["alerts"]
+            new = out if isinstance(out, list) else out.rows()
+            for r in new:
+                if (r.get("raw") or {}).get("example_rows"):
+                    r["raw"]["example_rows"] = [i + len(rows) for i in r["raw"]["example_rows"]]
+            rows += new[:max(0, MAX_ROWS - len(rows))]
+    except ValueError as e:                                # the notes stay
+        log(f"Intact could not examine the file with the detection rules: {e}", "warning")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return rows, alerts
 
 
 def reported_facts(case_id, limit=FACTS_IN_CONTEXT) -> list:
@@ -847,8 +879,12 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
     if hunt is not None:
         return _ingest_hunt(run_id, path, hunt, data_type, log)
     if data_type == NOTES:
-        out, facts, summary = _ingest_notes(case_id, run_id, read_text(path), log)
-        summary.update(data_type=NOTES, rows=len(out), alerts=0, row_errors=0,
+        text = read_text(path)
+        out, facts, summary = _ingest_notes(case_id, run_id, text, log)
+        found, alerts = _note_detections(case_id, run_id, path, name or os.path.basename(path), text, log)
+        # First the rows that point at each other by their number
+        out = found + out
+        summary.update(data_type=NOTES, rows=len(out), alerts=alerts, row_errors=0,
                        first_ts=None, last_ts=None)
         _write(run_id, {artifact_name(NOTES): out, FACTS_KEY: facts})
         return summary
@@ -1001,15 +1037,15 @@ def _expected(path) -> dict:
         return {}
 
 
-def _batches(case_id, run_id, path, name, work, log, window=None):
+def _batches(case_id, run_id, path, name, work, log, window=None, use_model=True):
     """(rows, summary) of a file, a batch at a time: a log's pieces, or what file_readers
     finds in it."""
     from .file_readers import Helper
     with contextlib.closing(Helper()) as helper:
-        yield from _file_batches(case_id, run_id, path, name, work, log, helper, window)
+        yield from _file_batches(case_id, run_id, path, name, work, log, helper, window, use_model)
 
 
-def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
+def _file_batches(case_id, run_id, path, name, work, log, helper, window=None, model=True):
     from services.workflow_service import is_cancelled
     from . import file_readers as fr
     from .storage_check import text_of
@@ -1114,7 +1150,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
                 for text in once((pieces if part.kind == "log" else fr.readable)(part.path)):
                     no += 1
                     # The model reads the start of a file only: one description, not one per piece.
-                    out, s = read(text, use_model=alone and no == 1 and fr.for_model(part.name, text))
+                    out, s = read(text, use_model=model and alone and no == 1 and fr.for_model(part.name, text))
                     rows, alerts = rows + s["rows"], alerts + s["alerts"]
                     file.update(rows=rows, alerts=alerts)
                     if not source:
@@ -1325,7 +1361,7 @@ def start(case_id, item, data_type, replaces=None) -> str:
                 case_files._drop_log_run(case_id, replaces)
             update_run_status(rid, "completed", progress=100, details=s)
             log(f"done — {s['facts']:,} fact(s) from {s['lines']:,} line(s); chat and the report read them "
-                f"as the customer's account" if data_type == NOTES else
+                f"as the customer's account" + (f". {s['alerts']:,} alert(s); Refusion adds them to the case" if s["alerts"] else "") if data_type == NOTES else
                 f"done — {s['rows']:,} row(s), {s['alerts']:,} alert(s); Refusion adds them to the case", "success")
         except Exception as e:                             # noqa: BLE001
             if replaces:                                   # its rows are still there
