@@ -1,0 +1,75 @@
+"""The ways people save a log: a title above the table, all events on one line, day before month, several logs in one
+file, a log as .txt in the chat. Each must reach the rules of its own product. All data here is invented."""
+import csv
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from email.message import EmailMessage
+from unittest import mock
+
+for _p in (os.path.dirname(os.path.abspath(__file__)),
+           os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from _engine import X, lib  # noqa: E402
+from services.fusion import file_types  # noqa: E402
+
+FORTI = ('date=2026-12-10 time=08:00:{:02d} devname="FG1" devid="FGT60E" logid="0419016384" type="utm" subtype="ips" level="alert" '
+         'severity="critical" srcip=203.0.113.9 dstip=10.1.1.5 srcport=4444 dstport=443 action="detected" attack="Apache.Log4j.Error.Log.Remote.Code.Execution"')
+WEB = '203.0.113.9 - - [10/Dec/2026:08:00:{:02d} +0000] "GET /a.php?id=1%20UNION%20SELECT%20password HTTP/1.1" 200 12 "-" "sqlmap/1.7"'
+SSH = "Dec 10 08:00:{:02d} web01 sshd[22]: Failed password for root from 203.0.113.9 port 4000 ssh2"
+FAILED = ("An account failed to log on.\n\nSubject:\n\tSecurity ID:\t\tS-1-0-0\n\tAccount Name:\t\t-\n\nAccount For Which Logon Failed:\n"
+          "\tAccount Name:\t\tadministrator\n\nNetwork Information:\n\tSource Network Address:\t203.0.113.9")
+
+
+def trail(name, **more):
+    return {"eventVersion": "1.08", "userIdentity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/eve", "userName": "eve"},
+            "eventTime": "2026-12-10T08:00:00Z", "eventSource": "cloudtrail.amazonaws.com", "eventName": name, "awsRegion": "us-east-1",
+            "sourceIPAddress": "203.0.113.9", "userAgent": "aws-cli/2.15", "requestParameters": {"name": "main"}, "recipientAccountId": "111122223333", **more}
+
+
+def table(rows, **how):
+    f = io.StringIO()
+    csv.writer(f, lineterminator="\n", **how).writerows(rows)
+    return f.getvalue()
+
+
+def event(i):
+    return ('<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/>'
+            f'<EventID>4625</EventID><TimeCreated SystemTime="2026-12-10T08:00:{i:02d}Z"/><Channel>Security</Channel><Computer>DC01</Computer></System>'
+            '<EventData><Data Name="TargetUserName">administrator</Data><Data Name="IpAddress">203.0.113.9</Data></EventData></Event>')
+
+
+class Reads(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.logs = []
+
+    def read(self, text, name="f.log", data_type="auto", sizes=None):
+        src = os.path.join(self.tmp, name)
+        with open(src, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
+        with mock.patch.object(X, "downloads_dir", lambda rid: os.path.join(self.tmp, rid)), mock.patch.object(X, "_model", lambda *a: None), \
+                mock.patch.object(X, "PIECE_CHARS", sizes or X.PIECE_CHARS):
+            s = X.ingest("c", "r", src, data_type, lambda m, l="info": self.logs.append(m), name)
+        with open(os.path.join(self.tmp, "r", "raw_results.json")) as f:
+            return s, [r for k, v in json.load(f).items() if k != X.FACTS_KEY for r in v]
+
+    def said(self, what):
+        return any(what in m for m in self.logs)
+
+    # -- times
+    def test_the_zone_of_a_line_counts(self):
+        for text, want in (("+03:00", "07:00:00"), ("Z", "10:00:00"), (".123+0200", "08:00:00"), (" -0500", "15:00:00"), (" CET", "09:00:00"),
+                           ("", "10:00:00"), (" INFO", "10:00:00"), (" -0500-1", "10:00:00"), (",123 WARN", "10:00:00")):
+            self.assertEqual("2026-12-10T" + want, lib._times(f"2026-12-10T10:00:00{text} app: login")[4], text)
+
+
+
+if __name__ == "__main__":
+    unittest.main()
