@@ -995,11 +995,10 @@ class VolWebClient:
         # vol3's pdbutil prints the exact pdbconv arguments for the kernel it
         # could not resolve. When it's in the log, hand the operator the command
         # instead of a description of one.
-        hint = re.search(r"pdbconv\.py\s+-p\s+(\S+)\s+-g\s+(\S+)", text)
-        if hint:
-            parts.append(
-                f"The image needs the ISF for {hint.group(1)} {hint.group(2)}."
-            )
+        # The LAST one: an image that failed earlier in the same half hour has its own line.
+        hints = re.findall(r"pdbconv\.py\s+-p\s+(\S+)\s+-g\s+(\S+)", text)
+        if hints:
+            parts.append("The image needs the ISF for {} {}.".format(*hints[-1]))
         count = self.windows_symbol_isf_count()
         if count == 0:
             parts.append(

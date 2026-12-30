@@ -418,6 +418,9 @@ class TestTheSymbolStoreIsReportedNotGuessed(unittest.TestCase):
         import subprocess
         real = subprocess.run
         log = (
+            # another image, some minutes before: its kernel must not be named
+            "[2026-09-22 09:40:00: INFO/MainProcess] The symbols can be downloaded "
+            "later using pdbconv.py -p ntkrnlmp.pdb -g 0123456789ABCDEF0123456789ABCDEF1\n"
             "[2026-09-22 10:00:00: INFO/MainProcess] Symbol file could not be "
             "downloaded from remote server\n"
             "[2026-09-22 10:00:00: INFO/MainProcess] The symbols can be downloaded "
@@ -433,6 +436,7 @@ class TestTheSymbolStoreIsReportedNotGuessed(unittest.TestCase):
         self.assertIn("kernel symbols", reason)
         self.assertIn("ntkrnlmp.pdb", reason)
         self.assertIn("3006AD7DBD884D8EB8F92EC21FFCEE4E2", reason)
+        self.assertNotIn("0123456789ABCDEF", reason)
         self.assertIn("MEMORY_SYMBOLS_AIRGAP", reason)
 
 
