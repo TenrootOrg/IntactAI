@@ -1439,6 +1439,10 @@ function renderConfig(info){
       <div id="cf-refusion-hint" style="color:var(--med);font-size:12px;margin-top:6px;display:none">Select at least one host to start Refusion.</div>
       <div id="cf-refusion-pending" style="color:var(--med);font-size:12px;margin-top:6px;display:${info.refusion_needed?'':'none'}">Some saved settings have no effect yet. Click Save and start Refusion.</div>
     </div>
+    <div class="cfgactions" data-needs="write">
+      <button class="ghost" style="flex:none" onclick="regenReport('${info.case_id}',false,true)">Examine everything again</button>
+      <div class="cfghint">After the first report, the AI model examines only what changed. If one of its conclusions is incorrect, examine the full case again. This takes longer and uses more tokens.</div>
+    </div>
     <div data-needs="write" style="max-width:360px;margin-top:16px;padding-top:12px;border-top:1px solid var(--bd)" oninput="event.stopPropagation()" onchange="event.stopPropagation()">
         <label>Autopilot decisions <span class="info" title="Review each one: autopilot prepares the decision with pictures of the records. Nothing changes until you select attack, false positive or expected, or ask the organisation. Apply automatically: autopilot applies the decisions that it is sure of and adds the evidence. You can undo each change.">i</span></label>
         <select id="cf-apdec" onchange="setApDecisions('${info.case_id}',this.value)">${opt('review','Review each one (recommended)',info.autopilot_decisions||'review')}${opt('auto','Apply automatically',info.autopilot_decisions||'review')}</select>
@@ -1601,8 +1605,7 @@ function regenButtonHtml(info){
     return `<button data-needs="write" class="dlbtn" disabled title="Nothing to report yet: this case has no fused data">Regenerate report</button>`;
   return info.report_generating
     ? `<button class="dlbtn" disabled title="${_genByOther(info)?'Report generation in progress, started by '+esc(_genByOther(info)):'A report generation is already in progress'}">In progress…</button>`
-    : `<button data-needs="write" class="dlbtn" onclick="regenReport('${id}')" title="Make the report again from the current state of the case, with your Timeline confirmations. In Configuration, you can set automatic reports for new data.">Regenerate report</button>`
-      +((window._md||'').trim()?` <button data-needs="write" class="dlbtn" onclick="regenReport('${id}',false,true)" title="Regenerate report examines only what changed. If a conclusion of the AI model is incorrect, examine the full case again. This takes longer.">Examine everything again</button>`:'');
+    : `<button data-needs="write" class="dlbtn" onclick="regenReport('${id}')" title="Make the report again from the current state of the case, with your Timeline confirmations. In Configuration, you can set automatic reports for new data.">Regenerate report</button>`;
 }
 // Overwrite both slots from `info`. Cheap (two small blocks), so it runs on every
 // poll tick rather than only on transitions that might be missed.
