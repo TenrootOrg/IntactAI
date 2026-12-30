@@ -84,7 +84,7 @@ def read_piece(text, log, known, **options):
     from . import sigma_eval as s
     given = isinstance(text, tuple)
     rules()
-    before = {k: known[k] for k in ("mapping", "scales") if known.get(k)}
+    before = {k: known[k] for k in ("mapping", "scales", "order") if known.get(k)}
     rows, summary, lines = run("read_piece", None if given else text, (text[0], list(text[1])) if given else None, before, options, s.where())
     known.update(before)
     for line in lines:

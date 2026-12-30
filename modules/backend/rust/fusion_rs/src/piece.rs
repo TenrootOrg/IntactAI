@@ -1,7 +1,7 @@
 //! One piece of a log from its text to its judged rows: `_read_piece` of external_logs.py when no model
 //! reads along. The rows stay here until they are written: as Python objects they took longer than all
 //! the work on them.
-use crate::columns::{self, rules, Mapping, Raised, Scales};
+use crate::columns::{self, rules, Mapping, Order, Raised, Scales};
 use crate::parse::{self, free_text, Window};
 use crate::sigma::{engine::Rules, pass};
 use crate::value::{head, Item, Row, Str, Val};
@@ -39,6 +39,8 @@ pub type AskModel = Box<dyn Fn(&[String], &str) -> Result<Option<(Vec<Item>, Row
 pub struct Known {
     pub mapping: Option<Mapping>,
     pub scales: Scales,
+    /// shortcut: a piece whose dates do not show their order is read before a later piece shows it; read the file twice if that matters
+    pub order: Order,
 }
 
 /// The log of an AI application often names no person and no address: it is a table all the same, and the rules about AI read it.
@@ -219,7 +221,12 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
         sum.set("data_type", "cloud".into());
     }
     let mut errors = 0;
-    let mut out = if rows.is_empty() { Vec::new() } else { columns::normalize(rows, &mapping, &mut errors, &mut known.scales) };
+    let before = known.order;
+    known.order = before.add(columns::day_order(&rows, &mapping));
+    if known.order.unknown() && !before.unknown() {
+        lines.push(("The dates do not show if the day or the month is first (example: 05/12/2026). Intact reads the month first. Make sure that the times are correct".into(), "warning"));
+    }
+    let mut out = if rows.is_empty() { Vec::new() } else { columns::normalize(rows, &mapping, known.order.days(), &mut errors, &mut known.scales) };
     let events = given && fmt == "Windows event log";
     out.par_iter_mut().with_min_len(64).for_each(|r| {
         if cloudtrail {
@@ -456,6 +463,9 @@ mod bind {
                 });
             }
         }
+        if let Some(Val::Str(o)) = r.get("order") {
+            k.order = Order { day_first: o.contains('d'), month_first: o.contains('m'), open: o.contains('?') };
+        }
         Ok(k)
     }
 
@@ -514,6 +524,7 @@ mod bind {
             Scale::Inverted => "inverted".into(),
         })).collect());
         known.set_item("scales", row_to(py, &scales)?)?;
+        known.set_item("order", [(k.order.day_first, "d"), (k.order.month_first, "m"), (k.order.open, "?")].iter().filter(|x| x.0).map(|x| x.1).collect::<String>())?;
         Ok((Rows(out), row_to(py, &sum)?, lines))
     }
 

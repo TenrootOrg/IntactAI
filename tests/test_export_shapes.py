@@ -64,6 +64,20 @@ class Reads(unittest.TestCase):
         return any(what in m for m in self.logs)
 
     # -- times
+    def test_one_date_shows_the_order_for_the_whole_column(self):
+        head = ["Time", "User", "Source IP", "Action"]
+        rows = [[f"{d:02d}/12/2026 08:00:00", "jdoe", "203.0.113.9", "login"] for d in range(9, 15)]
+        got = [r["n"]["ts"][:10] for r in self.read(table([head] + rows))[1] if "ts" in r["n"]][:6]
+        self.assertEqual([f"2026-12-{d:02d}" for d in range(9, 15)], got)
+        us = [[f"12/{d:02d}/2026 08:00:00", "jdoe", "203.0.113.9", "login"] for d in range(9, 15)]
+        self.assertEqual("2026-12-09", self.read(table([head] + us))[1][0]["n"]["ts"][:10])
+        self.assertFalse(self.said("month is first"))
+
+    def test_dates_that_can_be_both_are_read_month_first_with_a_warning(self):
+        rows = [["Time", "User", "Source IP", "Action"]] + [[f"0{d}/12/2026 08:00:00", "jdoe", "203.0.113.9", "login"] for d in range(5, 9)]
+        self.assertEqual("2026-05-12", self.read(table(rows))[1][0]["n"]["ts"][:10])
+        self.assertTrue(self.said("month is first"))
+
     def test_the_zone_of_a_line_counts(self):
         for text, want in (("+03:00", "07:00:00"), ("Z", "10:00:00"), (".123+0200", "08:00:00"), (" -0500", "15:00:00"), (" CET", "09:00:00"),
                            ("", "10:00:00"), (" INFO", "10:00:00"), (" -0500-1", "10:00:00"), (",123 WARN", "10:00:00")):
