@@ -34,7 +34,7 @@ INVESTIGATE_SYSTEM = (
     "  pivot({\"value\":\"<account|host|process|ip>\",\"window\":{\"start\":\"...\",\"end\":\"...\"}}) "
     "-> raw EVENTS mentioning that value across the case (the classic investigative "
     "pivot; window optional, ISO times).\n"
-    "  logs({\"query\":\"<ip|account|host|hash|words>\",\"window\":{...}}) -> rows of the "
+    "  logs({\"query\":\"<ip|account|host|hash|words> OR <other words>\",\"window\":{\"start\":\"ISO\",\"end\":\"ISO\"},\"file\":\"<optional name>\"}) -> rows of the "
     "LOG DATA attached to the case (SIEM / firewall / EDR / IdP exports), including rows "
     "that are not in the graph, and the lines of INCIDENT NOTES (what the customer said: "
     "a chat, interview notes -- reported, not evidence); total_matches is the real count.\n"
@@ -253,7 +253,7 @@ def _tool(case_id, name, args):
         return external_logs.search(case_id, args.get("query"),
                                     keys.to_utc_dt(win.get("start")) if win.get("start") else None,
                                     keys.to_utc_dt(win.get("end")) if win.get("end") else None,
-                                    limit=max(1, min(30, int(args.get("limit") or 30))))
+                                    limit=max(1, min(30, int(args.get("limit") or 30))), file=args.get("file"))
     if name == "clusters":
         # The SAME cards the page shows (scope_cards + the report's names), so
         # "cluster 3" in chat is card 3 on screen. It called zoom_targets with its
@@ -310,6 +310,7 @@ def _mask_for_case(d, graph, run_id):
         from services.data_anonymizer import DataAnonymizer
         mask = DataAnonymizer(custom_patterns=mk.get("patterns") or [])
         mask._ner = bool(mk.get("ner"))     # optional NER second pass (presidio_masker)
+        mask._row_names = dict(d.get("mask_names") or {})
         llm_sim._build_mask_mapping(graph, mask)
         llm_sim._log_mask_audit(run_id, mask)
         return mask
@@ -357,6 +358,8 @@ _DOMAIN_USER = re.compile(r"(?<![\\A-Za-z0-9._-])([A-Za-z][A-Za-z0-9._-]+)\\([A-
                           r"(?![A-Za-z0-9._$-]|\\(?![nrt]))")
 _PROFILE_DIR = re.compile(r"(?i)(?<![A-Za-z0-9])(?:Users|Documents and Settings)\\+"
                           r"([^\\/:*?\"'<>|\s]+(?: [^\\/:*?\"'<>|\s]+){0,2}(?=\\)|[^\\/:*?\"'<>|,;()\s]+)")
+_NAME_VALUE = re.compile(r"(?i)(?<![A-Za-z0-9])(?:[a-z]?user|user_?name|account|account_?name|login|by)[=:]\s?\"?([A-Za-z][A-Za-z0-9._@$-]{1,63})")
+_ROW_NAMES = 5000                                         # names that a case keeps
 _NOT_A_DOMAIN = {"files", "windows", "system32", "syswow64", "users", "appdata", "programdata", "desktop",
                  "documents", "downloads", "temp", "authority", "service", "builtin", "hklm", "hkcu", "hku", "hkcr"}
 _NOT_A_PROFILE = {"all users", "default user", "defaultuser0", "networkservice", "localservice"}
@@ -382,6 +385,8 @@ def _enrich_mask_from_result(mask, obj):
         if v not in getattr(mask, "mapping", {}):
             try:
                 mask._get_or_create_pseudo(v, cat)
+                if len(names := mask.__dict__.setdefault("_row_names", {})) < _ROW_NAMES:
+                    names[v] = cat
             except Exception:
                 pass
 
@@ -425,6 +430,8 @@ def _enrich_mask_from_result(mask, obj):
             if usr and dom.lower() not in _NOT_A_DOMAIN and not dom.lower().startswith("hkey_") \
                     and usr.rsplit(".", 1)[-1].lower() not in llm_sim._FILE_EXT:
                 reg(f"{dom}\\{usr}", "user")
+        for name in _NAME_VALUE.findall(v):
+            reg(name.rstrip("."), "user")
         for name in _PROFILE_DIR.findall(v):
             name = name.rstrip(".")
             if name[:1] not in "%$" and name.lower() not in _NOT_A_PROFILE:
@@ -437,6 +444,16 @@ def _enrich_mask_from_result(mask, obj):
         walk(obj)
     except Exception:
         pass
+
+
+def keep_row_names(case_id, mask):
+    """The case keeps the names that only raw rows hold, so each later turn, helper and report uses the same list."""
+    names = getattr(mask, "_row_names", None)
+    try:
+        if names and names != ((store.get_case(case_id) or {}).get("mask_names") or {}):
+            store._merge_case_details(case_id, {"mask_names": dict(names)})
+    except Exception as e:                                 # noqa: BLE001 -- the answer is ready; the Log says it
+        store.log_case_event(case_id, "Masking · names of raw rows not saved", "warning", type(e).__name__)
 
 
 def investigate(case_id, question, *, run_id=None, max_steps=6, log=None,

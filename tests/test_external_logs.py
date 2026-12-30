@@ -714,8 +714,45 @@ class IngestAndSearch(unittest.TestCase):
             from services import raw_results
             self.assertTrue(raw_results.ensure_streamed(fp))         # what a fuse does to the file
             self.assertEqual(1, X.search("c", "sekurlsa ws01")["total_matches"], "still found after a fuse")
+            r = X.search("c", "sekurlsa OR whoami", file="alerts")
+            self.assertEqual(2, r["total_matches"], "one or the other")
+            self.assertEqual(0, X.search("c", "ws01", file="other.log")["total_matches"], "only the file asked for")
             runs[0]["details"]["use_in_analysis"] = False
             self.assertEqual(0, X.search("c", "ws01")["total_matches"], "a switched-off log is not searched")
+
+    def test_a_file_is_read_from_a_time_on_and_named_to_the_model(self):
+        """The line that answers a question can be in a file that no rule marked (2026-12-30)."""
+        from unittest import mock
+        from services.fusion import keys, store
+        rows = [{"n": {"ts": f"2026-12-17T03:0{m}:00", "message": t}, "raw": {"_file": f}} for m, f, t in (
+            (1, "web/access.log", "GET /login 200"), (4, "api/app.log", "account created user=new1 by=boss"),
+            (6, "api/app.log", "audit log deleted by user=new1"), (6, "web/access.log", "GET /x 200"))]
+        rows += [{"n": {"ts": "2026-12-18T09:00:00", "message": "login ok user=new1"}, "raw": {"_file": "api/app.log"}}]
+        X._write("external_log_1", {"External.forensic": rows})
+        fp = os.path.join(self.tmp, "external_log_1", "raw_results.json")
+        from services import raw_results
+        raw_results.ensure_streamed(fp)
+        note = os.path.join(self.tmp, "note.txt")
+        with open(note, "w") as f:
+            f.write("first\nthe server was sold\n")
+        det = {"file_name": "shop.zip", "data_type": "forensic", "rows": 5, "alerts": 0, "first_ts": "2026-12-17T03:01:00",
+               "last_ts": "2026-12-18T09:00:00", "inside": 2, "files": [{"file": "api/app.log", "rows": 3, "alerts": 0}]}
+        case = {"case_files": [{"id": "a" * 12, "file_name": "note.txt", "kind": "text", "ai": True, "description": "what IT said"}]}
+        with mock.patch("services.workflow_service.get_automation_runs_by_case",
+                        lambda cid: [{"run_id": "external_log_1", "automation_type": "external_log", "details": det}]), \
+                mock.patch.object(store, "_raw_results_path", lambda rid, d: fp), mock.patch.object(store, "get_case", lambda cid: case), \
+                mock.patch("services.fusion.case_files.path_of", lambda cid, fid: note):
+            self.assertEqual([("shop.zip", 5, 0), ("note.txt", None, None)], [(f["file"], f.get("rows"), f.get("detections")) for f in X.overview("c")])
+            at = keys.to_utc_dt("2026-12-17T03:02:00Z")
+            r = X.read_file("c", "app.log", at)
+            self.assertEqual(["account created user=new1 by=boss", "audit log deleted by user=new1"], [x["text"] for x in r["rows"]])
+            r = X.read_file("c", "app.log", at, limit=1)
+            self.assertEqual((1, "2026-12-17T03:06:00"), (r["shown"], r["go_on_from"]))
+            r = X.read_file("c", "app.log", keys.to_utc_dt("2026-12-17T04:00:00Z"))
+            self.assertIn("2026-12-18T09:00:00", r["note"], "the next row is named")
+            self.assertEqual(3, X.read_file("c", "shop.zip", at)["shown"], "the whole attachment")
+            self.assertEqual([{"line": 2, "text": "the server was sold"}], X.read_file("c", "note.txt", contains="sold")["rows"])
+            self.assertIn("shop.zip", X.read_file("c", "nothing.log", at)["files"])
 
 
 ENDPOINT = "asset:endpoint:C.1"

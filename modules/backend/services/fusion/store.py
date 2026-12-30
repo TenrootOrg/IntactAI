@@ -2511,6 +2511,7 @@ def _case_mask(case_id, d):
     except Exception:
         return None
     mask._ner = bool(mk.get("ner"))     # optional NER second pass (presidio_masker)
+    mask._row_names = dict(d.get("mask_names") or {})
     # Presidio lifecycle + the "name = Person1" list -> its OWN case-Log
     # section, separate from the pattern masker's, so the operator sees
     # which system hid what. High detail cap so the full list survives.

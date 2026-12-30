@@ -447,11 +447,29 @@ CHAT_SYSTEM_PROMPT = (
 # Appended only when the chat can run tools (a case is attached). The analyst's
 # question reaches the model exactly as typed; the MODEL decides whether the case
 # overview is enough or it needs the explicit data behind it.
+# The chat said "no log shows a deletion" and a report "an external transfer is not established", with the
+# line that shows it in an attached file that nobody had opened (2026-12-30). No braces: this goes through .format().
+MISSING_PIECES = (
+    "MISSING PIECES: the detections are the main pieces of the puzzle, but most of what an attacker does "
+    "fires no rule. Put the pieces in order of time and name what is missing between them: how they got in, "
+    "how they got each account, how they came to each machine, whether an action worked, what was read, "
+    "changed or taken and where it went, what lets them come back, what the same account or address did "
+    "before the first and after the last detection. Think of what probably happened at the gap and which log "
+    "line would show it, then look for exactly that: the names beside the gap, the time beside the gap, the "
+    "file that would hold it (files_of_the_case; a file without a detection can hold it too). Follow a new "
+    "account, address or name that you find: attackers change address and account, so before you say that "
+    "they stopped or did not come back, find each account that they used, got or made and look for it later, "
+    "from any address. Do not search for what a detection already shows and do not read "
+    "files from end to end. Stop when the piece is found, or after two different searches that find nothing. "
+    "Only after such a search may you write that something is unknown, not shown or did not happen, and then "
+    "say what was searched.")
 CHAT_TOOLS_PROMPT = (
-    "\n\nFETCHING MORE: the attached graph is a SUMMARY of the case. If it is enough, "
-    "answer straight away. If the question needs the explicit data behind it — the raw "
+    "\n\nFETCHING MORE: the attached graph is a SUMMARY of the case. If it shows the whole answer, "
+    "answer straight away. If a part of the answer is missing in it, or you are about to write that "
+    "something is not shown, or the question needs the explicit data behind it — the raw "
     "rows of a finding, every event for an account or host, findings the summary left "
-    "out — fetch it first: reply with ONLY one JSON object and nothing else,\n"
+    "out — fetch it first. Answer each part of the question. Never write that you will look something up: "
+    "do it now.\n" + MISSING_PIECES + "\nTo fetch, reply with ONLY one JSON object and nothing else,\n"
     "  {\"tool\":\"<name>\",\"args\":{...}}\n"
     "and you will get the result, then may fetch again or answer. Tools:\n"
     "  search({\"query\":\"...\"}) -> findings matching the words, ranked.\n"
@@ -461,7 +479,7 @@ CHAT_TOOLS_PROMPT = (
     "  pivot({\"value\":\"<account|host|process|ip>\",\"window\":{\"start\":\"ISO\",\"end\":\"ISO\"}}) -> raw events "
     "mentioning that value (window optional).\n"
     "  clusters({}) -> the case's phases (host-cluster, time-window hotspots).\n"
-    "  logs({\"query\":\"<ip|account|host|hash|words>\",\"window\":{...}}) -> rows of the log data attached "
+    "  logs({\"query\":\"<ip|account|host|hash|words> OR <other words>\",\"window\":{\"start\":\"ISO\",\"end\":\"ISO\"},\"file\":\"<optional name>\"}) -> rows of the log data attached "
     "to the case (SIEM / firewall / EDR / IdP exports), including rows not in the summary, and "
     "the lines of incident notes (what the customer said -- reported, not evidence).\n"
     "Fetch only what the question needs — at most {n} fetches. When you answer, write it "
@@ -469,7 +487,7 @@ CHAT_TOOLS_PROMPT = (
 )
 # 6, not 4: with raw-data lookups (one host, one window, one value) an answer can need a
 # sources list, a query and a narrower second query on top of the case lookups.
-MAX_CHAT_FETCHES = 6
+MAX_CHAT_FETCHES = 8
 
 # The grounded analyst pass. Anti-hallucination discipline mirrors the agentic HARD
 # RULES (FACT vs INFERENCE, cite only what's in the graph). The deterministic findings
@@ -1263,6 +1281,10 @@ def _build_mask_mapping(graph, mask):
             if old and old != cp:
                 mask.reverse_mapping.pop(old, None)
         mask.reverse_mapping[cp] = canon
+    known = {k.lower() for k in mask.mapping}              # names that earlier turns read in raw rows
+    for name, cat in (getattr(mask, "_row_names", None) or {}).items():
+        if name.lower() not in known:
+            mask._get_or_create_pseudo(name, cat)
 
 
 # Identifier characters that are part of ONE token, so a match can't run across
@@ -3901,7 +3923,7 @@ def _chat_tool_call(ans):
 
 
 _FETCH_LABEL = {"search": "search", "list_findings": "findings list", "evidence": "raw evidence",
-                "pivot": "pivot", "clusters": "phases", "logs": "attached logs", "propose": "proposal",
+                "pivot": "pivot", "clusters": "phases", "logs": "attached logs", "read_file": "attached file", "propose": "proposal",
                 "blueprints": "collection blueprints"}
 
 
@@ -3912,6 +3934,15 @@ class ChatEscalate(Exception):
     def __init__(self, question):
         super().__init__("investigate")
         self.question = question
+
+
+def _files_of(case_id) -> list:
+    """external_logs.overview, or nothing: a help for the model, never a reason to fail."""
+    try:
+        from . import external_logs
+        return external_logs.overview(case_id)
+    except Exception:                                      # noqa: BLE001
+        return []
 
 
 def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_output_tokens=None):
@@ -4067,6 +4098,8 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                 # the findings come from older rules (store.rules_behind): the chat stated a
                 # stale "Injected process with C2" as fact (2026-12-21)
                 _ac["findings_built_by_older_rules"] = "These findings were built by an earlier version of the detection rules; rules fixed since may title or rate some of them differently (a claim like C2 or a critical severity may not hold today). Treat titles and severities as unverified, and say so when they matter."
+            if tool_case:
+                _ac["files_of_the_case"] = _files_of(tool_case)
             if cards_now:
                 # The cards as they are NOW: the chat said "16 cards still pending" from an old
                 # message in its history after every one was applied (evaluation, 2026-12-20).
@@ -4107,8 +4140,12 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                 # empty bubble (fault-injection pass, 2026-10-20). Say so, as the report does.
                 raise LLMUnavailable("empty_reply")
             if tool_case:
-                ans, fetched = _chat_fetch_loop(tool_case, system, user, ans, mask=mask, run_id=run_id,
-                                                max_output_tokens=max_output_tokens)
+                try:
+                    ans, fetched = _chat_fetch_loop(tool_case, system, user, ans, mask=mask, run_id=run_id,
+                                                    max_output_tokens=max_output_tokens)
+                finally:
+                    from . import investigate as _inv
+                    _inv.keep_row_names(tool_case, mask)
                 ans = _revert_mask(ans, mask)
                 if fetched:
                     looked = [f for f in fetched if f != "proposal"]   # a proposal is a card, not a lookup

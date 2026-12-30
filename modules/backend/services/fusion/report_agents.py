@@ -53,13 +53,15 @@ PLAN_SYSTEM = (
     '"helpers":[{{"role":"<role id>","goal":"<a question that spans units>","tools":["<tool>"],'
     '"focus":{{"hosts":[],"start":"","end":"","values":[]}}}}]}}\n'
     "At most {n} entries in `helpers`: only for what no unit answers alone -- how the attacker got in, what one "
-    "address or account did across units, what was read, changed or taken, what evidence is missing.")
+    "address or account did across units, what was read, changed or taken. `files` are the attached files of the case. A goal "
+    "names the missing piece, your idea of what happened there and what would prove it.")
 
 REVIEW_SYSTEM = (
     "You are the LEAD investigator of a DFIR case. `notes` are what your helpers found; `links` are values that "
     "several notes name -- the only proof that two notes belong together.\n" + agents._RULES + "\n\n"
-    "Reply with EXACTLY ONE JSON object, nothing else. EITHER one more round, only for a gap that changes the "
-    "conclusion and that a narrow lookup can close (at most {n}):\n"
+    "Reply with EXACTLY ONE JSON object, nothing else. EITHER one more round (at most {n}): for each missing piece that "
+    "changes the story and that `files` or another tool can show. What you would write in `open` is such a piece, unless a "
+    "note says that it was searched for:\n"
     '{{"helpers":[{{"role":"<role id>","goal":"<one narrow question>","tools":["<tool>"],'
     '"focus":{{"hosts":[],"start":"","end":"","values":[]}}}}]}}\n'
     "OR your view of the case, for the writer of the report:\n"
@@ -186,7 +188,7 @@ def _brief(u, links, plan) -> dict:
     times = sorted(str(x["time"]) for x in u["steps"] if x.get("time"))
     return {"unit": u, "goal": (goal + "\n" if goal else "") + base + "\nGive the finding ids you used as evidence. " + _ABOUT + "\nPART: "
             + json.dumps(part, default=str), "label": goal or base, "role": role,
-            "tools": list(dict.fromkeys([*(agents.ROLES[role][2] if role else ()), "search", "evidence", "pivot", "logs", "count", "raw_query"])),
+            "tools": list(dict.fromkeys([*(agents.ROLES[role][2] if role else ()), "search", "evidence", "pivot", "logs", "read_file", "count", "raw_query"])),
             "focus": {"hosts": sorted({h for x in u["steps"] for h in x["hosts"] if not str(h).startswith("+")})[:10],
                       "start": times[0] if times else "", "end": times[-1] if times else "", "values": u["values"][:10]}}
 
@@ -266,7 +268,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
         return None
     most = size["helpers"] * 4
     parts, late = parts[:most], [u["id"] for u in parts[most:]]
-    links, seen = shared(parts), _known(graph)
+    links, seen, files = shared(parts), _known(graph), llm_sim._files_of(case_id)
     seen |= _said(json.dumps(parts, default=str))
 
     def heard(fn):
@@ -337,7 +339,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     if todo:
         try:
             plan = ask(PLAN_SYSTEM.format(roles=agents._roles_text(), tools=tool_list, n=2),
-                       {"units": [{k: u.get(k) for k in ("id", "piece", "strength", "steps", "outside") if u.get(k)} for u in todo], "shared": links})
+                       {"units": [{k: u.get(k) for k in ("id", "piece", "strength", "steps", "outside") if u.get(k)} for u in todo], "shared": links, "files": files})
         except llm_sim.GenerationStopped:
             raise
         except Exception as e:                             # noqa: BLE001 -- each part has its standard question
@@ -366,7 +368,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
         for last in (False, True):
             try:
                 view = ask(REVIEW_SYSTEM.format(n=0 if last else size["helpers"], tools=tool_list) + ("\nThere is no further round: give your view." if last else ""),
-                           {"notes": _fit([{"id": n["id"], "question": n["question"], "found": n["masked"]} for n in notes], size), "links": named()})
+                           {"notes": _fit([{"id": n["id"], "question": n["question"], "found": n["masked"]} for n in notes], size), "links": named(), "files": files})
             except llm_sim.GenerationStopped:
                 raise
             except Exception as e:                         # noqa: BLE001 -- the notes stand without the lead's view
@@ -386,6 +388,7 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
         first = [n["text"] for n in notes if n["id"] in ids]
         _save(case_id, {f"{who}:view:" + hashlib.sha1("|".join(sorted(first)).encode()).hexdigest()[:16]: {
             "view": view, "more": [{k: n[k] for k in ("id", "text", "question", "values", "story")} for n in notes if n["id"] not in ids]}})
+    investigate.keep_row_names(case_id, mask)
     links = named()
     say("Report · investigation finished", "success", f"{len(notes)} note(s), {len(links)} value(s) connect them")
     return {"notes": notes, "links": links, **view, "not_reached": late, "seen": seen}

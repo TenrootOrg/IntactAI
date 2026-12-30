@@ -29,7 +29,7 @@ from urllib.parse import unquote
 
 from services import archive_guard
 
-from . import native
+from . import keys, native
 
 DATA_TYPES = {"siem": "SIEM", "firewall": "Firewall", "edr": "EDR", "idp": "Identity provider",
               "proxy": "Proxy / DNS", "cloud": "Cloud audit log", "other": "Logs", "notes": "Incident notes",
@@ -1345,47 +1345,139 @@ def start(case_id, item, data_type, replaces=None) -> str:
 
 
 # -- chat: search the attached rows ---------------------------------------------------
+SEARCH_PARTS = 6          # "a OR b OR ..."
+READ_ROWS = 60            # rows of one read_file()
+OVERVIEW_FILES = 40
 _SEARCH_ROWS = 4000       # of the hits, the first and the last: what is looked at to name the kinds
 _VARIES = re.compile(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b[0-9a-f]{16,}\b|\d+", re.I)
 
 
-def _hits(rid, det, words, lo, hi):
-    """(number of rows of a run with every word, the first and the last of them as (row number, row))."""
+def _hits(rid, det, parts, lo, hi):
+    """(number of rows of a run with every word of one of the parts, the first and the last of them as (row number, row))."""
     from . import store
     path = store._raw_results_path(rid, det)
     if not path:
         return 0, []
     text = [t.strftime("%Y-%m-%dT%H:%M:%S") if t else "" for t in (lo, hi)]
-    done = native.run("_find_rows", path, words, *text, _SEARCH_ROWS)
+    done = native.run("_find_rows", path, parts, *text, _SEARCH_ROWS)
     if done is None:                                       # an older layout: loading it writes it again, one row on each line
         store._agentic_collected_data(rid, det)
-        done = native.run("_find_rows", path, words, *text, _SEARCH_ROWS) or (0, [])
+        done = native.run("_find_rows", path, parts, *text, _SEARCH_ROWS) or (0, [])
     return done[0], [(i, json.loads(t)) for i, t in done[1]]
 
 
-def search(case_id, query, lo=None, hi=None, limit=30) -> dict:
+def _attached(case_id) -> list:
+    """[(run id, details)] of the log data that the analysis may use."""
+    from services.workflow_service import get_automation_runs_by_case
+    return [(r["run_id"], r.get("details") or {}) for r in get_automation_runs_by_case(case_id)
+            if r.get("automation_type") == RUN_TYPE and (r.get("details") or {}).get("use_in_analysis") is not False]
+
+
+def _word(s) -> str:
+    return json.dumps(str(s))[1:-1].lower()                # as json.dumps wrote it in the row
+
+
+def _in_file(det, file):
+    """(is it asked for, the word that its rows then hold): `file` names an attachment or a file inside one."""
+    want = str(file or "").strip().lower()
+    return (True, "") if not want or want in str(det.get("file_name") or "").lower() else (bool(det.get("inside")), want)
+
+
+def overview(case_id) -> list:
+    """What each file of the case is, for the model: without it the chat answered "no log shows a deletion"
+    with the log that shows it attached and never opened. A file with rows and no detection is where a
+    missing piece can be."""
+    out = []
+    for _rid, det in _attached(case_id):
+        out.append({"file": det.get("file_name"), "what": DATA_TYPES.get(det.get("data_type"), "Log data"), "rows": det.get("rows"),
+                    "from": det.get("first_ts"), "to": det.get("last_ts"), "detections": det.get("alerts"),
+                    **({"holds": [{"file": f.get("file"), "rows": f.get("rows"), "detections": f.get("alerts")} for f in det["files"][:OVERVIEW_FILES]],
+                        "files_inside": det.get("inside")} if det.get("files") else {}),
+                    **({"events_not_read_outside_the_time_window": det["outside_window"]} if det.get("outside_window") else {})})
+    from . import case_files, store
+    for x in (store.get_case(case_id) or {}).get("case_files") or ():
+        if x.get("kind") == "text" and not x.get("run_id") and x.get("ai", True):
+            out.append({"file": x.get("file_name"), "what": "Text document: " + str(x.get("description") or x.get("name") or "")[:200]})
+    return out[:OVERVIEW_FILES * 2]
+
+
+def read_file(case_id, file, start=None, minutes=10, contains="", line=1, limit=READ_ROWS) -> dict:
+    """One file as it is, from a time on: what stands before and after a hit. search() gives one row for each
+    kind and no order. A text document has no rows: its lines, from `line` on."""
+    from datetime import timedelta
+    words = [_word(w) for w in str(contains or "").split()]
+    minutes, limit = max(1, min(1440, int(minutes or 10))), max(1, min(READ_ROWS, int(limit or READ_ROWS)))
+    if not str(file or "").strip():
+        return {"error": "read_file needs a file name: see the files of the case"}
+    rows, after, found, total = [], None, False, 0
+    for rid, det in _attached(case_id):
+        ok, inner = _in_file(det, file)
+        if not ok:
+            continue
+        if start is None:
+            start = keys.to_utc_dt(det.get("first_ts"))
+        end = start + timedelta(minutes=minutes) if start else None
+        mine = lambda r: not inner or inner in str((r.get("raw") or {}).get("_file") or "").lower()      # noqa: E731,B023
+        found = found or not inner or inner in str(det.get("files") or "").lower() or bool(_hits(rid, det, [[_word(inner)]], None, None)[0])
+        n, got = _hits(rid, det, [[*words, *([_word(inner)] if inner else [])]], start, end)
+        got = [r for _i, r in got if mine(r)]
+        total += n if n > _SEARCH_ROWS else len(got)
+        rows += got
+        if not got and end:
+            _n, late = _hits(rid, det, [[*words, *([_word(inner)] if inner else [])]], end, None)
+            after = min([t for t in [after, *(str(r["n"].get("ts") or "") for _i, r in late if mine(r) and r.get("n"))] if t], default=None)
+    if not found:
+        return _document(case_id, file, contains, line)
+    rows.sort(key=lambda r: str((r.get("n") or {}).get("ts") or ""))
+    shown, size = rows[:limit], max(160, 9000 // max(1, min(limit, len(rows))))
+    out = {"file": file, "total_matches": total, "shown": len(shown), "rows": [
+        {**{k: (r.get("n") or {}).get(k) for k in ("ts", "user", "host") if (r.get("n") or {}).get(k)}, "text": str((r.get("n") or {}).get("message") or json.dumps(r.get("raw"), default=str))[:size]} for r in shown]}
+    if len(rows) > limit:
+        out["go_on_from"] = (rows[limit].get("n") or {}).get("ts")
+    if not rows:
+        out["note"] = f"Nothing here in these {minutes} minutes." + (f" The next row is at {after}." if after else " No later row.")
+    return out
+
+
+def _document(case_id, file, contains, line) -> dict:
+    from . import case_files, store
+    want, low = str(file).strip().lower(), str(contains or "").lower()
+    for x in (store.get_case(case_id) or {}).get("case_files") or ():
+        path = case_files.path_of(case_id, x["id"]) if x.get("kind") == "text" and x.get("ai", True) and not x.get("run_id") else None
+        if not path or want not in f"{x.get('file_name')} {x.get('name')}".lower():
+            continue
+        lines = read_text(path).splitlines()
+        hits = [(i, t) for i, t in enumerate(lines, 1) if i >= max(1, int(line or 1)) and low in t.lower()]
+        return {"file": x.get("file_name"), "lines_in_file": len(lines), "total_matches": len(hits), "shown": min(len(hits), READ_ROWS),
+                "rows": [{"line": i, "text": t[:400]} for i, t in hits[:READ_ROWS]]}
+    return {"error": "no file of the case has this name", "files": [f["file"] for f in overview(case_id)]}
+
+
+def search(case_id, query, lo=None, hi=None, limit=30, file="") -> dict:
     """Rows of the case's log data (switched-in attachments) holding every word of
-    `query`, optionally inside [lo, hi]. Reads the rows themselves, not the graph:
-    the graph keeps only what met the case, the question may be about the rest.
+    `query` (or of one of its parts: "a b OR c"), optionally inside [lo, hi] and in one file.
+    Reads the rows themselves, not the graph: the graph keeps only what met the case, the
+    question may be about the rest.
     One row for each kind (the same text but for its numbers), in order of time: a list of the first
     15 rows of a client that guessed 240 passwords never came to what it did after the sign-in."""
-    from services.workflow_service import get_automation_runs_by_case
-    from . import store
-    words = [json.dumps(t)[1:-1].lower() for t in str(query or "").lower().split()]
-    if not words:
+    parts = [p for p in ([_word(t) for t in x.split()] for x in re.split(r"\s+OR\s+", str(query or ""))[:SEARCH_PARTS]) if p]
+    if not parts:
         return {"error": "logs needs a query: an IP, account, host, hash or words"}
     kinds, total, looked, files = {}, 0, 0, []
-    for run in get_automation_runs_by_case(case_id):
-        det = run.get("details") or {}
-        if run.get("automation_type") != RUN_TYPE or det.get("use_in_analysis") is False:
+    for rid, det in _attached(case_id):
+        files.append(det.get("file_name") or rid)
+        ok, inner = _in_file(det, file)
+        if not ok:
             continue
-        files.append(det.get("file_name") or run.get("run_id"))
-        n_all, found = _hits(run["run_id"], det, words, lo, hi)
+        n_all, found = _hits(rid, det, [[*p, *([_word(inner)] if inner else [])] for p in parts], lo, hi)
+        if inner:
+            found = [(i, r) for i, r in found if inner in str((r.get("raw") or {}).get("_file") or "").lower()]
+            n_all = n_all if n_all > _SEARCH_ROWS else len(found)
         total, looked = total + n_all, looked + len(found)
         for i, r in found:
             n, raw = r.get("n") or {}, r.get("raw") or {}
             ts = str(n.get("ts") or "")
-            k = kinds.setdefault((run["run_id"], raw.get("_file"), _VARIES.sub("#", str(n.get("message") or json.dumps(raw, default=str)))[:300]),
+            k = kinds.setdefault((rid, raw.get("_file"), _VARIES.sub("#", str(n.get("message") or json.dumps(raw, default=str)))[:300]),
                                  {"file": raw.get("_file") or det.get("file_name"), "row": i, "like_this": 0, "first": ts, "last": ts, "n": n, "raw": raw})
             k["like_this"] += 1
             k["last"] = max(k["last"], ts)
