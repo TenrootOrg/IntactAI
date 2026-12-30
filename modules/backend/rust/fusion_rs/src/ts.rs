@@ -373,7 +373,11 @@ pub fn ts_text(v: &str) -> Option<String> {
     if let Some(t) = quick(s) {
         return Some(t);
     }
-    let (named, dated);
+    let (named, dated, kibana);
+    if s.contains(" @ ") {                             // Dec 10, 2026 @ 08:00:00.000
+        kibana = s.replacen(" @ ", " ", 1);
+        s = &kibana;
+    }
     if let Some(t) = s.strip_suffix("(UTC)") {      // a decoy machine: 2024-06-19 11:02:03 (UTC)
         named = format!("{t}UTC");
         s = &named;

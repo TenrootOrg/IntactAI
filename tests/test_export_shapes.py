@@ -119,6 +119,45 @@ class Reads(unittest.TestCase):
         self.read(table(rows[1:]), "b.csv")
         self.assertTrue(self.said("does not give the names"))
 
+    # -- products
+    def test_products_by_the_form_that_people_export(self):
+        k = "winlog.event_data."
+        short = [["TimeCreated", "Id", "LevelDisplayName", "Message"]] + [[f"12/10/2026 8:00:{i:02d} AM", "4625", "Information", FAILED] for i in range(25)]
+        kibana = [["@timestamp", "event.code", "event.provider", "winlog.channel", "host.name", k + "TargetUserName", k + "IpAddress"]] + \
+                 [[f"Dec 10, 2026 @ 08:00:{i:02d}.000", "4625", "Microsoft-Windows-Security-Auditing", "Security", "DC01", "administrator", "203.0.113.9"] for i in range(25)]
+        portal = [["Date (UTC)", "Request ID", "User", "Username", "Application", "Resource", "IP address", "Location", "Status", "Sign-in error code",
+                   "Failure reason", "Client app", "Conditional Access"]] + \
+                 [[f"2026-12-10T08:00:{i:02d}Z", f"r{i}", f"u{i}", f"u{i}@corp.example", "Azure Portal", "Microsoft Graph", "203.0.113.9", "X, X, NL", "Failure", "50126",
+                   "Invalid username or password.", "Browser", "Not Applied"] for i in range(25)]
+        quoted = "\n".join(",".join(f'"{c}"' for c in FORTI.format(i).replace('"', "").split()) for i in range(4))
+        ecs = [{"@timestamp": "2026-12-10T08:00:00Z", "event": {"action": "StopLogging", "provider": "cloudtrail.amazonaws.com", "dataset": "aws.cloudtrail"},
+                "source": {"ip": "203.0.113.9"}, "aws": {"cloudtrail": {"user_identity": {"type": "IAMUser", "arn": "arn:aws:iam::111122223333:user/eve"},
+                                                                       "flattened": {"request_parameters": {"name": "main"}}}}}]
+        original = [{**ecs[0], "event": {**ecs[0]["event"], "original": json.dumps(trail("StopLogging"))}}]
+        for name, text, what in (("short.csv", table(short), "Windows events"), ("kibana.csv", table(kibana), "Windows events"),
+                                 ("portal.csv", table(portal), "Entra ID sign-ins"), ("faz.csv", quoted, "FortiGate log"),
+                                 ("ecs.jsonl", "\n".join(map(json.dumps, ecs * 2)), "AWS CloudTrail"),
+                                 ("original.jsonl", "\n".join(map(json.dumps, original * 2)), "AWS CloudTrail")):
+            self.logs.clear()
+            s, rows = self.read(text, name)
+            self.assertTrue(self.said("Data type found: Microsoft " + what if "Entra" in what else "Data type found: " + what), (name, self.logs))
+            self.assertTrue(s["alerts"], name)
+            self.assertEqual("2026-12-10T08:00", rows[0]["n"]["ts"][:16], name)
+
+    def test_mysql_slow_log(self):
+        block = ("# Time: 2026-12-10T08:00:0{0}.000000Z\n# User@Host: root[root] @  [203.0.113.9]  Id:    12\n"
+                 "# Query_time: 12.1  Lock_time: 0.0 Rows_sent: 5  Rows_examined: 5\n{1}SET timestamp=1796889600;\n{2}\n")
+        start = "/usr/sbin/mysqld, Version: 8.0.36 (MySQL Community Server - GPL). started with:\nTcp port: 3306  Unix socket: /var/run/mysqld/mysqld.sock\n" \
+                "Time                 Id Command    Argument\n"
+        text = start + block.format(1, "use shop;\n", "SELECT '<?php system($_GET[1]); ?>'\nINTO OUTFILE '/var/www/html/s.php';") + block.format(2, "", "SELECT 1;")
+        s, rows = self.read(text, "slow.log")
+        row = rows[0]
+        self.assertEqual(("root", "203.0.113.9", "shop", "2026-12-10T08:00:01"), (row["n"]["user"], row["n"]["src_ip"], row["raw"]["database"], row["n"]["ts"]))
+        self.assertIn("\nINTO OUTFILE", row["raw"]["statement"])
+        self.assertTrue(self.said("Database server log") and s["alerts"])
+        s, rows = self.read(start + "".join(block.format(i % 10, "", f"SELECT {i};") for i in range(60)), "slow.log", sizes=4000)
+        self.assertEqual([f"SELECT {i};" for i in range(60)], [r["raw"]["statement"] for r in rows if "statement" in r["raw"]], "no event is cut")
+
 
 
 if __name__ == "__main__":

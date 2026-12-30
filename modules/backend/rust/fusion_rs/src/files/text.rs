@@ -654,6 +654,11 @@ fn record_end(buf: &str, fmt: &str, csvish: bool) -> usize {
             to = end;
         }
     }
+    if fmt == "mysql-slow-log" {                           // an event starts with its time, or with its account in the same second
+        if let Some(i) = buf.rfind("\n# Time: ").or_else(|| buf.rfind("\n# User@Host: ")) {
+            return i + 1;
+        }
+    }
     let Some(end) = buf.rfind('\n') else { return 0 };
     let mut cut = Some(end);
     if csvish {                                            // a quoted cell may hold line breaks

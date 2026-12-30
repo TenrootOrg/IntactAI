@@ -706,6 +706,9 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     if lines.is_empty() {
         return (String::new(), vec![], vec![]);
     }
+    if let Some(got) = lines::mysql_slow(&lines) {
+        return got;
+    }
     let titles = table::title_lines(&lines);
     if titles > 0 {
         if let Some((fmt, rows, mut left)) = table::delimited(&lines[titles..]) {

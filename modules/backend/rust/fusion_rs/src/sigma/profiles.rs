@@ -207,7 +207,9 @@ pub fn profiles(ev: &Event) -> Profiles {
     if cloud_app {
         add!(out, "m365", -, "cloud_app");
     }
-    if !numbered && !blank(&id) && !chan.contains("/logs/") && !cloud_app && !(chan.is_empty() && prov.is_empty()) {
+    // Nor is CloudTrail that Elastic keeps: it has an eventID, and "event.provider" is the service of AWS.
+    let aws = || has!(ev, "eventSource") && has!(ev, "eventName") && has!(ev, "awsRegion", "userIdentity.type", "recipientAccountId");
+    if !numbered && !blank(&id) && !chan.contains("/logs/") && !cloud_app && !(chan.is_empty() && prov.is_empty()) && !aws() {
         windows_event(ev, &mut out, id.as_deref(), &chan, &prov);
         return out;
     }
@@ -315,7 +317,7 @@ pub fn profiles(ev: &Event) -> Profiles {
         add!(out, "gcp", -, "google_workspace.admin");
         add!(out, "google_workspace", -, "google_workspace.admin");
     }
-    if has!(ev, "eventSource") && has!(ev, "eventName") && has!(ev, "awsRegion", "userIdentity.type", "recipientAccountId") {
+    if aws() {
         add!(out, "aws", -, "cloudtrail");
     }
     if has!(ev, "api.operation") && lower(&said(ev, n!("metadata.product.name"))) == "cloudtrail" {

@@ -191,6 +191,7 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
     };
     parse::wazuh::rows(&mut rows);
     parse::inside(&mut rows);
+    rows.par_iter_mut().with_min_len(256).for_each(columns::elastic_cloudtrail);
     if rows.iter().take(300).any(|r| r.has("EventLog")) {
         parse::event_table(&mut rows);
     }
