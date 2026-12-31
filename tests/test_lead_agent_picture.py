@@ -133,6 +133,13 @@ class Picture(Base):
         self.assertEqual(obj["attack_technique_rules_set_aside_as_routine"][0]["rule"], MIMI)
         self.assertIn("CASE PICTURE", agents._context_text("c1", {}))
 
+    def test_a_long_story_shows_its_strongest_steps(self):
+        """The first 14 of 200 steps were the set-up of the network: the lead answered from them (2026-12-31)."""
+        steps = [{"title": f"Set-up {i}", "start": f"2026-01-{i + 1:02d}T10:00:00", "severity": "medium", "belief": .4, "tactic": "Execution"} for i in range(25)]
+        steps.append({"title": "Stolen passwords", "start": "2026-01-28T10:00:00", "severity": "critical", "belief": .9, "tactic": "Credential Access"})
+        got = agents._picture(graph(), {"stories": [{"n": 1, "steps": steps}]})["stories"][0]
+        self.assertEqual((len(got["steps"]), got["steps"][-1]["what"], got["more_steps"]), (14, "Stolen passwords", 12))
+
     def test_a_story_of_only_what_it_also_does_with_nothing_new_from_outside_is_marked(self):
         """The patch night (PsExec to 3 servers by one admin) is a question for the organisation;
         a web shell or AnyDesk abuse, every step dual-use too, brings a new outside indicator."""

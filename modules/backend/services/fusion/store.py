@@ -9,6 +9,7 @@ fetched, dispatched to their module mapper, assembled into one graph by
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import copy
@@ -2558,8 +2559,8 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
         # Remember the furthest phase reached, so a failure below can say WHERE the
         # fuse died instead of only that it did. Tracked even when _record is off.
         _phase["at"] = msg.split("·", 1)[-1].strip() or msg
-        if pct is not None:
-            _phase["pct"] = int(pct)
+        if pct is not None:                                # the mapping reports while the graph is built: it went 45, then 40
+            _phase["pct"] = pct = max(int(pct), _phase["pct"])
         if not _record:
             return
         if pct is not None:
@@ -2772,7 +2773,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
     min_sev = d.get("min_severity", "informational")
     _plog("Refusion · building case graph", "info",
           f"window {(window or {}).get('start') or 'open'}…{(window or {}).get('end') or 'now'}, "
-          f"severity {min_sev}+ · {_n_contrib} contributing run(s)", pct=45)
+          f"severity {min_sev}+ · {_n_contrib} contributing run(s)", pct=5)      # the runs are mapped in this step
     # subtract the environment baseline (if one was captured) so provisioning /
     # automation noise doesn't read as attack signal.
     baseline = None if d.get("is_baseline") else load_baseline(_env_key_from_members(members))
@@ -3740,7 +3741,8 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     # configured (CLAUDE.md), and an offline box got "Configure an AI model" (review 2026-12-21).
     # `quick`: the page to send at once, by the rules, also with a model.
     ai = not quick and bool(llm_sim._llm_available())
-    qs = questionnaire.generate(case_id, d, g, lang, progress) if ai else _rule_questions(case_id, d, g, lang)
+    with llm_sim.job("questionnaire"):
+        qs = questionnaire.generate(case_id, d, g, lang, progress) if ai else _rule_questions(case_id, d, g, lang)
     # One ROUND: the ~12 answers that change the case most, ranked; the rest in the next round,
     # re-ranked once these come back (D16 -- IT will not know everything; 296 questions buried
     # the ones that mattered). Questions for our own analyst go to Review, not to the page.
@@ -5539,8 +5541,11 @@ def log_case_event(case_id, action, status="ok", detail="", detail_max=500, **me
                 _s = next((x for x in _scopes(_d) if x["id"] == sid), None)
                 if _s and _s.get("window"):
                     act = f"{act} · {_window_label(_s['window'])}"
+        detail = str(detail)[:max(1, int(detail_max or 500))]
+        if act.startswith(("LLM · ", "Report", "Deep investigation", "Questions")):
+            detail += llm_sim.job_text()                   # which work this is, and how far it is
         entry = {"ts": _now_iso() + "Z", "action": act[:180],
-                 "status": lvl, "detail": str(detail)[:max(1, int(detail_max or 500))],
+                 "status": lvl, "detail": detail,
                  "scope": sid or _active_scope_id(_d)}
         _who = _actor()
         if _who != "system":               # who did it: a delete leaves only this line
@@ -5773,7 +5778,7 @@ def supersede_report_generations(reason: str) -> int:
 # slow gets its full timeout first. Both can be set in the agentic settings
 # (report_heartbeat_seconds / report_stuck_seconds) — the escape hatch every
 # background behaviour here is meant to have.
-REPORT_HEARTBEAT_SECONDS = 120
+REPORT_HEARTBEAT_SECONDS = 60
 REPORT_STUCK_SECONDS = 15 * 60
 
 
@@ -6085,12 +6090,13 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None, f
         _release_report_run(case_id, lock)
         raise
 
+    @llm_sim.job("report")
     def _worker():
         stop, written = threading.Event(), False
         try:
             _m, _p, _ = _configured_fusion_model()
-            threading.Thread(target=_report_watchdog,
-                             args=(case_id, f"{_model_label(_m)} ({_p})", stop),
+            threading.Thread(target=contextvars.copy_context().run,
+                             args=(_report_watchdog, case_id, f"{_model_label(_m)} ({_p})", stop),
                              kwargs={"gen_id": gen_id}, daemon=True,
                              name=f"report-watchdog-{case_id}").start()
         except Exception:                                  # noqa: BLE001
@@ -6140,7 +6146,8 @@ def _with_working_report(case_id, d, g, report, *, narrate=False):
         from . import working_report as _wr
         # the stories of THIS graph: at fuse time it is not saved yet, and the cached ones are the old graph's
         wr = _wr.build(case_id, d, g, case_stories(case_id, d, g),
-                       call=_masked_model_call(case_id, d, g) if narrate else None)
+                       call=_masked_model_call(case_id, d, g) if narrate else None,
+                       summary=(re.search(r"\n## Executive Summary\n(.*?)(?=\n## |\Z)", report or "", re.S) or ["", ""])[1].strip()[:6000])
     except Exception as e:                       # noqa: BLE001 -- the report without it
         log_case_event(case_id, "Report · working picture left out", "warning", f"{type(e).__name__}: {e}"[:200])
         return report, None
@@ -6148,6 +6155,7 @@ def _with_working_report(case_id, d, g, report, *, narrate=False):
     head, body = ((report[:m.start()], report[m.start():]) if m else (report or "", ""))
     out = (head.rstrip() + "\n\n" + wr["md"] + "\n\n---\n\n## Appendix — the detections behind it\n\n"
            "_What the stories above are built from: the detections, leads and areas to review._\n" + body)
+    llm_sim.job_at(95)
     log_case_event(case_id, "Report · working picture", "info",
                    (f"{wr['facts']['narrated']} part(s) written by the model"
                     + (f"; not used: {wr['facts']['narration_rejected']}" if wr["facts"].get("narration_rejected") else ""))
@@ -6371,6 +6379,7 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
             _rh.archive(case_id, report, _gen_scope, _scope_label(get_case(case_id) or d, _gen_scope))
         except Exception as e:                               # noqa: BLE001 — history, never a failed save
             print(f"[FUSION] report not kept in history for {case_id}: {e}", flush=True)
+        llm_sim.job_at(100)
         log_case_event(case_id, "Report saved", "success",
                        f"narrative written to the database ({len(report or ''):,} chars)"
                        + ("" if _on_screen else
@@ -8053,6 +8062,18 @@ def _append_to_thread(target, thread, msgs) -> None:
     target["chat_threads"] = threads
 
 
+def _already_says(case_id, d, g) -> dict:
+    """What the case has answered: its attack stories and the start of its report, for the short answers of the chat."""
+    try:
+        from . import agents
+        md = str(d.get("report_md") or "")
+        top = next((md[i:] for i in (md.find("## What happened"), md.find("## 1. Where we stand")) if i >= 0), "")
+        out = {"stories": agents._picture(g, case_stories(case_id, d, g) or {}).get("stories"), "report": top.split("\n## 3. ")[0][:9000]}
+        return {k: v for k, v in out.items() if v}
+    except Exception:                                      # noqa: BLE001 -- context, never a blocker
+        return {}
+
+
 def chat_case(case_id, question, *, user="system", thread=None) -> str:
     """One chat turn. `user` typed it; `thread` is the tab it was asked in (the
     user's own unless the case owner / an Admin continues a colleague's — the
@@ -8148,7 +8169,7 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
                            manual_events=d.get("manual_timeline_events") or None,
                            reported=_reported(case_id),
                            checklist=d.get("disposition_checklist") or None,
-                           cards_now=_cards_now(d),
+                           cards_now=_cards_now(d), already=_already_says(case_id, d, g),
                            rules_behind=rules_behind(d),
                            tool_case=case_id)      # the model may fetch explicit data itself
         log_case_event(case_id, "Chat · reply generated", "success", f"{len(ans or '')} chars")

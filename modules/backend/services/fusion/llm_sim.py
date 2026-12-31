@@ -14,6 +14,9 @@ No graph/correlation code changes — only this boundary swaps.
 from __future__ import annotations
 
 import base64
+import contextlib
+import contextvars
+import functools
 import json
 import os
 import re
@@ -513,6 +516,7 @@ CHAT_TOOLS_PROMPT = (
 # 6, not 4: with raw-data lookups (one host, one window, one value) an answer can need a
 # sources list, a query and a narrower second query on top of the case lookups.
 MAX_CHAT_FETCHES = 8
+CHAT_FETCH_SECONDS = 60          # after this no new lookup: one takes 20 to 40 seconds on a case with 13 GB of logs
 
 # The grounded analyst pass. Anti-hallucination discipline mirrors the agentic HARD
 # RULES (FACT vs INFERENCE, cite only what's in the graph). The deterministic findings
@@ -1355,6 +1359,11 @@ _ESC_BEFORE = re.compile(r"(?:\\[nrtbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})$")
 
 
 def _keys_re(keys, ignorecase, right=None):
+    return _keys_re_of(tuple(keys), ignorecase, right)
+
+
+@functools.lru_cache(maxsize=16)                           # one chat question asked for the same 3,000 names 474 times: 11 seconds
+def _keys_re_of(keys, ignorecase, right):
     """Longest-match pattern for `keys`: a trie, so its cost does not grow with the
     key count. JSON-doubled backslashes are tolerated: a key 'DOMAIN\\user' also
     matches the serialized form 'DOMAIN\\\\user' (json.dumps escapes every backslash)."""
@@ -1976,6 +1985,40 @@ def _case_event(run_id, action, status, detail):
         pass
 
 
+_JOB = contextvars.ContextVar("intact_ai_job", default=None)    # [name, percent, when it was last said]: its threads share it
+
+
+@contextlib.contextmanager
+def job(name):
+    """The AI work that the calls in it belong to. The Log puts its name and percent on each line: "calling" and "responded"
+    came again and again for 19 minutes, and no line said how far the report was (2026-12-31)."""
+    tok = _JOB.set([name, 0, time.monotonic()])
+    try:
+        yield
+    finally:
+        _JOB.reset(tok)
+
+
+def job_at(percent):
+    """It never goes back: a second round adds work."""
+    now = _JOB.get()
+    if now:
+        now[1] = max(now[1], int(percent))
+
+
+def job_text() -> str:
+    now = _JOB.get()
+    return f" · {now[0]}: {now[1]}% completed" if now else ""
+
+
+def job_beat(case_id, action, text):
+    """A line for the Log when none said it for 30 seconds: one call of a helper is many lookups."""
+    now = _JOB.get()
+    if now and time.monotonic() - now[2] >= 30:
+        now[2] = time.monotonic()
+        _case_event(case_id, action, "info", text)
+
+
 def _note_progress(run_id):
     """Stamp that the model just answered SOMETHING. The report watchdog measures
     silence from here, so a slow broad case whose phases keep answering is never
@@ -2286,7 +2329,7 @@ def _with_deadline(fn, seconds, what):
     import concurrent.futures as _cf
     hedge = _hedge_seconds()
     pool = _cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"llm-{what}")
-    futs = [pool.submit(fn)]
+    futs = [pool.submit(contextvars.copy_context().run, fn)]
     try:
         # MONOTONIC, not the wall clock. The appliance (a VM) was paused overnight
         # with a report call in flight; on resume the wall clock jumped 12 hours,
@@ -2308,7 +2351,7 @@ def _with_deadline(fn, seconds, what):
             if time.monotonic() >= deadline:
                 raise LLMUnavailable("timeout") from None
             if hedge and len(futs) == 1:
-                futs.append(pool.submit(fn))            # the straggler gets a twin
+                futs.append(pool.submit(contextvars.copy_context().run, fn))            # the straggler gets a twin
     finally:
         pool.shutdown(wait=False)
 
@@ -2755,12 +2798,14 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
     # request" line over five parallel calls, so when one hung there was no way to
     # tell which, or that the other four had already answered.
     _total = len(phases)
+    job_at(55)
     _case_event(run_id, "Report · analysing the case phase by phase", "info",
                 f"{_total} phase call(s) in parallel, then a synthesis call")
     with _cf.ThreadPoolExecutor(max_workers=min(6, len(phases))) as pool:
-        futs = {pool.submit(_one, z): z for z in phases}
+        futs = {pool.submit(contextvars.copy_context().run, _one, z): z for z in phases}
         for fut in _cf.as_completed(futs):
             z = futs[fut]
+            job_at(55 + 30 * sum(f.done() for f in futs) // _total)
             try:
                 text = fut.result()
                 name = ""
@@ -2910,7 +2955,7 @@ def _further_review(graph, zt, *, window, min_severity, bc, run_id, max_output_t
                                                  if out["not_reviewed"] else ""))
     texts = {}
     with _cf.ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
-        futs = {pool.submit(_one, b): k for k, b in enumerate(batches)}
+        futs = {pool.submit(contextvars.copy_context().run, _one, b): k for k, b in enumerate(batches)}
         for fut in _cf.as_completed(futs):
             k = futs[fut]
             try:
@@ -3374,12 +3419,14 @@ def generate_report(graph, *, window=None, min_severity="informational",
             if should_continue and not should_continue():
                 raise GenerationStopped()
             if altitude == "macro":
+                job_at(85)
                 _case_event(run_id, "Report · synthesis — sending", "info",
                             "combining the phase analyses into the report · "
                             + _ctx_size(payload_str))
                 _note_progress(run_id)
             else:
                 # One call for the whole case (a focused report): say how much it carries.
+                job_at(60)
                 _case_event(run_id, "Report · sending the case to the model", "info",
                             _ctx_size(payload_str))
             _synth_failed = ""
@@ -4044,11 +4091,13 @@ def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_
     the result masked like everything else sent), hand it the result, repeat — at
     most MAX_CHAT_FETCHES — then insist on an answer. Returns (answer, fetched)."""
     from . import investigate as _inv
-    convo, fetched = user, []
+    convo, fetched, began = user, [], time.monotonic()
     for _ in range(MAX_CHAT_FETCHES):
         call = _chat_tool_call(ans)
         if not call:
             break                             # an answer (or an empty reply: checked below)
+        if call["tool"] not in ("propose", "investigate") and time.monotonic() - began > CHAT_FETCH_SECONDS:
+            break                             # what it has answers the question, or the deep search goes on without a limit
         args = _inv._revert_obj(call["args"], mask)
         if call["tool"] == "investigate":     # a broad question: the lead agent and its helpers take it
             raise ChatEscalate(str(args.get("question") or "") if isinstance(args, dict) else "")
@@ -4072,10 +4121,13 @@ def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_
                   "Fetch again if you still need something, or answer the question now.")
         ans = _real_llm(system, convo, run_id=run_id, max_output_tokens=max_output_tokens, purpose="chat")
     if _chat_tool_call(ans):                  # still fetching after the budget: answer now
-        ans = _real_llm(system, convo + "\n\nNo more fetches are available — answer the "
-                        "question now, in markdown, from what you have.",
+        ans = _real_llm(system, convo + "\n\nNo more fetches are available. Answer the question now, in markdown, "
+                        "from what you have. Only when the answer is not in it: call `investigate`.",
                         run_id=run_id, max_output_tokens=max_output_tokens, purpose="chat")
-        if _chat_tool_call(ans):
+        call = _chat_tool_call(ans)
+        if call and call["tool"] == "investigate":
+            raise ChatEscalate(str(_inv._revert_obj(call["args"], mask).get("question") or "") if isinstance(call["args"], dict) else "")
+        if call:
             ans = ("I looked up " + ", ".join(fetched) + " but could not finish an answer — "
                    "please ask again, more narrowly.")
     if fetched and not (ans or "").strip():
@@ -4095,7 +4147,7 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
          run_id=None, dispositions=None, validations=None, full_context=None,
          max_output_tokens=None, require_llm=False, mask=None, max_identities=None,
          excluded_hosts=None, master_prompt=None, manual_events=None, checklist=None,
-         tool_case=None, reported=None, cards_now=None, rules_behind="") -> str:
+         tool_case=None, reported=None, cards_now=None, rules_behind="", already=None) -> str:
     """Grounded Q&A. Real path narrates the distilled graph; simulated = deterministic
     retrieval. Surfaces operator dispositions (what's been triaged as benign/IT).
     `mask` (optional DataAnonymizer) anonymizes the LLM payload the same way
@@ -4194,6 +4246,8 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                 _ac["findings_built_by_older_rules"] = OLDER_RULES
             if tool_case:
                 _ac["files_of_the_case"] = _files_of(tool_case)
+            if already:                       # the stories and the report: most questions end here (actions.chat_prompt)
+                _ac["what_the_case_already_says"] = already
             if cards_now:
                 # The cards as they are NOW: the chat said "16 cards still pending" from an old
                 # message in its history after every one was applied (evaluation, 2026-12-20).

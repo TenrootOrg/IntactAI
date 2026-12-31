@@ -164,6 +164,15 @@ class MemoryScanOnly(unittest.TestCase):                  # M6
         self.assertEqual("medium", f.severity)
         self.assertIn("T1014", f.mitre)
 
+    def test_a_start_long_after_the_image_is_no_time(self):
+        """A damaged record of the scan "started" in 2031: a case of one week ended there (2026-12-30)."""
+        for at, kept in (("2031-03-18T20:44:26Z", False), (T1, True)):
+            ents, _rels = map_memory(self._payload({"CreateTime": at}), run_id="r2", asset="asset:mem1", hostname="MEM1")
+            (e,) = [e for e in ents if e.label.startswith("ghost.exe")]
+            self.assertEqual((bool(e.first_seen), bool(e.attrs.get("createtime"))), (kept, kept))
+        fs = _fuse(memory=self._payload({"CreateTime": "2031-03-18T20:44:26Z"}))
+        self.assertFalse([f.ts for f in fs if str(f.ts).startswith("2031")])
+
     def test_with_injected_memory_it_is_high(self):
         (f,) = _titled(_fuse(memory=self._payload(malfind=True)), "found only by memory scan")
         self.assertEqual("high", f.severity)

@@ -937,13 +937,22 @@ def chat_prompt() -> str:
                "request lines to send, exactly as returned. containment_plan says what to contain, in "
                "what order. stories is the attack chains: start there on a large case.\n"
                if "missing_data" in reads else "")
-            # One Ask button (2026-12-20): the chat decides when a question needs the lead agent.
-            + ("A BROAD QUESTION -- the whole case, how they got in, reconstruct or solve the attack, "
-               "everything about a host or person across the case, anything needing many lookups -- is "
-               "not yours to answer alone: hand it to the lead investigator and its helper agents with "
-               "{\"tool\":\"investigate\",\"args\":{\"question\":\"<the analyst's question>\"}} as your "
-               "FIRST reply (it takes minutes and several model calls; the analyst sees its progress). A "
-               "specific question a few lookups settle you answer yourself.\n")
+            # One Ask button (2026-12-20): the chat decides when a question needs the lead agent. Each broad
+            # question went there: "who is patient zero ?" took 7 minutes with the answer in the report (2026-12-31).
+            + ("HOW MUCH WORK -- decide this first:\n"
+               "  1. ANSWER AT ONCE, the normal case. what_the_case_already_says has the attack stories and the start of "
+               "the case's report. When it or the summary answers the question -- who was first, how they got in, "
+               "what happened, which hosts and accounts, how sure it is, what to do next -- answer without a "
+               "lookup, in 1 to 6 sentences or a short list, the answer itself first. An open point is a part of the answer: name it in one "
+               "line, do not go and look for it.\n"
+               "  2. ONE TO THREE LOOKUPS, when a specific fact is not there: one host, account, address, file or time.\n"
+               "  3. THE LEAD INVESTIGATOR and its helper agents search the whole case: many minutes. ONLY when the analyst asks "
+               "for it (investigate, dig deeper, search all the files, reconstruct the attack) or accepts your "
+               "offer of a deep search, or when the question is about the whole case and what_the_case_already_says "
+               "has nothing on it. Reply first with only "
+               "{\"tool\":\"investigate\",\"args\":{\"question\":\"<the analyst's question>\"}}\n"
+               "When a deep search could change your answer, end with one line: what it would look for, and that the "
+               "analyst can ask for a deep search.\n")
             + ("THE ORGANISATION'S REPLY: when the analyst pastes an e-mail or message that answers the "
                "questions sent to the organisation, call org_reply({\"text\":\"<the reply>\"}) first -- it "
                "turns each answer into a card -- then say which questions it answered.\n"

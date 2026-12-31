@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import patch
@@ -11,7 +13,7 @@ class Model:
     mask = None
 
     def __init__(self):
-        self.calls = []
+        self.calls, self.more = [], ""
 
     def __call__(self, system, data):
         rows = json.loads(data)
@@ -21,7 +23,7 @@ class Model:
         n = rows[-1][0] if isinstance(rows, list) else rows['observations'][-1]['refs'][0]
         return json.dumps([dict(refs=[9999], question="Unrelated?", why="Bad ID"),
                            dict(refs=[n], question="Who owns WS-991?", why="Invented host"),
-                           dict(refs=[n], question="What maintenance was scheduled?", who="IT",
+                           dict(refs=[n], question=self.more or "What maintenance was scheduled?", who="IT",
                                 why="Check approved work", answer_kind="yes_no")])
 
     unmask = staticmethod(str)
@@ -128,6 +130,96 @@ class Questionnaire(unittest.TestCase):
             self.d["chat_threads"] = {"analyst": [dict(role="user", content="I checked with IT")]}
             q.generate("a", self.d, self.g, "en")
             self.assertEqual(len(self.model.calls), 4, "the new questions, and does the message answer an earlier one")
+
+    def opened(self, search, files_by=60, **more):
+        """generate() with a search of the files that takes its time: (the questions, what was written to the case)."""
+        wrote = []
+        with patch.object(llm_sim, "_llm_available", return_value=True), \
+                patch.object(store, "_masked_model_call", return_value=self.model), \
+                patch.object(store, "_configured_fusion_model", return_value=("test",)), \
+                patch.object(store, "_reported", return_value=[]), patch.object(store, "case_stories", return_value={}), \
+                patch.object(store, "_merge_case_details", lambda c, x: wrote.append(x)), patch.object(store, "log_case_event"), \
+                patch.object(itq, "org_questions", return_value=[]), patch.object(data_gaps, "gaps", return_value={}), \
+                patch.object(q, "NOTHING_NEW", 0.05), patch.object(q, "FILES_BY", files_by), patch.object(q, "_investigate", search):
+            got = [x["text"] for x in q.generate("late", more.get("d", self.d), more.get("g", self.g), "en")]
+            yield got, wrote
+            for t in [t for t in threading.enumerate() if t.name == "case-questions"]:
+                t.join(10)
+            yield [x["text"] for x in q.generate("late", more.get("d", self.d), more.get("g", self.g), "en")], wrote
+
+    def test_the_page_does_not_wait_for_a_long_search(self):
+        """A case with 13 GB of logs and no AI report yet: the questionnaire took more than 10 minutes (2026-12-31)."""
+        go = threading.Event()
+
+        def search(*_a):
+            go.wait(10)
+            return ["svc-x copied the invoices at 10:02."]
+        runs = self.opened(search, files_by=0)
+        first, wrote = next(runs)
+        self.assertEqual((first, wrote), (["What maintenance was scheduled?"], []))
+        self.assertNotIn("svc-x copied", str(self.model.calls))
+        made = len(self.model.calls)
+        self.model.more = "Who asked svc-x for the copy?"
+        go.set()
+        second, wrote = next(runs)
+        self.assertEqual(second, [*first, self.model.more], "the first questions stay, in the same words")
+        self.assertEqual([list(w) for w in wrote], [["questions_improved_at"]])
+        self.assertNotIn("Unexpected activity", str(self.model.calls[made:]), "only what the files show is read")
+
+    def test_a_large_case_gives_its_strongest_sources_first(self):
+        """One group of 84,000 characters took a model more than two minutes, and the case had 10 (2026-12-31)."""
+        for i in range(40):
+            self.g.findings.append(NS(id=f"w{i}", title=f"Weak {i} " + "x" * 60, asset_ids=[], ts="2026-01-01", severity="low"))
+        self.g.findings.append(NS(id="top", title="Stolen passwords", asset_ids=[], ts="2026-01-02", severity="critical"))
+        with patch.object(q, "_LIMIT", 1500):
+            runs = self.opened(lambda *_a: time.sleep(0.2) or [])
+            first, _w = next(runs)
+            page = str(self.model.calls)
+            self.assertEqual((len(self.model.calls), first), (1, ["What maintenance was scheduled?"]))
+            self.assertIn("Stolen passwords", page)
+            self.assertNotIn("Weak 39", page)
+            second, _w = next(runs)
+        rest = str(self.model.calls[1:])
+        self.assertIn("Weak 39", rest, "the rest is read after the page")
+        self.assertNotIn("Stolen passwords", rest, "and what the page had is not read again")
+        self.assertEqual(second[0], first[0])
+
+    def test_a_model_that_fails_is_said_at_once(self):
+        def fails(me, system, data):
+            raise llm_sim.LLMUnavailable("timeout")
+        fails.unmask = str
+        with patch.object(Model, "__call__", fails), self.assertRaises(ValueError):
+            began = time.monotonic()
+            try:
+                next(self.opened(lambda *_a: time.sleep(5) or []))
+            finally:
+                self.assertLess(time.monotonic() - began, 3)
+
+    def test_a_search_that_is_ready_in_time_counts_at_once(self):
+        def search(*_a):
+            time.sleep(0.3)
+            self.model.more = "Who asked svc-x for the copy?"
+            return ["svc-x copied the invoices at 10:02."]
+        got, wrote = next(self.opened(search))
+        self.assertEqual((got, wrote), (["What maintenance was scheduled?", "Who asked svc-x for the copy?"], []))
+
+    def test_a_search_that_fails_leaves_the_questions(self):
+        def search(*_a):
+            time.sleep(0.2)
+            raise ValueError("no answer")
+        self.assertEqual(next(self.opened(search))[0], ["What maintenance was scheduled?"])
+
+    def test_without_a_question_from_the_case_the_files_decide(self):
+        self.model.more, quiet = "Who changed the price list?", self.model.__class__.__call__
+
+        def model(me, system, data):
+            return quiet(me, system, data) if "price list" in data else "[]"
+
+        def search(*_a):
+            time.sleep(0.3)
+            return ["The price list was changed at 10:02."]
+        with patch.object(Model, "__call__", model):
+            self.assertIn("Who changed the price list?", next(self.opened(search, files_by=0))[0])
 
     def test_the_next_questionnaire_reads_only_what_is_new(self):
         with patch.object(llm_sim, "_llm_available", return_value=True), \

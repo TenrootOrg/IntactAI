@@ -44,11 +44,11 @@ fn _map_external_file<'p>(py: Python<'p>, path: PathBuf, run_id: &str, data_type
     crate::piece::pool();
     py.detach(|| external::map_external_file(&path, run_id, data_type, label)).transpose().map(|c| given(py, c)).transpose()
 }
-/// None: the file has no row on each line
+/// [(rows, the first and the last)] for each question in `asked`, in one pass; None: the file has no row on each line
 #[pyfunction]
-fn _find_rows(py: Python<'_>, path: PathBuf, parts: Vec<Vec<String>>, lo: &str, hi: &str, cap: usize) -> Option<(usize, Vec<(usize, String)>)> {
+fn _find_rows(py: Python<'_>, path: PathBuf, asked: Vec<crate::find_rows::Asked>, cap: usize) -> Option<Vec<crate::find_rows::Found>> {
     crate::piece::pool();
-    py.detach(|| crate::find_rows::find_rows(&path, &parts, lo, hi, cap))
+    py.detach(|| crate::find_rows::find_rows(&path, &asked, cap))
 }
 #[pyfunction]
 fn _map_cloud<'p>(py: Python<'p>, findings: Obj<'p>, run_id: &str, provider: &str, account: Obj<'p>, context: Obj<'p>, alias: Obj<'p>) -> PyResult<(Lists<'p>, f64)> {

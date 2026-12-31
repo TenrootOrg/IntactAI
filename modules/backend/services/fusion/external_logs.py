@@ -22,6 +22,7 @@ import gzip
 import io
 import itertools
 import contextlib
+import ctypes
 import json
 import os
 import re
@@ -1032,12 +1033,25 @@ def _listed(files) -> list:
 
 
 def _expected(path) -> dict:
-    """The files a zip lists, before they are read, and the packed size of each: the measure of the progress,
-    as a .gz in the zip does not say how much text it holds. A tar has no list: its files show as they come."""
+    """The files a zip lists, before they are read, and how much text each holds: the measure of the progress. By the packed
+    size, an upload was at 21% after 10 of its 14 minutes (2026-12-31). A tar has no list: its files show as they come."""
     import zipfile
+
+    def text(z, i):
+        name = i.filename.lower()
+        if not name.endswith(".gz") or i.file_size > 2e9:
+            return i.file_size * (10 if name.endswith((".gz", ".tgz", ".zip", ".7z", ".rar", ".bz2", ".xz", ".zst")) else 1)   # an estimate
+        end = b""
+        try:
+            with z.open(i) as f:                           # a .gz ends with the size of its text
+                while chunk := f.read(1 << 20):
+                    end = (end + chunk)[-4:]
+        except Exception:                                  # noqa: BLE001 -- damaged or with a password: its own size
+            pass
+        return max(i.file_size, int.from_bytes(end, "little"))
     try:
         with zipfile.ZipFile(path) as z:
-            return {i.filename.replace("\\", "/"): i.compress_size for i in z.infolist() if not i.is_dir() and i.file_size}
+            return {i.filename.replace("\\", "/"): text(z, i) for i in z.infolist() if not i.is_dir() and i.file_size}
     except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError):
         return {}
 
@@ -1401,21 +1415,65 @@ SEARCH_PARTS = 6          # "a OR b OR ..."
 READ_ROWS = 60            # rows of one read_file()
 OVERVIEW_FILES = 40
 _SEARCH_ROWS = 4000       # of the hits, the first and the last: what is looked at to name the kinds
+_SHOWN = ("rule", "severity", "user", "src_ip", "host")
 _VARIES = re.compile(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b[0-9a-f]{16,}\b|\d+", re.I)
 
 
-def _hits(rid, det, parts, lo, hi):
-    """(number of rows of a run with every word of one of the parts, the first and the last of them as (row number, row))."""
+_LIBC = ctypes.CDLL(None)
+_WAITING, _QUEUE, _READS = {}, threading.Lock(), threading.Lock()
+
+
+def _find(asks, cap=_SEARCH_ROWS):
+    """(number of the ask, the answer of native find_rows to it) for each of `asks`, (path, question), as they come: a caller
+    that keeps only what it needs of each holds the rows of one file, not of 13 (900 MB for one name, 2026-12-31). To read the files is nearly all of the work (13 GB,
+    2026-12-30: 20 to 40 seconds for one lookup), and the helpers of a report ask at the same time. So one file is read at a
+    time, first the one that most of them wait for, for all of them in one pass."""
+    mine = [[q, None, (path, cap), i] for i, (path, q) in enumerate(asks)]
+    left = list(mine)
+    with _QUEUE:
+        for m in mine:
+            _WAITING.setdefault(m[2], []).append(m)
+    try:
+        while left:
+            with _READS:
+                with _QUEUE:
+                    key = max((m[2] for m in left if m[1] is None), key=lambda k: len(_WAITING[k]), default=None)
+                    batch = list(_WAITING[key]) if key else []
+                if batch:
+                    got = native.run("_find_rows", key[0], [m[0] for m in batch], cap)
+                    with _QUEUE:
+                        for i, m in enumerate(batch):
+                            m[1] = (got[i] if got else None,)
+                        _WAITING[key] = [m for m in _WAITING[key] if m[1] is None]
+                got = batch = None
+            for m in [m for m in left if m[1] is not None]:
+                left.remove(m)
+                (res,), m[1] = m[1], ()
+                yield m[3], res
+                res = None
+    finally:                                               # one that failed leaves nothing for the others to read
+        with _QUEUE:
+            for m in mine:
+                _WAITING[m[2]] = [x for x in _WAITING.get(m[2], ()) if x is not m]
+                if not _WAITING[m[2]]:
+                    del _WAITING[m[2]]
+        if hasattr(_LIBC, "malloc_trim"):                  # each thread of a helper kept what it had freed: 2 GB for 14 helpers
+            _LIBC.malloc_trim(0)
+
+
+def _hits(asks, lo, hi):
+    """For each of `asks`, (run id, its details, parts): (its number, how many rows of the run have every word of one of the
+    parts, the first and the last of them as (row number, row)), as they come."""
     from . import store
-    path = store._raw_results_path(rid, det)
-    if not path:
-        return 0, []
     text = [t.strftime("%Y-%m-%dT%H:%M:%S") if t else "" for t in (lo, hi)]
-    done = native.run("_find_rows", path, parts, *text, _SEARCH_ROWS)
-    if done is None:                                       # an older layout: loading it writes it again, one row on each line
-        store._agentic_collected_data(rid, det)
-        done = native.run("_find_rows", path, parts, *text, _SEARCH_ROWS) or (0, [])
-    return done[0], [(i, json.loads(t)) for i, t in done[1]]
+    todo = [(rid, det, store._raw_results_path(rid, det), (parts, *text)) for rid, det, parts in asks]
+    at = [i for i, t in enumerate(todo) if t[2]]
+    for k, got in _find([todo[i][2:] for i in at]):
+        rid, det, path, q = todo[at[k]]
+        if got is None:                                    # an older layout: loading it writes it again, one row on each line
+            store._agentic_collected_data(rid, det)
+            got = next(_find([(path, q)]))[1] or (0, [])
+        yield at[k], got[0], [(i, json.loads(t)) for i, t in got[1]]
 
 
 def _attached(case_id) -> list:
@@ -1477,13 +1535,14 @@ def read_file(case_id, file, start=None, minutes=10, contains="", line=1, limit=
             start = keys.to_utc_dt(det.get("first_ts"))
         end = start + timedelta(minutes=minutes) if start else None
         mine = lambda r: not inner or inner in str((r.get("raw") or {}).get("_file") or "").lower()      # noqa: E731,B023
-        found = found or not inner or inner in str(det.get("files") or "").lower() or bool(_hits(rid, det, [[_word(inner)]], None, None)[0])
-        n, got = _hits(rid, det, [[*words, *([_word(inner)] if inner else [])]], start, end)
+        found = found or not inner or inner in str(det.get("files") or "").lower() or any(n for _k, n, _g in _hits([(rid, det, [[_word(inner)]])], None, None))
+        ask = [(rid, det, [[*words, *([_word(inner)] if inner else [])]])]
+        n, got = next(_hits(ask, start, end), (0, 0, []))[1:]
         got = [r for _i, r in got if mine(r)]
         total += n if n > _SEARCH_ROWS else len(got)
         rows += got
         if not got and end:
-            _n, late = _hits(rid, det, [[*words, *([_word(inner)] if inner else [])]], end, None)
+            late = next(_hits(ask, end, None), (0, 0, []))[2]
             after = min([t for t in [after, *(str(r["n"].get("ts") or "") for _i, r in late if mine(r) and r.get("n"))] if t], default=None)
     if not found:
         return _document(case_id, file, contains, line)
@@ -1530,7 +1589,7 @@ def table(case_id, file, by="", value="", where=None, columns=None, sort="max") 
             continue
         # A small file in a package of gigabytes: the engine finds its rows in 2 seconds, this loop needs 10 to come to them.
         known = sum(f.get("rows") or 0 for f in det.get("files") or [] if inner and inner in str(f.get("file") or "").lower())
-        got = native.run("_find_rows", path, [[_word(inner)]], "", "", TABLE_FOUND) if 0 < known <= TABLE_FOUND else None
+        got = next(_find([(path, ([[_word(inner)]], "", ""))], TABLE_FOUND))[1] if 0 < known <= TABLE_FOUND else None
         with contextlib.nullcontext([t for _i, t in got[1]]) if got and got[0] <= TABLE_FOUND else open(path, encoding="utf-8", errors="replace") as f:
             for text in f:
                 if inner and inner not in text.lower():
@@ -1630,13 +1689,12 @@ def search(case_id, query, lo=None, hi=None, limit=30, file="") -> dict:
     parts = [p for p in ([_word(t) for t in x.split()] for x in re.split(r"\s+OR\s+", str(query or ""))[:SEARCH_PARTS]) if p]
     if not parts:
         return {"error": "logs needs a query: an IP, account, host, hash or words"}
-    kinds, total, looked, files = {}, 0, 0, []
-    for rid, det in _attached(case_id):
-        files.append(det.get("file_name") or rid)
-        ok, inner = _in_file(det, file)
-        if not ok:
-            continue
-        n_all, found = _hits(rid, det, [[*p, *([_word(inner)] if inner else [])] for p in parts], lo, hi)
+    kinds, total, looked = {}, 0, 0
+    runs = _attached(case_id)
+    files, runs = [det.get("file_name") or rid for rid, det in runs], [(rid, det, inner) for rid, det in runs for ok, inner in [_in_file(det, file)] if ok]
+    hits = _hits([(rid, det, [[*p, *([_word(inner)] if inner else [])] for p in parts]) for rid, det, inner in runs], lo, hi)
+    for at, n_all, found in hits:
+        rid, det, inner = runs[at]
         if inner:
             found = [(i, r) for i, r in found if inner in str((r.get("raw") or {}).get("_file") or "").lower()]
             n_all = n_all if n_all > _SEARCH_ROWS else len(found)
@@ -1645,7 +1703,9 @@ def search(case_id, query, lo=None, hi=None, limit=30, file="") -> dict:
             n, raw = r.get("n") or {}, r.get("raw") or {}
             ts = str(n.get("ts") or "")
             k = kinds.setdefault((rid, raw.get("_file"), _VARIES.sub("#", str(n.get("message") or json.dumps(raw, default=str)))[:300]),
-                                 {"file": raw.get("_file") or det.get("file_name"), "row": i, "like_this": 0, "first": ts, "last": ts, "n": n, "raw": raw})
+                                 {"file": raw.get("_file") or det.get("file_name"), "row": i, "like_this": 0, "first": ts, "last": ts, "n": {x: n[x] for x in _SHOWN if x in n},
+                                  # The text that is shown, not the row: thousands of kinds kept their whole records (2026-12-31).
+                                  "text": str(n.get("message") or json.dumps(raw, default=str))[:6000]})
             k["like_this"] += 1
             k["last"] = max(k["last"], ts)
     if not files:
@@ -1664,8 +1724,7 @@ def search(case_id, query, lo=None, hi=None, limit=30, file="") -> dict:
     size = max(140, 6000 // max(1, len(order_shown)))
     out = {"total_matches": total, "shown": len(order_shown), "kinds": len(order), "files": files, "rows": [
         {**{x: k[x] for x in ("file", "row", "like_this", "first", "last")},
-         **{x: v for x, v in k["n"].items() if x in ("rule", "severity", "user", "src_ip", "host")},
-         "text": str(k["n"].get("message") or json.dumps(k["raw"], default=str))[:size]} for k in order_shown]}
+         **k["n"], "text": k["text"][:size]} for k in order_shown]}
     if total > looked:
         out["note"] = f"The kinds come from the first and the last {looked:,} of these rows. Use a time window for the rows between."
     return out
