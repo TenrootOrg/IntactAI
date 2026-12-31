@@ -63,6 +63,16 @@ class Select(unittest.TestCase):
         self.assertIn("hidden (encoded) command", qs[0]["meaning"])
         self.assertTrue(qs[0]["dual_use"])
 
+    def test_rows_of_one_rule_with_other_accounts_on_many_computers(self):
+        """One group was in two of the tables for many computers: the questionnaire stopped with a KeyError (2026-12-31)."""
+        c = Case(4)
+        for n, h in enumerate(c.hosts):
+            for others in (("account:corp\\amy",), ("account:corp\\amy", "account:corp\\zoe")):
+                c.hit("New account created", h, T0 + timedelta(hours=n), ents=others)
+        qs = itq.select(c.g, {})
+        asked = [i for q in qs for i in q["finding_ids"]]
+        self.assertEqual(sorted(asked), sorted({f.id for f in c.g.findings}), "each row is in one question")
+
     def test_capped(self):
         c = Case(60)
         for i, h in enumerate(c.hosts):

@@ -551,6 +551,9 @@ def select(graph, d, *, stories=None, limit=MAX_QUESTIONS, lang="en") -> list:
     # The same work of one account on many computers: 17 questions "did someone change an account on WS-0xx?" buried
     # the ones that decide the case (2026-12-30). A step of an attack story keeps its own question.
     for same in whole.values():
+        # Rows of one rule can differ in their other accounts or techniques: their group is then in two of these, and the
+        # second one stopped the whole questionnaire with a KeyError (2026-12-31).
+        same = {key: g for key, g in same.items() if key in groups}
         if len({h for g in same.values() for h in g["hosts"]}) >= FLEET_HOSTS:
             first = next(iter(same.values()))
             fs = [f for g in same.values() for f in g["fs"]]
