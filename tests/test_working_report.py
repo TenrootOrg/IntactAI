@@ -133,6 +133,23 @@ class Build(unittest.TestCase):
         self.assertIn("OPEN — first sign of a way in: web01 (3 May 2027); first seen on fs01 (1 May 2027)", md)
         self.assertIn("11 more step(s) are in the Analysis", md)
 
+    def test_the_flow_of_the_attack_comes_first_in_plain_words(self):
+        md = self.build({"name": "KESTREL"})["md"]
+        self.assertTrue(md.startswith("## What happened"))
+        top = md.split("## 1. Where we stand")[0]
+        self.assertRegex(top, r"1\. \*\*7 Apr 2027:\*\* the attacker most likely [a-z ]+ on LT-018")
+        self.assertIn("**What most likely happens now:** The last linked step is of 28 Apr 2027. Nothing in the case shows", top)
+        weak = stories()
+        weak["stories"][0]["strength"] = "possible"
+        self.assertTrue(wr.build("c1", {}, graph(), weak)["md"].startswith("## 1. Where we stand"), "a weak story is not told as an attack")
+
+        class Call:
+            unmask = staticmethod(lambda t: t)
+
+            def __call__(self, system, src):
+                return json.dumps({"where": "w", "story": "s", "flow": "1. **The way in** ..."})
+        self.assertTrue(wr.build("c1", {}, graph(), stories(), call=Call())["md"].startswith("## What happened\n\n1. **The way in** ..."))
+
     def test_a_step_is_told_by_its_own_name(self):
         say = lambda title, *mitre: wr._step_text({"title": title, "finding_ids": ["f"]}, {"f": mock.Mock(title=title, mitre=list(mitre))})      # noqa: E731
         self.assertIn("logs were turned off", say("Suspicious Eventlog Clearing or Configuration Change Activity on h", "T1490"))
@@ -197,13 +214,15 @@ class Build(unittest.TestCase):
             seen.append(json.loads(data))
             if '"where"' in system:
                 return json.dumps({"where": "Probably an intrusion on LT-018 and SRV-002."})
+            if '"flow"' in system:
+                return json.dumps({"flow": "1. **Hidden programs** on LT-018."})
             n = json.loads(data)["n"]
             return json.dumps({"story": f"1. Story {n}: hidden PowerShell on LT-018 (LIKELY)." if n == 1
                                else "1. An upload from WS-035 (LIKELY)."})
         call.unmask = str
         out = wr.build("c1", {}, graph(), stories(), call=call)
-        self.assertEqual(out["facts"]["narrated"], 3)                      # where + 2 stories
-        self.assertEqual(len(seen), 3)
+        self.assertEqual(out["facts"]["narrated"], 4)                      # where, the flow + 2 stories
+        self.assertEqual(len(seen), 4)
         self.assertNotIn("evidence", json.dumps([x.get("stories") for x in seen if "stories" in x]))  # where: lean facts
         md = out["md"]
         self.assertIn("Probably an intrusion on LT-018 and SRV-002.", md)
@@ -216,6 +235,8 @@ class Build(unittest.TestCase):
         def inventing(system, data):
             if '"where"' in system:
                 return json.dumps({"where": "Probably an intrusion on LT-018."})
+            if '"flow"' in system:
+                return json.dumps({"flow": "1. **Hidden programs** on LT-018."})
             if json.loads(data)["n"] == 2:
                 tries["n"] += 1
                 return json.dumps({"story": "An upload from WS-035 to 203.0.113.9."})
@@ -223,7 +244,7 @@ class Build(unittest.TestCase):
         inventing.unmask = str
         out = wr.build("c1", {}, graph(), stories(), call=inventing)
         self.assertEqual(tries["n"], 2)
-        self.assertEqual(out["facts"]["narrated"], 2)
+        self.assertEqual(out["facts"]["narrated"], 3)
         self.assertIn("story 2: it added 203.0.113.9", out["facts"]["narration_rejected"])
         self.assertIn("29 May 2027, 1 Jun 2027 · WS-035 · u0575 · LIKELY", out["md"])   # story 2 built
         self.assertNotIn("203.0.113.9", out["md"])
