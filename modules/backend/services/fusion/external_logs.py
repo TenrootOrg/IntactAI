@@ -22,6 +22,7 @@ import gzip
 import io
 import itertools
 import contextlib
+import ctypes
 import json
 import os
 import re
@@ -1401,9 +1402,11 @@ SEARCH_PARTS = 6          # "a OR b OR ..."
 READ_ROWS = 60            # rows of one read_file()
 OVERVIEW_FILES = 40
 _SEARCH_ROWS = 4000       # of the hits, the first and the last: what is looked at to name the kinds
+_SHOWN = ("rule", "severity", "user", "src_ip", "host")
 _VARIES = re.compile(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b[0-9a-f]{16,}\b|\d+", re.I)
 
 
+_LIBC = ctypes.CDLL(None)
 _WAITING, _QUEUE, _READS = {}, threading.Lock(), threading.Lock()
 
 
@@ -1441,6 +1444,8 @@ def _find(asks, cap=_SEARCH_ROWS):
                 _WAITING[m[2]] = [x for x in _WAITING.get(m[2], ()) if x is not m]
                 if not _WAITING[m[2]]:
                     del _WAITING[m[2]]
+        if hasattr(_LIBC, "malloc_trim"):                  # each thread of a helper kept what it had freed: 2 GB for 14 helpers
+            _LIBC.malloc_trim(0)
 
 
 def _hits(asks, lo, hi):
@@ -1685,7 +1690,9 @@ def search(case_id, query, lo=None, hi=None, limit=30, file="") -> dict:
             n, raw = r.get("n") or {}, r.get("raw") or {}
             ts = str(n.get("ts") or "")
             k = kinds.setdefault((rid, raw.get("_file"), _VARIES.sub("#", str(n.get("message") or json.dumps(raw, default=str)))[:300]),
-                                 {"file": raw.get("_file") or det.get("file_name"), "row": i, "like_this": 0, "first": ts, "last": ts, "n": n, "raw": raw})
+                                 {"file": raw.get("_file") or det.get("file_name"), "row": i, "like_this": 0, "first": ts, "last": ts, "n": {x: n[x] for x in _SHOWN if x in n},
+                                  # The text that is shown, not the row: thousands of kinds kept their whole records (2026-12-31).
+                                  "text": str(n.get("message") or json.dumps(raw, default=str))[:6000]})
             k["like_this"] += 1
             k["last"] = max(k["last"], ts)
     if not files:
@@ -1704,8 +1711,7 @@ def search(case_id, query, lo=None, hi=None, limit=30, file="") -> dict:
     size = max(140, 6000 // max(1, len(order_shown)))
     out = {"total_matches": total, "shown": len(order_shown), "kinds": len(order), "files": files, "rows": [
         {**{x: k[x] for x in ("file", "row", "like_this", "first", "last")},
-         **{x: v for x, v in k["n"].items() if x in ("rule", "severity", "user", "src_ip", "host")},
-         "text": str(k["n"].get("message") or json.dumps(k["raw"], default=str))[:size]} for k in order_shown]}
+         **k["n"], "text": k["text"][:size]} for k in order_shown]}
     if total > looked:
         out["note"] = f"The kinds come from the first and the last {looked:,} of these rows. Use a time window for the rows between."
     return out
