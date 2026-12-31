@@ -1,16 +1,20 @@
 '''Build organisation questions from the case, with local evidence references.'''
+import contextvars
 import hashlib
 import json
 import os
 import re
 import threading
 import time
+from concurrent.futures import Future, wait
 
 from . import it_questions as itq
 
 _LIMIT = 84000
 # Review batches sent to the model at once (each is up to _LIMIT characters).
 BATCHES_AT_ONCE = 4
+# Seconds: a search with nothing new to look up is ready in the first; what comes after the second goes into the next opening.
+NOTHING_NEW, FILES_BY = 5, 60
 # Questions on the page: the most important first. It is one self-paced page (the reader
 # skips and comes back), so this matches it_questions.MAX_QUESTIONS -- anything beyond
 # that comes only after this page returns and the case is re-ranked.
@@ -20,6 +24,10 @@ ROUND_REQUESTS = 5
 _cache = {}
 _lock = threading.Lock()
 _busy = set()
+
+
+class NothingToAsk(ValueError):
+    pass
 
 
 def _json(x):
@@ -157,6 +165,38 @@ def _investigate(case_id, d, g, stories, mask):
     return [t for t in [*(n["text"] for n in nb["notes"]), nb.get("view")] if t] if nb else []
 
 
+def _strongest(rows, refs, g, stories, room) -> list:
+    """The sources that fit in `room` characters: what people said and the attack stories first, then the detections, those of
+    a story and the severe ones before the others."""
+    from . import severity as sev
+    rank = {f.id: sev.rank(str(f.severity)) for f in g.findings}
+    told = {i for st in stories.get("stories") or [] for s in st.get("steps") or [] for i in s.get("finding_ids") or []}
+    out = []
+    for r in sorted(rows, key=lambda r: (r[1] == "event", not told.intersection(refs[r[0]]), -max((rank.get(i, 0) for i in refs[r[0]]), default=0), r[0])):
+        room -= len(_json(r)) + 1
+        if room < 0:
+            break
+        out.append(r[0])
+    return out
+
+
+def _start(fn):
+    """fn() in a thread of its own, with the context of the caller: its Future. A daemon, so that it never holds a restart."""
+    done, ctx = Future(), contextvars.copy_context()
+
+    def run():
+        try:
+            done.set_result(ctx.run(fn))
+        except BaseException as e:                       # noqa: BLE001 -- result() raises it
+            done.set_exception(e)
+    threading.Thread(target=run, daemon=True, name="case-questions").start()
+    return done
+
+
+def _ready(future, seconds) -> bool:
+    return bool(wait([future], max(0, seconds)).done)
+
+
 def _row_key(row) -> str:
     """One source as it was read. The story's number and the source's own number move when something else is added."""
     value = row[2][1:] if row[1] == "timeline hypothesis" and isinstance(row[2], list) else row[2]
@@ -259,7 +299,6 @@ def _generate(part, refs, g, lang, call, progress=None, rows=None, few=False):
             return out_
         if progress:
             progress(f"Reviewing {len(batches)} evidence groups")
-        import contextvars
         ctxs = [contextvars.copy_context() for _ in batches]      # each batch keeps the request's context
         with ThreadPoolExecutor(max_workers=min(BATCHES_AT_ONCE, len(batches))) as ex:
             reviews = list(ex.map(lambda cb: cb[0].run(review_one, cb[1]), zip(ctxs, batches)))
@@ -314,7 +353,7 @@ def _generate(part, refs, g, lang, call, progress=None, rows=None, few=False):
 
 
 def generate(case_id, d, g, lang, progress=None):
-    from . import actions, case_files, data_gaps, llm_sim, report_agents, store
+    from . import actions, case_files, case_mode, data_gaps, llm_sim, report_agents, store
     if not llm_sim._llm_available():
         raise ValueError("Configure an AI model to generate the questionnaire.")
     stories = store.case_stories(case_id, d) or {}
@@ -344,11 +383,16 @@ def generate(case_id, d, g, lang, progress=None):
         if key in _busy:
             raise ValueError("This questionnaire is already being prepared. Try again shortly.")
         _busy.add(key)
-    try:
-        call = store._masked_model_call(case_id, d, g)
-        if progress:
-            progress("Searching the uploaded files for the answers")
-        found = _investigate(case_id, d, g, stories, call.mask)
+    first = rows, refs
+    path = _asked_file(case_id, d, lang)
+
+    left = [False]                                       # did the last make() leave sources unread?
+
+    def make(found, progress=None, page=True):
+        """The questions from the sources of the case and what the helpers `found`. What an earlier make() read is not read again.
+        `page`: somebody waits, so the model gets one reply's worth of the strongest sources. To read all 760,000 characters
+        of a large case took it more than two minutes for each of 10 groups (2026-12-31)."""
+        rows, refs = list(first[0]), dict(first[1])
         for text in found:
             for part in range(0, len(text), 6000):
                 rows.append([len(rows) + 1, "investigation", text[part:part + 6000]])
@@ -360,7 +404,6 @@ def generate(case_id, d, g, lang, progress=None):
         refs[len(rows)] = []
         # Only what is new since the last questionnaire is read; its open questions stay. The whole case was read again for
         # one new row, and each time the questions came in other words (2026-12-30).
-        path = _asked_file(case_id, d, lang)
         old, ids = _asked(path), {f.id for f in g.findings}
         if report_agents.files_gone(old.get("files"), files):
             old = {}
@@ -368,22 +411,32 @@ def generate(case_id, d, g, lang, progress=None):
         keys = {r[0]: _row_key(r) for r in rows if r[1] not in ("report, unverified", "already asked")}
         new = {n for n, k in keys.items() if k not in set(old.get("read") or ())}
         kept = [q for q in old.get("questions") or [] if not q.get("finding_ids") or ids & set(q["finding_ids"])]
-        if not old or len(new) * 2 > len(keys):
-            kept, ai = [], _generate(rows, refs, g, lang, call, progress)
-        elif new:
+        again = not old or len(new) * 2 > len(keys) and not old.get("left")
+        if again:
+            kept, new = [], set(keys)
+        else:
             rows[-1][2] += [q["question"] for q in kept] + (old.get("closed") or [])
-            part = [r for r in rows if r[0] in new or r[1] in ("case", "already asked")]
-            ai = _generate(part, {r[0]: refs[r[0]] for r in part}, g, lang, call, progress, rows=rows, few=True)
+        always = [r for r in rows if r[1] in ("case", "already asked")]
+        unread = [r for r in rows if r[0] in new and r not in always]
+        left[0] = page and len(_json(unread + always)) > _LIMIT
+        if left[0]:
+            new = {*_strongest(unread, refs, g, stories, _LIMIT - len(_json(always))), *(r[0] for r in always if r[0] in new)}
+        if again and not left[0]:
+            ai = _generate(rows, refs, g, lang, call, progress)
+        elif new:
+            part = [r for r in rows if r[0] in new or r in always]
+            ai = _generate(part, {r[0]: refs[r[0]] for r in part}, g, lang, call, progress, rows=rows, few=not again)
         else:
             ai = []
         told = [str(r[2]) for r in rows if r[0] in new and r[1] in ("chat", "prior organisation answer or incident note")] if kept else []
         qs = itq._numbered(qs + kept + ai)
         if not qs:
-            raise ValueError("The AI found no further questions for the organisation.")
+            raise NothingToAsk("The AI found no further questions for the organisation.")
         if progress:
             progress("Removing the questions that the files answer")
         qs, answered = _still_open(qs, [*found, *told], call) if new or not old else (qs, [])
-        _keep_asked(path, {"read": sorted(set(keys.values())), "files": [report_agents._sig(f) for f in files], "questions": [q for q in qs if q.get("source") == "ai"],
+        done = {k for n, k in keys.items() if n in new or k in set(() if again else old.get("read") or ())}
+        _keep_asked(path, {"read": sorted(done), "left": left[0], "files": [report_agents._sig(f) for f in files], "questions": [q for q in qs if q.get("source") == "ai"],
                            "closed": [*(old.get("closed") or []), *(str(q.get("question") or q.get("text")) for q, *_a in answered)][-60:]})
         for q, yes_no, told, quote in answered:
             store.log_case_event(case_id, "Questions · the files answer it", "info", f"{str(q.get('question') or q.get('text'))[:300]} {told}")
@@ -397,6 +450,43 @@ def generate(case_id, d, g, lang, progress=None):
             if len(_cache) >= 12:
                 del _cache[next(iter(_cache))]
             _cache[key] = time.monotonic(), qs
+        return qs
+
+    def improve(search, shown):
+        """What came too late for the page, from the files and from the weaker sources: the next opening has it."""
+        try:
+            if {itq._text(q) for q in make(search.result(), page=False)} != shown:
+                # The finished page is good until the case changes: this is such a change.
+                store._merge_case_details(case_id, {"questions_improved_at": store._now_iso()})
+                store.log_case_event(case_id, "Questions · improved with the rest of the case", "info", "Open the questionnaire again to see it.")
+        except Exception as e:                           # noqa: BLE001 -- the questions of the page stay
+            store.log_case_event(case_id, "Questions · not improved", "info", f"{type(e).__name__}: {e}"[:300])
+
+    try:
+        began, qs = time.monotonic(), None
+        call = store._masked_model_call(case_id, d, g)
+        if progress:
+            progress("Searching the uploaded files for the answers")
+        # The search has names of its own: two threads that add names to one mask break each other.
+        search = _start(lambda: _investigate(case_id, d, g, stories, store._masked_model_call(case_id, d, g).mask))
+        if not _ready(search, NOTHING_NEW):
+            # The first search of a large case takes many minutes: the page does not wait for it (2026-12-31).
+            try:
+                qs = make(report_agents.notes_so_far(case_id, case_mode.steering(d)), progress)
+            except NothingToAsk:                         # without the files
+                pass
+        if qs is None:
+            qs = make(search.result(), progress)
+        elif not left[0] and _ready(search, FILES_BY - (time.monotonic() - began)):
+            try:
+                qs = make(search.result(), progress)
+            except ValueError:                           # the questions without the files are good ones
+                pass
+        else:
+            left[0] = True
+        if left[0]:
+            shown = {itq._text(q) for q in qs}
+            _start(lambda: improve(search, shown))
         return [dict(q) for q in qs]
     finally:
         with _lock:

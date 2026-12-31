@@ -268,6 +268,17 @@ def _saved(case_id) -> dict:
     return dict(c) if isinstance(c, dict) else {}
 
 
+def _who(master_prompt) -> str:
+    """The settings and the steering are part of a note: another model, or another focus, investigates again."""
+    return hashlib.sha1(f"{llm_sim._config_id(llm_sim._agentic_cfg())}|{master_prompt or ''}".encode()).hexdigest()[:8]
+
+
+def notes_so_far(case_id, master_prompt) -> list:
+    """The texts of the notes that are kept, without a new search."""
+    state = _saved(case_id).get(_who(master_prompt)) or {}
+    return [t for t in [*(n.get("text") for n in state.get("notes") or []), state.get("view")] if t]
+
+
 def _save(case_id, who, state) -> None:
     from . import store
     store._mutate_list_field(case_id, "report_notes", lambda cur: dict(
@@ -391,8 +402,7 @@ def _investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shou
     links, seen, files = shared(parts), _known(graph), llm_sim._files_of(case_id)
     investigate._enrich_mask_from_result(mask, files)
     seen |= _said(json.dumps(parts, default=str))
-    # The settings and the steering are part of a note: another model, or another focus, investigates again.
-    who = hashlib.sha1(f"{llm_sim._config_id(llm_sim._agentic_cfg())}|{master_prompt or ''}".encode()).hexdigest()[:8]
+    who = _who(master_prompt)
     state = _saved(case_id).get(who)
     since = _delta(parts, files, state, size) if isinstance(state, dict) and state.get("notes") else None
 
