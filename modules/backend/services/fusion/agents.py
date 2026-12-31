@@ -304,6 +304,9 @@ HELPER_NATIVE_SYSTEM = (
 LOOKUPS_OVER = "LOOKUPS OVER. Reply with the final JSON now, from the results you have. Name what is still open under `unknown`."
 LOOKUPS_AT_LEAST = 3           # also after the time for lookups: in a log of gigabytes one took all of it
 WRITE_SECONDS = 150            # from the end of the lookups to the answer
+# Somebody waits for the answer of the chat: lookups in the first round and in the second, then the time to write. It had no
+# limit, and a helper on 13 GB of logs was stopped after 10 minutes with all it had found (2026-12-31).
+CHAT_SECONDS, CHAT_SECONDS_MORE, CHAT_WRITE_SECONDS = 75, 45, 75
 
 _MORE_ROUND = ('  {{"helpers":[...same shape as the plan...]}} -- ONE more round, only if a gap '
                "decisive for the question remains and a narrow lookup could close it.\n"
@@ -403,7 +406,7 @@ def _focus_text(brief):
         f"values: {', '.join(f['values'])}" if f["values"] else "") if x)
 
 
-def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider="", stop=None):
+def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider="", stop=None, write=WRITE_SECONDS):
     """One helper as the vendor CLI's own agent over our tools (agent_mcp.py). Returns
     _helper's shape, or None when the CLI could not run it that way (the caller then
     runs our loop). Tool results reach the CLI without _real_llm, so the injection
@@ -437,12 +440,12 @@ def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result
     ctx = contextvars.copy_context()                       # the bridge thread runs calls in THIS turn
     try:
         with agent_mcp.Bridge([(t, reg[t][1]) for t in allowed], lambda n, a: ctx.run(on_call, n, a)) as b:
-            raw = ask(prompt, stop - time.monotonic() + WRITE_SECONDS if stop else 0, b.cli_args(provider or "codex-subscription"))
+            raw = ask(prompt, stop - time.monotonic() + write if stop else 0, b.cli_args(provider or "codex-subscription"))
     except Exception as e:                                 # noqa: BLE001
         code, raw = llm_sim._classify_llm_error(e), None
         if stop and results and code == "timeout":         # what it looked up is not lost: one answer from it
             try:
-                raw = ask(f"{prompt}\n\n" + "\n\n".join(results) + f"\n\n{LOOKUPS_OVER}", WRITE_SECONDS)
+                raw = ask(f"{prompt}\n\n" + "\n\n".join(results) + f"\n\n{LOOKUPS_OVER}", write)
             except Exception as e2:                        # noqa: BLE001
                 e, code = e2, llm_sim._classify_llm_error(e2)
         if raw is None and (code == "case_budget" or steps):       # a real outcome, not "native unavailable"
@@ -466,14 +469,14 @@ def _finish(brief, allowed, steps, fin, status, mask):
 
 
 def _helper(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars=None, native=False,
-            provider="", seconds=None):
+            provider="", seconds=None, write=WRITE_SECONDS):
     """One helper's bounded loop. Returns {goal, tools, steps, result, status, masked, role}.
     `masked` is the result in the model's (pseudonym) space, for the merge prompt.
     `seconds`: after this time it looks nothing more up and answers from what it has."""
     stop = time.monotonic() + seconds if seconds else None
     result_chars = int(result_chars or investigate._MAX_TOOL_RESULT_CHARS * 2)
     if native:
-        out = _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider, stop)
+        out = _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider, stop, write)
         if out is not None:
             return out
     allowed = [t for t in brief["tools"] if t in reg]
@@ -522,7 +525,7 @@ def _helper(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars=
         return finish(f"failed: {why}", "budget" if code == "case_budget" else "failed")
 
 
-def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=None):
+def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=None, seconds=CHAT_SECONDS):
     """Run `briefs` in parallel threads; progress slots offset..offset+n-1."""
     def on_step(i):
         def step(n):
@@ -533,7 +536,7 @@ def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=
         size_ = size or {}
         out = _helper(case_id, b, reg, mask, legend, max_steps, on_step(i),
                       result_chars=size_.get("result_chars"), native=bool(size_.get("native")),
-                      provider=size_.get("provider") or "")
+                      provider=size_.get("provider") or "", seconds=seconds, write=CHAT_WRITE_SECONDS)
 
         def _done(r):
             r["helpers"][i].update(status=out["status"], steps=len(out["steps"]))
@@ -556,7 +559,7 @@ def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=
 # --- the lead --------------------------------------------------------------------------
 
 CASE_PICTURE_CHARS = 16000
-PICTURE_STEPS = 14             # steps shown per story; the rest are counted
+PICTURE_STEPS = 14             # steps shown per story, those that weigh most; the rest are counted
 
 
 def _case_picture(case_id, d) -> str:
@@ -571,7 +574,7 @@ def _case_picture(case_id, d) -> str:
 
 
 def _picture(g, sp) -> dict:
-    from . import autopilot, it_questions
+    from . import autopilot, it_questions, working_report
     outside = {str(e.label or "").lower() for e in g.entities.values() if e.type == "ioc"}
 
     def judged(st):
@@ -600,7 +603,7 @@ def _picture(g, sp) -> dict:
                 "steps": [{"time": x.get("start"), "hosts": (x.get("hosts") or [])[:3], "what": str(x.get("title") or "")[:90],
                            "accounts": (x.get("accounts") or [])[:3], "rated": x.get("belief_word"),
                            "linked_because": str(x.get("linked_because") or "")[:80],
-                           "ids": (x.get("finding_ids") or [])[:3]} for x in (s.get("steps") or [])[:PICTURE_STEPS]],
+                           "ids": (x.get("finding_ids") or [])[:3]} for x in working_report._told(s.get("steps") or [], PICTURE_STEPS)],
                 "more_steps": max(len(s.get("steps") or []) - PICTURE_STEPS, 0), **judged(s)}
                for s in sp.get("stories") or []]
     leads = [{"title": x.get("title"), "hosts": (x.get("hosts") or [])[:4], "start": x.get("start"),
@@ -770,7 +773,8 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
         plan += briefs
         _progress(case_id, rid, lambda r, n=rounds: r.update(status=f"round {n}"))
         store.log_case_event(case_id, "Deep investigation · round", "info", f"round {rounds}: {len(briefs)} helper(s)")
-        results += _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, len(results), size)
+        results += _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, len(results), size,
+                              CHAT_SECONDS if rounds == 1 else CHAT_SECONDS_MORE)
         _progress(case_id, rid, lambda r: r.update(status="merging"))
         convo = head + "HELPER RESULTS:\n" + "\n\n".join(
             f"[{i + 1}] {ROLES[r['role']][0] + ' -- ' if r.get('role') in ROLES else ''}goal: {r['goal']} "

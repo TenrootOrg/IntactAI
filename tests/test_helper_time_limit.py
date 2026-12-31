@@ -88,14 +88,17 @@ class Helper(unittest.TestCase):
         self.assertIsNone(self.run_it(model))
         self.assertEqual(len(self.limits), 1)
 
-    def test_the_chat_has_no_time_limit(self):
-        def model(call, system, prompt):
-            call()
-            self.clock = 5000.0
-            self.assertIn("5120", call())
-            return FINAL
-        self.assertEqual(self.run_it(model, stop=None)["status"], "done")
-        self.assertEqual(self.limits, [(0, True)])
+    def test_the_helpers_of_the_chat_have_a_limit_too(self):
+        """They ran until the CLI was stopped after 600 seconds: three of five parts of an answer were lost (2026-12-31)."""
+        got = []
+
+        def helper(*a, **k):
+            got.append((k["seconds"], k["write"]))
+            return {"goal": "g", "steps": [], "result": "", "status": "done", "masked": "", "role": ""}
+        brief = {"goal": "g", "tools": ["search"], "focus": {}}
+        with mock.patch.object(agents, "_helper", helper), mock.patch.object(agents, "_progress"), mock.patch.object(store, "log_case_event"):
+            agents._run_round("c", "r", [brief, brief], {}, {}, "", 12, 0, {"native": True})
+        self.assertEqual(got, [(agents.CHAT_SECONDS, agents.CHAT_WRITE_SECONDS)] * 2)
 
 
 class Limit(unittest.TestCase):

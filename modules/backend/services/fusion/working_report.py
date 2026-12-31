@@ -74,19 +74,19 @@ def _step_text(step, findings) -> str:
     return (first.rstrip(".") or name) or name
 
 
-def _told(steps) -> list:
-    """The STORY_STEPS steps of a long story to tell: the strongest of each stage, then the strongest of the rest. The first
+def _told(steps, most=STORY_STEPS) -> list:
+    """The `most` steps of a long story to tell: the strongest of each stage, then the strongest of the rest. The first
     ones by date were the set-up work of the network, and 198 steps with the attack were only counted (2026-12-30). What is
     as strong counts more the nearer it is to the strongest step."""
-    if len(steps) <= STORY_STEPS:
+    if len(steps) <= most:
         return steps
     at = [keys.to_utc_dt(x.get("start")) for x in steps]
     weight = lambda i: (-sev.rank(steps[i].get("severity")), -(steps[i].get("belief") or 0))      # noqa: E731
     top = at[min(range(len(steps)), key=weight)]
     order = sorted(range(len(steps)), key=lambda i: (*weight(i), abs((at[i] - top).total_seconds()) if at[i] and top else 0))
     stages = list({steps[i].get("tactic"): i for i in reversed(order)}.values())
-    keep = sorted(stages, key=order.index)[:STORY_STEPS]
-    keep += [i for i in order if i not in keep][:STORY_STEPS - len(keep)]
+    keep = sorted(stages, key=order.index)[:most]
+    keep += [i for i in order if i not in keep][:most - len(keep)]
     return [steps[i] for i in sorted(keep)]
 
 
