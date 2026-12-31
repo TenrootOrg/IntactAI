@@ -309,6 +309,14 @@ class FromTheChat(Base):
         actions.begin_turn("ana", "ana")                   # the next turn starts empty
         self.assertEqual(actions.turn_proposals(), [])
 
+    def test_a_card_that_cannot_be_saved_does_not_end_the_answer(self):
+        actions.begin_turn("ana", "ana")
+        for broken in (mock.Mock(side_effect=OSError("disk full")), mock.Mock(return_value={"error": "no id"})):
+            with mock.patch.object(actions, "propose", broken):
+                r = actions.propose_from_chat("c1", {"action": "set_host_status", "args": {"host": "WS-12", "status": "compromised"}})
+            self.assertIn("could not be saved", r["error"])
+        self.assertEqual(actions.turn_proposals(), [])
+
     def test_a_bad_proposal_is_an_error_for_the_model_not_a_crash(self):
         actions.begin_turn("ana", "ana")
         r = actions.propose_from_chat("c1", {"action": "set_host_status", "args": {"host": "nope"}})

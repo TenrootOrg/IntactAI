@@ -899,10 +899,13 @@ def propose_from_chat(case_id, args) -> dict:
     try:
         act = propose(case_id, str(a.get("action") or ""), a.get("args") if isinstance(a.get("args"), dict) else {},
                       user=t["user"], thread=t["thread"], why=a.get("why") or "", origin="chat")
+        if act["id"] not in {x["id"] for x in t["proposed"]}:
+            t["proposed"].append(act)
     except ActionError as e:
         return {"error": str(e)}
-    if act["id"] not in {x["id"] for x in t["proposed"]}:
-        t["proposed"].append(act)
+    except Exception as e:                                 # noqa: BLE001 -- one card, never the answer: a deep search of 7 minutes ended with it
+        _store().log_case_event(case_id, "Action · not proposed", "warning", f"{a.get('action')}: {type(e).__name__}: {e}"[:300])
+        return {"error": "the change could not be saved. Do not write that it is proposed; go on with the answer"}
     return {"proposed": act["title"], "preview": act["preview"],
             "status": "waiting for the analyst to apply or reject it -- NOT done"}
 
