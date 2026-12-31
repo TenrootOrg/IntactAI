@@ -134,7 +134,7 @@ class Build(unittest.TestCase):
         self.assertIn("11 more step(s) are in the Analysis", md)
 
     def test_the_flow_of_the_attack_comes_first_in_plain_words(self):
-        md = self.build({"name": "KESTREL"})["md"]
+        md = self.build({"name": "Case 1"})["md"]
         self.assertTrue(md.startswith("## What happened"))
         top = md.split("## 1. Where we stand")[0]
         self.assertRegex(top, r"1\. \*\*7 Apr 2027:\*\* the attacker most likely [a-z ]+ on LT-018")
