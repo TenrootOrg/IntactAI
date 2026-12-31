@@ -1033,12 +1033,25 @@ def _listed(files) -> list:
 
 
 def _expected(path) -> dict:
-    """The files a zip lists, before they are read, and the packed size of each: the measure of the progress,
-    as a .gz in the zip does not say how much text it holds. A tar has no list: its files show as they come."""
+    """The files a zip lists, before they are read, and how much text each holds: the measure of the progress. By the packed
+    size, an upload was at 21% after 10 of its 14 minutes (2026-12-31). A tar has no list: its files show as they come."""
     import zipfile
+
+    def text(z, i):
+        name = i.filename.lower()
+        if not name.endswith(".gz") or i.file_size > 2e9:
+            return i.file_size * (10 if name.endswith((".gz", ".tgz", ".zip", ".7z", ".rar", ".bz2", ".xz", ".zst")) else 1)   # an estimate
+        end = b""
+        try:
+            with z.open(i) as f:                           # a .gz ends with the size of its text
+                while chunk := f.read(1 << 20):
+                    end = (end + chunk)[-4:]
+        except Exception:                                  # noqa: BLE001 -- damaged or with a password: its own size
+            pass
+        return max(i.file_size, int.from_bytes(end, "little"))
     try:
         with zipfile.ZipFile(path) as z:
-            return {i.filename.replace("\\", "/"): i.compress_size for i in z.infolist() if not i.is_dir() and i.file_size}
+            return {i.filename.replace("\\", "/"): text(z, i) for i in z.infolist() if not i.is_dir() and i.file_size}
     except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError):
         return {}
 
