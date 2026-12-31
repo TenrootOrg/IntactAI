@@ -8054,6 +8054,18 @@ def _append_to_thread(target, thread, msgs) -> None:
     target["chat_threads"] = threads
 
 
+def _already_says(case_id, d, g) -> dict:
+    """What the case has answered: its attack stories and the start of its report, for the short answers of the chat."""
+    try:
+        from . import agents
+        md = str(d.get("report_md") or "")
+        top = next((md[i:] for i in (md.find("## What happened"), md.find("## 1. Where we stand")) if i >= 0), "")
+        out = {"stories": agents._picture(g, case_stories(case_id, d, g) or {}).get("stories"), "report": top.split("\n## 3. ")[0][:9000]}
+        return {k: v for k, v in out.items() if v}
+    except Exception:                                      # noqa: BLE001 -- context, never a blocker
+        return {}
+
+
 def chat_case(case_id, question, *, user="system", thread=None) -> str:
     """One chat turn. `user` typed it; `thread` is the tab it was asked in (the
     user's own unless the case owner / an Admin continues a colleague's — the
@@ -8149,7 +8161,7 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
                            manual_events=d.get("manual_timeline_events") or None,
                            reported=_reported(case_id),
                            checklist=d.get("disposition_checklist") or None,
-                           cards_now=_cards_now(d),
+                           cards_now=_cards_now(d), already=_already_says(case_id, d, g),
                            rules_behind=rules_behind(d),
                            tool_case=case_id)      # the model may fetch explicit data itself
         log_case_event(case_id, "Chat · reply generated", "success", f"{len(ans or '')} chars")

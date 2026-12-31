@@ -43,7 +43,7 @@ class Escalate(unittest.TestCase):
     def test_the_prompt_says_when(self):
         p = actions.chat_prompt()
         self.assertIn('"tool":"investigate"', p)
-        self.assertIn("A BROAD QUESTION", p)
+        self.assertIn("HOW MUCH WORK", p)
 
 
 class OneChat(unittest.TestCase):

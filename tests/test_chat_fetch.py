@@ -95,6 +95,18 @@ class Fetch(unittest.TestCase):
         self.assertIn("No more fetches are available", sent[-1][1])
         self.assertTrue(ans.startswith("final answer from what I have"))
 
+    def test_slow_lookups_end_in_an_answer(self):
+        """Eight lookups of 20 to 40 seconds each on a case with 13 GB of logs (2026-12-31)."""
+        with mock.patch.object(llm_sim, "CHAT_FETCH_SECONDS", -1):
+            ans, sent, tools = self.run_chat(['{"tool":"search","args":{"query":"x"}}', "From what I have: WS1."])
+        self.assertEqual((tools, len(sent), ans), ([], 2, "From what I have: WS1."))
+
+    def test_what_the_case_already_says_reaches_the_model(self):
+        with mock.patch.object(llm_sim, "_real_llm", lambda system, user, **k: user), mock.patch.object(llm_sim, "_llm_available", return_value=True), \
+             mock.patch.object(llm_sim, "_case_event"):
+            got = llm_sim.chat(_graph(), Q, full_context=True, require_llm=True, already={"report": "The attacker came in on WS1."})
+        self.assertIn('"what_the_case_already_says": {"report": "The attacker came in on WS1."}', got)
+
     def test_without_a_case_there_are_no_tools(self):
         ans, sent, tools = self.run_chat(['{"tool":"search","args":{"query":"x"}}'], tool_case=None)
         self.assertNotIn("FETCHING MORE", sent[0][0])

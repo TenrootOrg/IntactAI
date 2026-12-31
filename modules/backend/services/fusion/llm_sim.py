@@ -14,6 +14,7 @@ No graph/correlation code changes — only this boundary swaps.
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import os
 import re
@@ -513,6 +514,7 @@ CHAT_TOOLS_PROMPT = (
 # 6, not 4: with raw-data lookups (one host, one window, one value) an answer can need a
 # sources list, a query and a narrower second query on top of the case lookups.
 MAX_CHAT_FETCHES = 8
+CHAT_FETCH_SECONDS = 60          # after this no new lookup: one takes 20 to 40 seconds on a case with 13 GB of logs
 
 # The grounded analyst pass. Anti-hallucination discipline mirrors the agentic HARD
 # RULES (FACT vs INFERENCE, cite only what's in the graph). The deterministic findings
@@ -1355,6 +1357,11 @@ _ESC_BEFORE = re.compile(r"(?:\\[nrtbf]|\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})$")
 
 
 def _keys_re(keys, ignorecase, right=None):
+    return _keys_re_of(tuple(keys), ignorecase, right)
+
+
+@functools.lru_cache(maxsize=16)                           # one chat question asked for the same 3,000 names 474 times: 11 seconds
+def _keys_re_of(keys, ignorecase, right):
     """Longest-match pattern for `keys`: a trie, so its cost does not grow with the
     key count. JSON-doubled backslashes are tolerated: a key 'DOMAIN\\user' also
     matches the serialized form 'DOMAIN\\\\user' (json.dumps escapes every backslash)."""
@@ -4044,11 +4051,13 @@ def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_
     the result masked like everything else sent), hand it the result, repeat — at
     most MAX_CHAT_FETCHES — then insist on an answer. Returns (answer, fetched)."""
     from . import investigate as _inv
-    convo, fetched = user, []
+    convo, fetched, began = user, [], time.monotonic()
     for _ in range(MAX_CHAT_FETCHES):
         call = _chat_tool_call(ans)
         if not call:
             break                             # an answer (or an empty reply: checked below)
+        if call["tool"] != "propose" and time.monotonic() - began > CHAT_FETCH_SECONDS:
+            break                             # what it has answers the question, and it can offer the deep search
         args = _inv._revert_obj(call["args"], mask)
         if call["tool"] == "investigate":     # a broad question: the lead agent and its helpers take it
             raise ChatEscalate(str(args.get("question") or "") if isinstance(args, dict) else "")
@@ -4095,7 +4104,7 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
          run_id=None, dispositions=None, validations=None, full_context=None,
          max_output_tokens=None, require_llm=False, mask=None, max_identities=None,
          excluded_hosts=None, master_prompt=None, manual_events=None, checklist=None,
-         tool_case=None, reported=None, cards_now=None, rules_behind="") -> str:
+         tool_case=None, reported=None, cards_now=None, rules_behind="", already=None) -> str:
     """Grounded Q&A. Real path narrates the distilled graph; simulated = deterministic
     retrieval. Surfaces operator dispositions (what's been triaged as benign/IT).
     `mask` (optional DataAnonymizer) anonymizes the LLM payload the same way
@@ -4194,6 +4203,8 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                 _ac["findings_built_by_older_rules"] = OLDER_RULES
             if tool_case:
                 _ac["files_of_the_case"] = _files_of(tool_case)
+            if already:                       # the stories and the report: most questions end here (actions.chat_prompt)
+                _ac["what_the_case_already_says"] = already
             if cards_now:
                 # The cards as they are NOW: the chat said "16 cards still pending" from an old
                 # message in its history after every one was applied (evaluation, 2026-12-20).
