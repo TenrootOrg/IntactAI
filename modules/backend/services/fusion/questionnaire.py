@@ -180,16 +180,18 @@ def _strongest(rows, refs, g, stories, room) -> list:
     return out
 
 
-def _start(fn):
+def _start(job, fn):
     """fn() in a thread of its own, with the context of the caller: its Future. A daemon, so that it never holds a restart."""
+    from . import llm_sim
     done, ctx = Future(), contextvars.copy_context()
 
     def run():
         try:
-            done.set_result(ctx.run(fn))
+            with llm_sim.job(job):
+                done.set_result(fn())
         except BaseException as e:                       # noqa: BLE001 -- result() raises it
             done.set_exception(e)
-    threading.Thread(target=run, daemon=True, name="case-questions").start()
+    threading.Thread(target=ctx.run, args=(run,), daemon=True, name="case-questions").start()
     return done
 
 
@@ -270,6 +272,7 @@ def _valid(item, allowed):
 
 def _generate(part, refs, g, lang, call, progress=None, rows=None, few=False):
     """`few`: `part` is only what is new in `rows`, so no new question is a good answer."""
+    from . import llm_sim
     rows, everything = part, rows or part
     batches, size = [[]], 0
     for row in rows:
@@ -294,6 +297,7 @@ def _generate(part, refs, g, lang, call, progress=None, rows=None, few=False):
         def review_one(batch):
             out_ = _ask(call, _SCAN % language, batch)
             done[0] += 1
+            llm_sim.job_at(80 * done[0] / len(batches))
             if progress:
                 progress(f"Reviewed {done[0]} of {len(batches)} evidence groups")
             return out_
@@ -324,7 +328,9 @@ def _generate(part, refs, g, lang, call, progress=None, rows=None, few=False):
             raise ValueError("The AI provided no review of the case evidence.")
     if progress:
         progress("Comparing sources and writing questions")
+    llm_sim.job_at(30)
     result = _ask(call, _FINAL % language, data)
+    llm_sim.job_at(90)
     found = {f.id: f for f in g.findings}
     questions, seen = [], set()
     for x in [x for x in result if _valid(x, allowed)] + local:
@@ -468,7 +474,7 @@ def generate(case_id, d, g, lang, progress=None):
         if progress:
             progress("Searching the uploaded files for the answers")
         # The search has names of its own: two threads that add names to one mask break each other.
-        search = _start(lambda: _investigate(case_id, d, g, stories, store._masked_model_call(case_id, d, g).mask))
+        search = _start("search in the files for the questionnaire", lambda: _investigate(case_id, d, g, stories, store._masked_model_call(case_id, d, g).mask))
         if not _ready(search, NOTHING_NEW):
             # The first search of a large case takes many minutes: the page does not wait for it (2026-12-31).
             try:
@@ -486,7 +492,7 @@ def generate(case_id, d, g, lang, progress=None):
             left[0] = True
         if left[0]:
             shown = {itq._text(q) for q in qs}
-            _start(lambda: improve(search, shown))
+            _start("rest of the questionnaire", lambda: improve(search, shown))
         return [dict(q) for q in qs]
     finally:
         with _lock:
@@ -503,12 +509,13 @@ _FOR_ANALYST = re.compile(r"(?i)\b(analyst|incident[- ]response (lead|team|manag
 def prepare(case_id) -> None:
     """After an AI report: read the case for the questionnaire now, so that it opens at once. It makes no page (each page
     is a round); generate() finds that nothing is new when somebody opens it."""
-    from . import intake, store
+    from . import intake, llm_sim, store
     d = store.get_case(case_id) or {}
     if d.get("is_default") or d.get("is_system") or not d.get("report_md"):
         return
     try:
-        generate(case_id, d, store.view_graph(case_id, d), intake.language(d))
+        with llm_sim.job("questionnaire"):
+            generate(case_id, d, store.view_graph(case_id, d), intake.language(d))
     except Exception as e:                               # noqa: BLE001 -- it is made when somebody opens it
         store.log_case_event(case_id, "Questions for the organisation · not prepared", "info", f"{type(e).__name__}: {e}"[:300])
 

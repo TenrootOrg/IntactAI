@@ -427,16 +427,27 @@ def _investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shou
         llm_sim._note_progress(case_id)
         return investigate._parse(out) or {}
 
-    had = {}
+    had, looked, ended = {}, {}, {}
+
+    def at(b, n):
+        looked[id(b)] = n
+        whole = max(len(todo), len(looked))
+        share = sum(min(x / size["steps"], 1) for x in looked.values()) / whole
+        llm_sim.job_at(90 * share if for_questions else 5 + 50 * share)    # a report still has to be written
+        llm_sim.job_beat(case_id, "Report · investigation in progress", f"{sum(ended.values())} of {whole} part(s) examined, "
+                         f"{sum(n for i, n in looked.items() if i not in ended)} lookup(s) in the others so far")
+        llm_sim._note_progress(case_id)
 
     def helper(b, seconds):
         if should_continue and not should_continue():
             return None
         found, later = _log_rows(case_id, b.get("unit") or {}, reg["logs"][0], size, had)
-        b = {**b, "goal": b["goal"] + found}
-        out = agents._helper(case_id, b, reg, mask, legend + steer, size["steps"], lambda n: llm_sim._note_progress(case_id),
+        part, b = b, {**b, "goal": b["goal"] + found}
+        out = agents._helper(case_id, b, reg, mask, legend + steer, size["steps"], lambda n: at(part, n),
                              result_chars=size.get("result_chars"), native=bool(size.get("native")), provider=size.get("provider") or "",
                              seconds=seconds)
+        ended[id(part)] = 1
+        at(part, size["steps"])
         text, cut = checked(out["masked"], seen, mask)
         ok = out["status"] != "failed" and bool(out["steps"]) and bool(text)
         u = b.get("unit") or {}
@@ -489,6 +500,7 @@ def _investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shou
                 plan = {}
             asked = plan.get("units") if isinstance(plan.get("units"), dict) else {}
             extra = [{**b, "label": b["goal"]} for b in agents._plan(json.dumps(plan), reg, 2)]
+        llm_sim.job_at(5)
         new = [n for n in round_of([_brief(u, links, asked.get(u["id"])) for u in todo] + extra, SECONDS_MORE if since else SECONDS) if n]
         notes += [{**n, "new": True} for n in new] if since else new
         if notes:

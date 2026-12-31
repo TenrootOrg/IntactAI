@@ -101,6 +101,12 @@ class Fetch(unittest.TestCase):
             ans, sent, tools = self.run_chat(['{"tool":"search","args":{"query":"x"}}', "From what I have: WS1."])
         self.assertEqual((tools, len(sent), ans), ([], 2, "From what I have: WS1."))
 
+    def test_a_question_that_needs_more_goes_on_as_a_deep_search(self):
+        """The time for quick lookups cut a big question short; the deep search has no limit (2026-12-31)."""
+        with mock.patch.object(llm_sim, "CHAT_FETCH_SECONDS", -1), self.assertRaises(llm_sim.ChatEscalate) as e:
+            self.run_chat(['{"tool":"search","args":{"query":"x"}}', '{"tool":"investigate","args":{"question":"who did it?"}}'])
+        self.assertEqual(e.exception.question, "who did it?")
+
     def test_what_the_case_already_says_reaches_the_model(self):
         with mock.patch.object(llm_sim, "_real_llm", lambda system, user, **k: user), mock.patch.object(llm_sim, "_llm_available", return_value=True), \
              mock.patch.object(llm_sim, "_case_event"):

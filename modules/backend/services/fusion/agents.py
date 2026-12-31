@@ -304,9 +304,9 @@ HELPER_NATIVE_SYSTEM = (
 LOOKUPS_OVER = "LOOKUPS OVER. Reply with the final JSON now, from the results you have. Name what is still open under `unknown`."
 LOOKUPS_AT_LEAST = 3           # also after the time for lookups: in a log of gigabytes one took all of it
 WRITE_SECONDS = 150            # from the end of the lookups to the answer
-# Somebody waits for the answer of the chat: lookups in the first round and in the second, then the time to write. It had no
-# limit, and a helper on 13 GB of logs was stopped after 10 minutes with all it had found (2026-12-31).
-CHAT_SECONDS, CHAT_SECONDS_MORE, CHAT_WRITE_SECONDS = 75, 45, 75
+# A deep search in the chat has no time limit: it ends when its helpers have their answers or their lookups are used. The CLI
+# stops a session after this time. A helper on 13 GB of logs then lost all it had found; it now goes on from it (2026-12-31).
+SESSION_SECONDS = 600
 
 _MORE_ROUND = ('  {{"helpers":[...same shape as the plan...]}} -- ONE more round, only if a gap '
                "decisive for the question remains and a narrow lookup could close it.\n"
@@ -440,12 +440,21 @@ def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result
     ctx = contextvars.copy_context()                       # the bridge thread runs calls in THIS turn
     try:
         with agent_mcp.Bridge([(t, reg[t][1]) for t in allowed], lambda n, a: ctx.run(on_call, n, a)) as b:
-            raw = ask(prompt, stop - time.monotonic() + write if stop else 0, b.cli_args(provider or "codex-subscription"))
+            more, had = "", 0
+            while True:
+                try:
+                    raw = ask(prompt + more, stop - time.monotonic() + write if stop else SESSION_SECONDS, b.cli_args(provider or "codex-subscription"))
+                    break
+                except Exception as e:                     # noqa: BLE001
+                    # No limit, and it still found things in this session: a new one goes on with the results.
+                    if stop or llm_sim._classify_llm_error(e) != "timeout" or not had < len(steps) < max_steps:
+                        raise
+                    had, more = len(steps), "\n\nYour lookups so far, do not repeat them:\n\n" + "\n\n".join(results)
     except Exception as e:                                 # noqa: BLE001
         code, raw = llm_sim._classify_llm_error(e), None
-        if stop and results and code == "timeout":         # what it looked up is not lost: one answer from it
+        if results and code == "timeout":                  # what it looked up is not lost: one answer from it
             try:
-                raw = ask(f"{prompt}\n\n" + "\n\n".join(results) + f"\n\n{LOOKUPS_OVER}", write)
+                raw = ask(f"{prompt}\n\n" + "\n\n".join(results) + f"\n\n{LOOKUPS_OVER}", write if stop else SESSION_SECONDS)
             except Exception as e2:                        # noqa: BLE001
                 e, code = e2, llm_sim._classify_llm_error(e2)
         if raw is None and (code == "case_budget" or steps):       # a real outcome, not "native unavailable"
@@ -525,22 +534,33 @@ def _helper(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars=
         return finish(f"failed: {why}", "budget" if code == "case_budget" else "failed")
 
 
-def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=None, seconds=CHAT_SECONDS):
+def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=None):
     """Run `briefs` in parallel threads; progress slots offset..offset+n-1."""
+    share, ended = {}, []
+    llm_sim.job_at(5)                                      # the plan is made
+
+    def at(i, n):
+        share[i] = min(n / max_steps, 1)                   # the first round is 5 to 60 percent, the second 70 to 90
+        llm_sim.job_at(70 + 20 * sum(share.values()) / len(briefs) if offset else 5 + 55 * sum(share.values()) / len(briefs))
+
     def on_step(i):
         def step(n):
             _progress(case_id, rid, lambda r: r["helpers"][i].update(steps=n))
+            at(i, n)
+            llm_sim.job_beat(case_id, "Deep investigation · in progress", f"{len(ended)} of {len(briefs)} helper(s) finished, helper {i + 1} did {n} lookup(s)")
         return step
 
     def run(i, b):
         size_ = size or {}
         out = _helper(case_id, b, reg, mask, legend, max_steps, on_step(i),
                       result_chars=size_.get("result_chars"), native=bool(size_.get("native")),
-                      provider=size_.get("provider") or "", seconds=seconds, write=CHAT_WRITE_SECONDS)
+                      provider=size_.get("provider") or "")
 
         def _done(r):
             r["helpers"][i].update(status=out["status"], steps=len(out["steps"]))
         _progress(case_id, rid, _done)
+        ended.append(i)
+        at(i, max_steps)
         store.log_case_event(case_id, "Deep investigation · helper finished",
                              "info" if out["status"] == "done" else "warning",
                              f"helper {i + 1}: {out['status']}, {len(out['steps'])} tool call(s)")
@@ -717,6 +737,7 @@ def _err(msg, code):
     return {"error": msg, "reason": code, "answer": msg, "plan": [], "helpers": [], "proposals": [], "rounds": 0}
 
 
+@llm_sim.job("deep search")
 def deep_investigate(case_id, question, *, user="system", thread=None, run_id=None,
                      max_helpers=None, max_steps=None, max_rounds=2):
     """Plan -> parallel helpers -> merge (-> at most one more round). See module doc.
@@ -773,9 +794,9 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
         plan += briefs
         _progress(case_id, rid, lambda r, n=rounds: r.update(status=f"round {n}"))
         store.log_case_event(case_id, "Deep investigation · round", "info", f"round {rounds}: {len(briefs)} helper(s)")
-        results += _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, len(results), size,
-                              CHAT_SECONDS if rounds == 1 else CHAT_SECONDS_MORE)
+        results += _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, len(results), size)
         _progress(case_id, rid, lambda r: r.update(status="merging"))
+        llm_sim.job_at(65 if rounds == 1 else 92)
         convo = head + "HELPER RESULTS:\n" + "\n\n".join(
             f"[{i + 1}] {ROLES[r['role']][0] + ' -- ' if r.get('role') in ROLES else ''}goal: {r['goal']} "
             f"(status: {r['status']})\n{r['masked']}" for i, r in enumerate(results))
@@ -799,6 +820,7 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
     for h in out["helpers"]:
         h["goal"] = llm_sim._revert_mask(h["goal"], mask)
     _progress(case_id, rid, lambda r: r.update(status="done", answer=answer, proposals=[p.get("id") for p in props]))
+    llm_sim.job_at(100)
     store.log_case_event(case_id, "Deep investigation · finished", "ok",
                          f"{rounds} round(s), {len(results)} helper(s), {len(props)} proposal(s)")
     return out

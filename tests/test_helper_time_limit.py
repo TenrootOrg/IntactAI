@@ -88,17 +88,42 @@ class Helper(unittest.TestCase):
         self.assertIsNone(self.run_it(model))
         self.assertEqual(len(self.limits), 1)
 
-    def test_the_helpers_of_the_chat_have_a_limit_too(self):
-        """They ran until the CLI was stopped after 600 seconds: three of five parts of an answer were lost (2026-12-31)."""
+    def test_a_deep_search_has_no_time_limit(self):
+        """The CLI stopped a session after 600 seconds: three of five parts of an answer were lost. It goes on from its results (2026-12-31)."""
+        seen = []
+
+        def model(call, system, prompt):
+            seen.append(prompt)
+            if len(seen) < 4:
+                call()
+                self.clock += agents.SESSION_SECONDS
+                raise sub.SubscriptionCLIError("CLI timed out after 600s", "timeout")
+            return FINAL
+        out = self.run_it(model, stop=None)
+        self.assertEqual((out["status"], len(out["steps"]), len(seen)), ("done", 3, 4))
+        self.assertEqual(seen[3].count("5120"), 3)
+        self.assertTrue(all(tools for _, tools in self.limits))
+
+    def test_a_session_that_finds_nothing_ends_it(self):
+        def model(call, system, prompt):
+            if len(self.limits) == 1:
+                call()
+            if "LOOKUPS OVER" in prompt:
+                return FINAL
+            raise sub.SubscriptionCLIError("CLI timed out after 600s", "timeout")
+        out = self.run_it(model, stop=None)
+        self.assertEqual((out["status"], len(self.limits)), ("done", 3))
+
+    def test_the_helpers_of_the_chat_get_no_limit(self):
         got = []
 
         def helper(*a, **k):
-            got.append((k["seconds"], k["write"]))
+            got.append(k.get("seconds"))
             return {"goal": "g", "steps": [], "result": "", "status": "done", "masked": "", "role": ""}
         brief = {"goal": "g", "tools": ["search"], "focus": {}}
         with mock.patch.object(agents, "_helper", helper), mock.patch.object(agents, "_progress"), mock.patch.object(store, "log_case_event"):
             agents._run_round("c", "r", [brief, brief], {}, {}, "", 12, 0, {"native": True})
-        self.assertEqual(got, [(agents.CHAT_SECONDS, agents.CHAT_WRITE_SECONDS)] * 2)
+        self.assertEqual(got, [None, None])
 
 
 class Limit(unittest.TestCase):

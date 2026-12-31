@@ -4046,11 +4046,13 @@ function _deepEnd(id, msg){
 function _deepFollow(id, rid){
   const b=$('#askbtn'); if(b){b.disabled=true; b.textContent='In progress…';}
   const i0=chatHist.findIndex(m=>m.pending); if(i0>=0){ chatHist[i0].content=_deepProgressMd(null); drawMsgs(true); }
-  let polls=0;                     // counted, not timed: no duration from the viewer's clock
+  let polls=0, last='';            // counted, not timed: no duration from the viewer's clock
   _deepPoll=setInterval(()=>{
     // The server always ends a run (done / failed); this is for a backend restart mid-run.
-    if(++polls>720){ _deepEnd(id,'No answer after approximately 30 minutes. It is possible that the investigation stopped. Ask again.'); return; }
+    // A search has no time limit, so only polls without a change count.
+    if(++polls>720){ _deepEnd(id,'No progress for approximately 30 minutes. It is possible that the investigation stopped. Ask again.'); return; }
     api('/api/cases/'+id+'/deep/'+encodeURIComponent(rid)).then(p=>{
+      const now=JSON.stringify(p); if(now!==last){ last=now; polls=0; }
       if(_chatCase===id){ const i=chatHist.findIndex(m=>m.pending);
         if(i>=0){ chatHist[i].content=_deepProgressMd(p); drawMsgs(true); } }
       if(p && (p.status==='done'||p.status==='failed'||p.status==='error')) _deepEnd(id);
