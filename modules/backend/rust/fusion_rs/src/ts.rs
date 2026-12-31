@@ -286,7 +286,7 @@ static FORMATS: LazyLock<Vec<Fmt>> = LazyLock::new(|| {
     ["%Y/%m/%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y, %I:%M:%S %p", "%m/%d/%Y %I:%M %p",
      "%b %d %Y %H:%M:%S", "%b %d, %Y, %I:%M:%S %p", "%b %d, %Y %I:%M:%S %p", "%b %d, %Y %H:%M:%S", "%d-%b-%Y %H:%M:%S",
      "%a %b %d %H:%M:%S %Y", "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S", "%Y%m%d %H:%M:%S", "%d %b %Y %H:%M:%S",
-     "%m/%d/%Y:%H:%M:%S", "%d/%m/%Y:%H:%M:%S", "%d/%m/%Y, %H:%M:%S"].iter().map(|f| fmt(f)).collect()
+     "%m/%d/%Y:%H:%M:%S", "%d/%m/%Y:%H:%M:%S", "%m/%d/%Y, %H:%M:%S", "%d/%m/%Y, %H:%M:%S"].iter().map(|f| fmt(f)).collect()
 });
 
 lazy_re!(AUDIT, r"audit\((\d{9,11}(?:\.\d+)?):");

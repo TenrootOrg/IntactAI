@@ -76,6 +76,10 @@ class Reads(unittest.TestCase):
         us = [[f"12/{d:02d}/2026 08:00:00", "jdoe", "203.0.113.9", "login"] for d in range(9, 15)]
         self.assertEqual("2026-12-09", self.read(table([head] + us))[1][0]["n"]["ts"][:10])
         self.assertFalse(self.said("month is first"))
+        for gap in (" ", ", ", ":"):                       # with the comma the rows had no time at all (2026-12-31)
+            for d in ("15/06/2026", "06/15/2026"):
+                got = self.read(table([head] + [[f"{d}{gap}11:38:23", "jdoe", "203.0.113.9", "login"]] * 5))[1][0]["n"]
+                self.assertEqual("2026-06-15T11:38:23", got.get("ts"), d + gap)
 
     def test_dates_that_can_be_both_are_read_month_first_with_a_warning(self):
         rows = [["Time", "User", "Source IP", "Action"]] + [[f"0{d}/12/2026 08:00:00", "jdoe", "203.0.113.9", "login"] for d in range(5, 9)]
