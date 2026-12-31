@@ -1408,18 +1408,20 @@ _WAITING, _QUEUE, _READS = {}, threading.Lock(), threading.Lock()
 
 
 def _find(asks, cap=_SEARCH_ROWS):
-    """The answer of native find_rows to each of `asks`, (path, question). To read the files is nearly all of the work (13 GB,
+    """(number of the ask, the answer of native find_rows to it) for each of `asks`, (path, question), as they come: a caller
+    that keeps only what it needs of each holds the rows of one file, not of 13 (900 MB for one name, 2026-12-31). To read the files is nearly all of the work (13 GB,
     2026-12-30: 20 to 40 seconds for one lookup), and the helpers of a report ask at the same time. So one file is read at a
     time, first the one that most of them wait for, for all of them in one pass."""
-    mine = [[q, None, (path, cap)] for path, q in asks]
+    mine = [[q, None, (path, cap), i] for i, (path, q) in enumerate(asks)]
+    left = list(mine)
     with _QUEUE:
         for m in mine:
             _WAITING.setdefault(m[2], []).append(m)
     try:
-        while any(m[1] is None for m in mine):
+        while left:
             with _READS:
                 with _QUEUE:
-                    key = max((m[2] for m in mine if m[1] is None), key=lambda k: len(_WAITING[k]), default=None)
+                    key = max((m[2] for m in left if m[1] is None), key=lambda k: len(_WAITING[k]), default=None)
                     batch = list(_WAITING[key]) if key else []
                 if batch:
                     got = native.run("_find_rows", key[0], [m[0] for m in batch], cap)
@@ -1427,7 +1429,12 @@ def _find(asks, cap=_SEARCH_ROWS):
                         for i, m in enumerate(batch):
                             m[1] = (got[i] if got else None,)
                         _WAITING[key] = [m for m in _WAITING[key] if m[1] is None]
-        return [m[1][0] for m in mine]
+                got = batch = None
+            for m in [m for m in left if m[1] is not None]:
+                left.remove(m)
+                (res,), m[1] = m[1], ()
+                yield m[3], res
+                res = None
     finally:                                               # one that failed leaves nothing for the others to read
         with _QUEUE:
             for m in mine:
@@ -1437,20 +1444,18 @@ def _find(asks, cap=_SEARCH_ROWS):
 
 
 def _hits(asks, lo, hi):
-    """For each of `asks`, (run id, its details, parts): (number of rows of the run with every word of one of the parts, the
-    first and the last of them as (row number, row))."""
+    """For each of `asks`, (run id, its details, parts): (its number, how many rows of the run have every word of one of the
+    parts, the first and the last of them as (row number, row)), as they come."""
     from . import store
     text = [t.strftime("%Y-%m-%dT%H:%M:%S") if t else "" for t in (lo, hi)]
     todo = [(rid, det, store._raw_results_path(rid, det), (parts, *text)) for rid, det, parts in asks]
-    done = iter(_find([(path, q) for _r, _d, path, q in todo if path]))
-    out = []
-    for rid, det, path, q in todo:
-        got = next(done) if path else (0, [])
+    at = [i for i, t in enumerate(todo) if t[2]]
+    for k, got in _find([todo[i][2:] for i in at]):
+        rid, det, path, q = todo[at[k]]
         if got is None:                                    # an older layout: loading it writes it again, one row on each line
             store._agentic_collected_data(rid, det)
-            got = _find([(path, q)])[0] or (0, [])
-        out.append((got[0], [(i, json.loads(t)) for i, t in got[1]]))
-    return out
+            got = next(_find([(path, q)]))[1] or (0, [])
+        yield at[k], got[0], [(i, json.loads(t)) for i, t in got[1]]
 
 
 def _attached(case_id) -> list:
@@ -1512,14 +1517,14 @@ def read_file(case_id, file, start=None, minutes=10, contains="", line=1, limit=
             start = keys.to_utc_dt(det.get("first_ts"))
         end = start + timedelta(minutes=minutes) if start else None
         mine = lambda r: not inner or inner in str((r.get("raw") or {}).get("_file") or "").lower()      # noqa: E731,B023
-        found = found or not inner or inner in str(det.get("files") or "").lower() or bool(_hits([(rid, det, [[_word(inner)]])], None, None)[0][0])
+        found = found or not inner or inner in str(det.get("files") or "").lower() or any(n for _k, n, _g in _hits([(rid, det, [[_word(inner)]])], None, None))
         ask = [(rid, det, [[*words, *([_word(inner)] if inner else [])]])]
-        n, got = _hits(ask, start, end)[0]
+        n, got = next(_hits(ask, start, end), (0, 0, []))[1:]
         got = [r for _i, r in got if mine(r)]
         total += n if n > _SEARCH_ROWS else len(got)
         rows += got
         if not got and end:
-            _n, late = _hits(ask, end, None)[0]
+            late = next(_hits(ask, end, None), (0, 0, []))[2]
             after = min([t for t in [after, *(str(r["n"].get("ts") or "") for _i, r in late if mine(r) and r.get("n"))] if t], default=None)
     if not found:
         return _document(case_id, file, contains, line)
@@ -1566,7 +1571,7 @@ def table(case_id, file, by="", value="", where=None, columns=None, sort="max") 
             continue
         # A small file in a package of gigabytes: the engine finds its rows in 2 seconds, this loop needs 10 to come to them.
         known = sum(f.get("rows") or 0 for f in det.get("files") or [] if inner and inner in str(f.get("file") or "").lower())
-        got = _find([(path, ([[_word(inner)]], "", ""))], TABLE_FOUND)[0] if 0 < known <= TABLE_FOUND else None
+        got = next(_find([(path, ([[_word(inner)]], "", ""))], TABLE_FOUND))[1] if 0 < known <= TABLE_FOUND else None
         with contextlib.nullcontext([t for _i, t in got[1]]) if got and got[0] <= TABLE_FOUND else open(path, encoding="utf-8", errors="replace") as f:
             for text in f:
                 if inner and inner not in text.lower():
@@ -1670,7 +1675,8 @@ def search(case_id, query, lo=None, hi=None, limit=30, file="") -> dict:
     runs = _attached(case_id)
     files, runs = [det.get("file_name") or rid for rid, det in runs], [(rid, det, inner) for rid, det in runs for ok, inner in [_in_file(det, file)] if ok]
     hits = _hits([(rid, det, [[*p, *([_word(inner)] if inner else [])] for p in parts]) for rid, det, inner in runs], lo, hi)
-    for (rid, det, inner), (n_all, found) in zip(runs, hits):
+    for at, n_all, found in hits:
+        rid, det, inner = runs[at]
         if inner:
             found = [(i, r) for i, r in found if inner in str((r.get("raw") or {}).get("_file") or "").lower()]
             n_all = n_all if n_all > _SEARCH_ROWS else len(found)
